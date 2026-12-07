@@ -1,0 +1,51 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@master
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Cache Cargo & Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: "34"
+          build-tools: "34.0.0"
+          ndk-version: "26.3.11579264"
+
+      - name: Install system build dependencies & cargo-apk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libudev-dev cmake clang lld
+          cargo install cargo-apk --locked
+
+      - name: Build APK (arm64-v8a & x86_64)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          cargo apk build --release --target aarch64-linux-android
+          cargo apk build --release --target x86_64-linux-android
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wono-peteng-apks
+          path: |
+            target/aarch64-linux-android/release/apk/*.apk
+            target/x86_64-linux-android/release/apk/*.apk
