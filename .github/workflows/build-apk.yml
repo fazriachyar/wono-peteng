@@ -40,8 +40,8 @@ jobs:
       - name: Build APK (arm64-v8a & x86_64)
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          cargo apk build --release --target aarch64-linux-android
-          cargo apk build --release --target x86_64-linux-android
+          cargo apk build --lib --release --target aarch64-linux-android
+          cargo apk build --lib --release --target x86_64-linux-android
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4

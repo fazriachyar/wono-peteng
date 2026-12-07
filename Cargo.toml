@@ -22,3 +22,7 @@ build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 min_sdk_version = 24
 target_sdk_version = 34
 compile_sdk_version = 34
+
+[lib]
+name = "wono_peteng_chapter1_enhanced"
+crate-type = ["cdylib", "rlib"]
