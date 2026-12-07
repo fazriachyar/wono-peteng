@@ -9,6 +9,12 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,24 +28,18 @@ jobs:
       - name: Cache Cargo & Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install system dependencies, Android NDK & cargo-apk
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
+      - name: Install system dependencies, Android SDK/NDK & cargo-apk
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev libasound2-dev libudev-dev cmake clang lld
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
           cargo install cargo-apk --locked
 
       - name: Build APK (arm64-v8a & x86_64)
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           cargo apk build --release --target aarch64-linux-android
           cargo apk build --release --target x86_64-linux-android
 
