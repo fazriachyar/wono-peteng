@@ -1,0 +1,19 @@
+[package]
+name = "wono_peteng_chapter1_enhanced"
+version = "0.3.0"
+edition = "2021"
+
+[dependencies]
+bevy = "0.15"
+rand = "0.8"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[package.metadata.android]
+apk_label = "Wono Peteng Ch.1"
+assets = "assets"
+build_targets = ["arm64-v8a"]
