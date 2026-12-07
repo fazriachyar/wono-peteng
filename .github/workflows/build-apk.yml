@@ -11,7 +11,6 @@ jobs:
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
       ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
 
@@ -41,13 +40,12 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           keytool -genkey -v -keystore release.keystore -alias wonopeteng -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=WonoPeteng, OU=Dev, O=GameDev, L=Jakarta, S=Jakarta, C=ID"
-          cargo apk build --lib --release --target aarch64-linux-android
-          cargo apk build --lib --release --target x86_64-linux-android
+          cargo apk build --lib --release
+          ls -lh target/release/apk/*.apk
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: wono-peteng-apks
-          path: |
-            target/aarch64-linux-android/release/apk/*.apk
-            target/x86_64-linux-android/release/apk/*.apk
+          path: target/release/apk/*.apk
+          if-no-files-found: error
