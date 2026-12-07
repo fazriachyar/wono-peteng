@@ -16,4 +16,4 @@ opt-level = 3
 [package.metadata.android]
 apk_label = "Wono Peteng Ch.1"
 assets = "assets"
-build_targets = ["arm64-v8a"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
