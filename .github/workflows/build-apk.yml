@@ -40,6 +40,7 @@ jobs:
       - name: Build APK (arm64-v8a & x86_64)
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          keytool -genkey -v -keystore release.keystore -alias wonopeteng -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=WonoPeteng, OU=Dev, O=GameDev, L=Jakarta, S=Jakarta, C=ID"
           cargo apk build --lib --release --target aarch64-linux-android
           cargo apk build --lib --release --target x86_64-linux-android
 

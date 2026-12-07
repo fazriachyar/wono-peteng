@@ -26,3 +26,7 @@ compile_sdk_version = 34
 [lib]
 name = "wono_peteng_chapter1_enhanced"
 crate-type = ["cdylib", "rlib"]
+
+[package.metadata.android.signing.release]
+path = "release.keystore"
+keystore_password = "android"
