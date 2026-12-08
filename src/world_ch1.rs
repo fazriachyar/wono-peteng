@@ -1,20 +1,40 @@
+use crate::assets::GameAssets;
+use crate::audio::{resolve_failed_audio_players, spawn_audio};
 use crate::meshes::{
     build_detailed_genset_mesh, build_door_handle_mesh, build_grass_clump_mesh,
     build_organic_canopy_mesh, build_organic_rock_mesh, build_organic_tree_trunk_mesh,
     build_paneled_door_leaf_mesh, build_terrain_mesh, terrain_height_at,
 };
+use crate::phone_system::{PhoneState, PhoneTab};
+use crate::player::{FlashlightBeam, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
+use crate::{GamePhase, MissionState};
+use bevy::asset::LoadState;
+use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::path::Path;
 
 pub struct WorldCh1Plugin;
 
 impl Plugin for WorldCh1Plugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_world_ch1)
-            .add_systems(Update, animate_hinged_doors);
+        app.init_resource::<WorldAnomalyState>()
+            .init_resource::<ForestAudioState>()
+            .init_resource::<GameAssets>()
+            .add_systems(Startup, spawn_world_ch1)
+            .add_systems(
+                Update,
+                (
+                    animate_hinged_doors,
+                    animate_night_particles,
+                    sync_optional_model_visibility,
+                    update_spatial_audio_volumes,
+                    play_forest_calls,
+                    update_world_anomaly,
+                    resolve_failed_audio_players,
+                ),
+            );
     }
 }
 
@@ -50,34 +70,219 @@ pub struct GeneratorIndicatorLed;
 pub struct GeneratorWorkLight;
 
 #[derive(Component)]
+pub struct SpatialAudioEmitter {
+    pub base_volume: f32,
+    pub reference_distance: f32,
+}
+
+#[derive(Component, Clone, Copy)]
+enum OptionalModelKind {
+    Radio,
+    Generator,
+    PineTree,
+}
+
+#[derive(Component)]
+struct ProceduralModelVisual(OptionalModelKind);
+
+#[derive(Component)]
+struct ExternalModelVisual(OptionalModelKind);
+
+#[derive(Component)]
+struct AnomalySilhouette;
+
+#[derive(Resource, Default)]
+struct WorldAnomalyState {
+    left_generator_area: bool,
+    triggered: bool,
+    elapsed: f32,
+    flashlight_hold: f32,
+    phone_focus_time: f32,
+    knock_played: bool,
+}
+
+#[derive(Resource)]
+struct ForestAudioState {
+    next_call_in: f32,
+    rng: StdRng,
+}
+
+impl Default for ForestAudioState {
+    fn default() -> Self {
+        Self {
+            next_call_in: 14.0,
+            rng: StdRng::seed_from_u64(20261208),
+        }
+    }
+}
+
+#[derive(Component)]
 pub struct FlickeringLamp {
     pub base_intensity: f32,
     pub speed: f32,
     pub phase: f32,
+    pub variation: f32,
+}
+
+#[derive(Component)]
+struct NightParticle {
+    origin: Vec3,
+    phase: f32,
+    speed: f32,
+    radius: Vec2,
 }
 
 fn spawn_world_ch1(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
-    asset_server: Res<AssetServer>,
+    game_assets: Res<GameAssets>,
 ) {
-    // 0. AUDIO AMBIENT HUTAN MALAM (jika file audio tersedia di assets/audio/)
-    commands.spawn((
-        AudioPlayer::new(asset_server.load("audio/rain_ambience.wav")),
-        PlaybackSettings::LOOP,
-    ));
+    spawn_spatial_loop(
+        &mut commands,
+        &game_assets,
+        "rain_ambience",
+        Vec3::new(0.0, terrain_height_at(0.0, -26.0) + 1.0, -26.0),
+        0.10,
+        15.0,
+    );
+    spawn_spatial_loop(
+        &mut commands,
+        &game_assets,
+        "night_crickets",
+        Vec3::new(-18.0, terrain_height_at(-18.0, 20.0) + 1.0, 20.0),
+        0.15,
+        16.0,
+    );
+    spawn_spatial_loop(
+        &mut commands,
+        &game_assets,
+        "night_crickets",
+        Vec3::new(20.0, terrain_height_at(20.0, -18.0) + 1.0, -18.0),
+        0.13,
+        16.0,
+    );
+    spawn_spatial_loop(
+        &mut commands,
+        &game_assets,
+        "leaves_wind",
+        Vec3::new(-24.0, terrain_height_at(-24.0, -10.0) + 2.0, -10.0),
+        0.19,
+        17.0,
+    );
+    spawn_spatial_loop(
+        &mut commands,
+        &game_assets,
+        "leaves_wind",
+        Vec3::new(22.0, terrain_height_at(22.0, 17.0) + 2.0, 17.0),
+        0.16,
+        17.0,
+    );
 
-    // 1. CAHAYA BULAN REMANG & MEDAN HUTAN BERBUKIT
+    // 1. CAHAYA BULAN & LAMPU TERAS
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.45, 0.56, 0.76),
-            illuminance: 55.0,
+            color: Color::srgb(0.48, 0.59, 0.82),
+            illuminance: 70.0,
             shadows_enabled: true,
             ..default()
         },
-        Transform::from_xyz(18.0, 28.0, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(18.0, 8.0, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    let porch_lamp_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.72, 0.40),
+        emissive: LinearRgba::rgb(2.2, 1.2, 0.45),
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Sphere::new(0.075))),
+        MeshMaterial3d(porch_lamp_material),
+        Transform::from_xyz(0.0, 2.72, 6.85),
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.69, 0.38),
+            intensity: 520.0,
+            range: 8.5,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 2.55, 6.85),
+        FlickeringLamp {
+            base_intensity: 520.0,
+            speed: 0.62,
+            phase: 0.83,
+            variation: 0.10,
+        },
+    ));
+
+    let firefly_mesh = meshes.add(Sphere::new(0.022));
+    let firefly_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.55, 0.72, 0.28),
+        emissive: LinearRgba::rgb(0.55, 0.78, 0.20),
+        unlit: true,
+        ..default()
+    });
+    let mut particle_rng = StdRng::seed_from_u64(202608);
+    for _ in 0..18 {
+        let origin = Vec3::new(
+            particle_rng.gen_range(-2.2..2.2),
+            particle_rng.gen_range(1.25..2.35),
+            particle_rng.gen_range(6.0..8.7),
+        );
+        commands.spawn((
+            Mesh3d(firefly_mesh.clone()),
+            MeshMaterial3d(firefly_material.clone()),
+            Transform::from_translation(origin),
+            NightParticle {
+                origin,
+                phase: particle_rng.gen_range(0.0..TAU),
+                speed: particle_rng.gen_range(0.25..0.65),
+                radius: Vec2::new(
+                    particle_rng.gen_range(0.12..0.42),
+                    particle_rng.gen_range(0.08..0.24),
+                ),
+            },
+        ));
+    }
+
+    let silhouette_material = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.012, 0.016, 0.022, 0.92),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let silhouette_body = meshes.add(Cuboid::new(0.42, 1.15, 0.24));
+    let silhouette_head = meshes.add(Sphere::new(0.18));
+    let silhouette_arm = meshes.add(Cuboid::new(0.13, 0.88, 0.15));
+    commands
+        .spawn((
+            Transform::from_xyz(3.1, terrain_height_at(3.1, 7.4), 7.4)
+                .with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+            Visibility::Hidden,
+            AnomalySilhouette,
+        ))
+        .with_children(|shadow| {
+            shadow.spawn((
+                Mesh3d(silhouette_body.clone()),
+                MeshMaterial3d(silhouette_material.clone()),
+                Transform::from_xyz(0.0, 0.98, 0.0),
+            ));
+            shadow.spawn((
+                Mesh3d(silhouette_head.clone()),
+                MeshMaterial3d(silhouette_material.clone()),
+                Transform::from_xyz(0.0, 1.68, 0.0),
+            ));
+            for side in [-0.28, 0.28] {
+                shadow.spawn((
+                    Mesh3d(silhouette_arm.clone()),
+                    MeshMaterial3d(silhouette_material.clone()),
+                    Transform::from_xyz(side, 1.03, 0.0)
+                        .with_rotation(Quat::from_rotation_z(side.signum() * -0.10)),
+                ));
+            }
+        });
 
     let terrain_mesh = meshes.add(build_terrain_mesh(85.0, 128));
     commands.spawn((
@@ -118,13 +323,51 @@ fn spawn_world_ch1(
     ));
 
     // 3. DINDING PLESTER TUA + LIS BAWAH (WAINSCOT)
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-1.55, 0.0, 5.5), Vec3::new(1.70, 3.0, 0.24));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-4.65, 0.0, 5.5), Vec3::new(1.70, 3.0, 0.24));
-    spawn_window_wall_segment(&mut commands, &mut meshes, &mats, Vec3::new(-3.10, 0.0, 5.5), 1.40, true);
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.55, 0.0, 5.5),
+        Vec3::new(1.70, 3.0, 0.24),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-4.65, 0.0, 5.5),
+        Vec3::new(1.70, 3.0, 0.24),
+    );
+    spawn_window_wall_segment(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.10, 0.0, 5.5),
+        1.40,
+        true,
+    );
 
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(1.55, 0.0, 5.5), Vec3::new(1.70, 3.0, 0.24));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(4.65, 0.0, 5.5), Vec3::new(1.70, 3.0, 0.24));
-    spawn_window_wall_segment(&mut commands, &mut meshes, &mats, Vec3::new(3.10, 0.0, 5.5), 1.40, true);
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.55, 0.0, 5.5),
+        Vec3::new(1.70, 3.0, 0.24),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(4.65, 0.0, 5.5),
+        Vec3::new(1.70, 3.0, 0.24),
+    );
+    spawn_window_wall_segment(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(3.10, 0.0, 5.5),
+        1.40,
+        true,
+    );
 
     // Ambang atas Pintu Utama & Pintu Belakang (tanpa collider lantai)
     spawn_prop(
@@ -143,22 +386,83 @@ fn spawn_world_ch1(
     );
 
     // Dinding Belakang (z = -5.5)
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-3.10, 0.0, -5.5), Vec3::new(4.80, 3.0, 0.24));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(3.10, 0.0, -5.5), Vec3::new(4.80, 3.0, 0.24));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.10, 0.0, -5.5),
+        Vec3::new(4.80, 3.0, 0.24),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(3.10, 0.0, -5.5),
+        Vec3::new(4.80, 3.0, 0.24),
+    );
 
     // Dinding Samping Kiri & Kanan
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-5.5, 0.0, 0.0), Vec3::new(0.24, 3.0, 11.24));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(5.5, 0.0, 1.65), Vec3::new(0.24, 3.0, 7.90));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(5.5, 0.0, -4.65), Vec3::new(0.24, 3.0, 1.90));
-    spawn_window_wall_segment(&mut commands, &mut meshes, &mats, Vec3::new(5.5, 0.0, -3.0), 1.40, false);
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-5.5, 0.0, 0.0),
+        Vec3::new(0.24, 3.0, 11.24),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(5.5, 0.0, 1.65),
+        Vec3::new(0.24, 3.0, 7.90),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(5.5, 0.0, -4.65),
+        Vec3::new(0.24, 3.0, 1.90),
+    );
+    spawn_window_wall_segment(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(5.5, 0.0, -3.0),
+        1.40,
+        false,
+    );
 
     // Sekat Ruang Tamu dengan Lorong Belakang (z = 0.6)
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-3.20, 0.0, 0.6), Vec3::new(4.60, 3.0, 0.22));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(3.20, 0.0, 0.6), Vec3::new(4.60, 3.0, 0.22));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.20, 0.0, 0.6),
+        Vec3::new(4.60, 3.0, 0.22),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(3.20, 0.0, 0.6),
+        Vec3::new(4.60, 3.0, 0.22),
+    );
 
     // Sekat Gudang Kiri (x = -1.6)
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-1.6, 0.0, -0.15), Vec3::new(0.22, 3.0, 1.50));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(-1.6, 0.0, -3.85), Vec3::new(0.22, 3.0, 3.30));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.6, 0.0, -0.15),
+        Vec3::new(0.22, 3.0, 1.50),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.6, 0.0, -3.85),
+        Vec3::new(0.22, 3.0, 3.30),
+    );
     spawn_prop(
         &mut commands,
         &mut meshes,
@@ -168,8 +472,20 @@ fn spawn_world_ch1(
     );
 
     // Sekat Kamar Tidur Kanan (x = +1.6)
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(1.6, 0.0, -0.15), Vec3::new(0.22, 3.0, 1.50));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats, Vec3::new(1.6, 0.0, -3.85), Vec3::new(0.22, 3.0, 3.30));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.6, 0.0, -0.15),
+        Vec3::new(0.22, 3.0, 1.50),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.6, 0.0, -3.85),
+        Vec3::new(0.22, 3.0, 3.30),
+    );
     spawn_prop(
         &mut commands,
         &mut meshes,
@@ -253,26 +569,32 @@ fn spawn_world_ch1(
         Vec3::new(1.5, 0.76, 0.85),
     );
 
-    if Path::new("assets/models/radio_ht.glb").exists() {
+    let radio_position = Vec3::new(-3.0, floor_y + 0.76, 2.7);
+    commands
+        .spawn((
+            Transform::from_translation(radio_position),
+            Visibility::Visible,
+            ProceduralModelVisual(OptionalModelKind::Radio),
+        ))
+        .with_children(|fallback| {
+            fallback.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.11, 0.16, 0.06))),
+                MeshMaterial3d(mats.dark_iron.clone()),
+                Transform::from_xyz(0.0, 0.08, 0.0),
+            ));
+            fallback.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.012, 0.16, 0.012))),
+                MeshMaterial3d(mats.dark_iron.clone()),
+                Transform::from_xyz(-0.03, 0.22, 0.0),
+            ));
+        });
+    if let Some(scene) = game_assets.radio_scene.clone() {
         commands.spawn((
-            SceneRoot(asset_server.load("models/radio_ht.glb#Scene0")),
-            Transform::from_xyz(-3.0, floor_y + 0.76, 2.7),
+            SceneRoot(scene),
+            Transform::from_translation(radio_position),
+            Visibility::Hidden,
+            ExternalModelVisual(OptionalModelKind::Radio),
         ));
-    } else {
-        spawn_prop(
-            &mut commands,
-            &mut meshes,
-            mats.dark_iron.clone(),
-            Vec3::new(-3.0, floor_y + 0.84, 2.7),
-            Vec3::new(0.11, 0.16, 0.06),
-        );
-        spawn_prop(
-            &mut commands,
-            &mut meshes,
-            mats.dark_iron.clone(),
-            Vec3::new(-3.03, floor_y + 0.98, 2.7),
-            Vec3::new(0.012, 0.16, 0.012),
-        );
     }
 
     spawn_table_with_legs(
@@ -369,22 +691,23 @@ fn spawn_world_ch1(
         GeneratorInteractable,
     ));
 
-    if Path::new("assets/models/genset.glb").exists() {
-        genset_ent.with_children(|parent| {
-            parent.spawn((
-                SceneRoot(asset_server.load("models/genset.glb#Scene0")),
-                Transform::IDENTITY,
-            ));
-        });
-    } else {
-        let genset_mesh = meshes.add(build_detailed_genset_mesh());
-        genset_ent.insert((
+    let genset_mesh = meshes.add(build_detailed_genset_mesh());
+    genset_ent.with_children(|parent| {
+        parent.spawn((
             Mesh3d(genset_mesh),
             MeshMaterial3d(mats.genset_body.clone()),
+            Transform::IDENTITY,
+            Visibility::Visible,
+            ProceduralModelVisual(OptionalModelKind::Generator),
         ));
-    }
-
-    genset_ent.with_children(|parent| {
+        if let Some(scene) = game_assets.generator_scene.clone() {
+            parent.spawn((
+                SceneRoot(scene),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                ExternalModelVisual(OptionalModelKind::Generator),
+            ));
+        }
         parent.spawn((
             Mesh3d(meshes.add(Cuboid::new(0.24, 0.22, 0.04))),
             MeshMaterial3d(mats.dark_iron.clone()),
@@ -410,7 +733,270 @@ fn spawn_world_ch1(
     });
 
     // 8. HUTAN ORGANIK
-    spawn_forest_foliage(&mut commands, &mut meshes, &mats, &asset_server);
+    spawn_forest_foliage(&mut commands, &mut meshes, &mats, &game_assets);
+}
+
+fn spawn_spatial_loop(
+    commands: &mut Commands,
+    assets: &GameAssets,
+    cue: &'static str,
+    position: Vec3,
+    volume: f32,
+    reference_distance: f32,
+) {
+    if let Some(entity) = spawn_audio(
+        commands,
+        assets,
+        cue,
+        PlaybackSettings::LOOP
+            .with_spatial(true)
+            .with_volume(Volume::new(volume)),
+        Some(Transform::from_translation(position)),
+    ) {
+        commands.entity(entity).insert(SpatialAudioEmitter {
+            base_volume: volume,
+            reference_distance,
+        });
+    }
+}
+
+fn spawn_spatial_one_shot(
+    commands: &mut Commands,
+    assets: &GameAssets,
+    cue: &'static str,
+    position: Vec3,
+    volume: f32,
+    reference_distance: f32,
+) {
+    if let Some(entity) = spawn_audio(
+        commands,
+        assets,
+        cue,
+        PlaybackSettings::DESPAWN
+            .with_spatial(true)
+            .with_volume(Volume::new(volume)),
+        Some(Transform::from_translation(position)),
+    ) {
+        commands.entity(entity).insert(SpatialAudioEmitter {
+            base_volume: volume,
+            reference_distance,
+        });
+    }
+}
+
+fn update_spatial_audio_volumes(
+    player_q: Query<&GlobalTransform, With<PlayerCamera>>,
+    emitters: Query<(&SpatialAudioSink, &GlobalTransform, &SpatialAudioEmitter)>,
+) {
+    let Ok(listener) = player_q.get_single() else {
+        return;
+    };
+
+    for (sink, source, emitter) in &emitters {
+        let distance = listener.translation().distance(source.translation());
+        sink.set_volume(
+            emitter.base_volume * spatial_attenuation(distance, emitter.reference_distance),
+        );
+    }
+}
+
+fn sync_optional_model_visibility(
+    asset_server: Res<AssetServer>,
+    assets: Res<GameAssets>,
+    mut fallbacks: Query<(&ProceduralModelVisual, &mut Visibility)>,
+    mut external_models: Query<(&ExternalModelVisual, &mut Visibility)>,
+) {
+    for (model, mut visibility) in &mut fallbacks {
+        let loaded = model_scene_loaded(&asset_server, &assets, model.0);
+        *visibility = if loaded {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+    }
+
+    for (model, mut visibility) in &mut external_models {
+        let loaded = model_scene_loaded(&asset_server, &assets, model.0);
+        *visibility = if loaded {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn model_scene_loaded(
+    asset_server: &AssetServer,
+    assets: &GameAssets,
+    kind: OptionalModelKind,
+) -> bool {
+    let scene = match kind {
+        OptionalModelKind::Radio => assets.radio_scene.as_ref(),
+        OptionalModelKind::Generator => assets.generator_scene.as_ref(),
+        OptionalModelKind::PineTree => assets.pine_tree_scene.as_ref(),
+    };
+    scene.is_some_and(|handle| {
+        matches!(
+            asset_server.get_load_state(handle.id()),
+            Some(LoadState::Loaded)
+        )
+    })
+}
+
+fn play_forest_calls(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    player_q: Query<&GlobalTransform, With<PlayerCamera>>,
+    mut audio_state: ResMut<ForestAudioState>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+
+    audio_state.next_call_in -= time.delta_secs();
+    if audio_state.next_call_in > 0.0 {
+        return;
+    }
+
+    audio_state.next_call_in = audio_state.rng.gen_range(17.0..29.0);
+    let Ok(listener) = player_q.get_single() else {
+        return;
+    };
+    let angle = audio_state.rng.gen_range(0.0..TAU);
+    let distance = audio_state.rng.gen_range(14.0..25.0);
+    let x = listener.translation().x + angle.cos() * distance;
+    let z = listener.translation().z + angle.sin() * distance;
+    let position = Vec3::new(x, terrain_height_at(x, z) + 0.6, z);
+    let (path, volume) = if audio_state.rng.gen_bool(0.58) {
+        ("distant_night_bird", 0.12)
+    } else {
+        ("branch_snap", 0.16)
+    };
+    spawn_spatial_one_shot(&mut commands, &assets, path, position, volume, 13.0);
+}
+
+fn update_world_anomaly(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    mission: Res<MissionState>,
+    phone: Res<PhoneState>,
+    mut anomaly: ResMut<WorldAnomalyState>,
+    player_q: Query<&GlobalTransform, With<PlayerRoot>>,
+    generator_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
+    mut silhouette_q: Query<(&mut Visibility, &GlobalTransform), With<AnomalySilhouette>>,
+    beam_q: Query<(&SpotLight, &GlobalTransform), With<FlashlightBeam>>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+
+    let (Ok(player), Ok(generator), Ok((mut visibility, silhouette))) = (
+        player_q.get_single(),
+        generator_q.get_single(),
+        silhouette_q.get_single_mut(),
+    ) else {
+        return;
+    };
+    let player_position = player.translation();
+    let dt = time.delta_secs();
+
+    if mission.generator_running && player_position.distance(generator.translation()) > 4.0 {
+        anomaly.left_generator_area = true;
+    }
+
+    if !anomaly.triggered
+        && should_trigger_anomaly(&mission, anomaly.left_generator_area, player_position)
+    {
+        anomaly.triggered = true;
+        anomaly.elapsed = 0.0;
+        anomaly.flashlight_hold = 0.0;
+        *visibility = Visibility::Visible;
+    }
+
+    if anomaly.triggered && *visibility == Visibility::Visible {
+        anomaly.elapsed += dt;
+        let target = silhouette.translation() + Vec3::Y * 1.1;
+        let illuminated = beam_q.iter().any(|(spot, beam_transform)| {
+            spot.intensity > 0.0
+                && beam_covers_target(
+                    beam_transform.translation(),
+                    beam_transform.forward().as_vec3(),
+                    spot.range,
+                    spot.outer_angle,
+                    target,
+                )
+        });
+        if illuminated {
+            anomaly.flashlight_hold += dt;
+        } else {
+            anomaly.flashlight_hold = 0.0;
+        }
+
+        if should_hide_anomaly(anomaly.flashlight_hold, anomaly.elapsed) {
+            *visibility = Visibility::Hidden;
+        }
+    }
+
+    if anomaly.triggered
+        && mission.generator_running
+        && !anomaly.knock_played
+        && phone.is_open
+        && phone.active_tab != PhoneTab::Camera
+        && is_inside_post(player_position)
+    {
+        anomaly.phone_focus_time += dt;
+        if anomaly.phone_focus_time >= 2.4 {
+            anomaly.knock_played = true;
+            spawn_spatial_one_shot(
+                &mut commands,
+                &assets,
+                "wall_knock",
+                Vec3::new(5.7, 1.45, 1.2),
+                0.20,
+                5.0,
+            );
+        }
+    } else if !anomaly.knock_played {
+        anomaly.phone_focus_time = 0.0;
+    }
+}
+
+fn is_inside_post(position: Vec3) -> bool {
+    position.x.abs() < 4.8 && position.z > -5.0 && position.z < 5.0
+}
+
+fn should_trigger_anomaly(mission: &MissionState, left_generator_area: bool, pos: Vec3) -> bool {
+    mission.generator_running
+        && mission.reached_backyard
+        && left_generator_area
+        && is_inside_post(pos)
+}
+
+fn should_hide_anomaly(flashlight_hold: f32, elapsed: f32) -> bool {
+    flashlight_hold >= 1.5 || elapsed >= 7.0
+}
+
+fn beam_covers_target(
+    origin: Vec3,
+    forward: Vec3,
+    range: f32,
+    outer_angle: f32,
+    target: Vec3,
+) -> bool {
+    let to_target = target - origin;
+    let distance = to_target.length();
+    distance > 0.1
+        && distance < range
+        && to_target.normalize().dot(forward.normalize()) > outer_angle.cos()
+}
+
+fn spatial_attenuation(distance: f32, reference_distance: f32) -> f32 {
+    let scale = reference_distance.max(0.1);
+    1.0 / (1.0 + (distance / scale).powi(2))
 }
 
 fn spawn_detailed_wall(
@@ -609,6 +1195,7 @@ fn spawn_ceiling_bulb(
             base_intensity: intensity,
             speed,
             phase,
+            variation: 0.045,
         },
     ));
 }
@@ -648,10 +1235,9 @@ fn spawn_forest_foliage(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &GameMaterials,
-    asset_server: &AssetServer,
+    game_assets: &GameAssets,
 ) {
     let mut rng = StdRng::seed_from_u64(202607);
-    let custom_tree_exists = Path::new("assets/models/pine_tree.glb").exists();
 
     let trunk_variants = [
         meshes.add(build_organic_tree_trunk_mesh(11.5, 0.34, 0.25)),
@@ -695,32 +1281,40 @@ fn spawn_forest_foliage(
             .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, tilt_x, tilt_z))
             .with_scale(Vec3::new(scale_xz, scale_y, scale_xz));
 
-        if custom_tree_exists {
-            commands.spawn((
-                SceneRoot(asset_server.load("models/pine_tree.glb#Scene0")),
+        commands
+            .spawn((
                 tf,
                 WallCollider {
                     half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
                 },
-            ));
-        } else {
-            commands
-                .spawn((
-                    Mesh3d(trunk_variants[v_idx].clone()),
-                    MeshMaterial3d(mats.tree_bark.clone()),
-                    tf,
-                    WallCollider {
-                        half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
-                    },
-                ))
-                .with_children(|parent| {
+            ))
+            .with_children(|parent| {
+                parent
+                    .spawn((
+                        Transform::IDENTITY,
+                        Visibility::Visible,
+                        ProceduralModelVisual(OptionalModelKind::PineTree),
+                    ))
+                    .with_children(|fallback| {
+                        fallback.spawn((
+                            Mesh3d(trunk_variants[v_idx].clone()),
+                            MeshMaterial3d(mats.tree_bark.clone()),
+                        ));
+                        fallback.spawn((
+                            Mesh3d(canopy_variants[v_idx].clone()),
+                            MeshMaterial3d(mats.pine_foliage.clone()),
+                            Transform::from_xyz(0.0, 5.2, 0.0).with_scale(Vec3::splat(1.35)),
+                        ));
+                    });
+                if let Some(scene) = game_assets.pine_tree_scene.clone() {
                     parent.spawn((
-                        Mesh3d(canopy_variants[v_idx].clone()),
-                        MeshMaterial3d(mats.pine_foliage.clone()),
-                        Transform::from_xyz(0.0, 5.2, 0.0).with_scale(Vec3::splat(1.35)),
+                        SceneRoot(scene),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                        ExternalModelVisual(OptionalModelKind::PineTree),
                     ));
-                });
-        }
+                }
+            });
     }
 
     for _ in 0..55 {
@@ -766,6 +1360,22 @@ fn spawn_forest_foliage(
     }
 }
 
+fn animate_night_particles(
+    time: Res<Time>,
+    mut particles: Query<(&mut Transform, &NightParticle)>,
+) {
+    let t = time.elapsed_secs();
+    for (mut transform, particle) in &mut particles {
+        let x_phase = t * particle.speed + particle.phase;
+        transform.translation = particle.origin
+            + Vec3::new(
+                x_phase.sin() * particle.radius.x,
+                (t * particle.speed * 1.7 + particle.phase).sin() * 0.14,
+                (t * particle.speed * 0.72 + particle.phase * 1.3).cos() * particle.radius.y,
+            );
+    }
+}
+
 fn animate_hinged_doors(
     time: Res<Time>,
     mut door_q: Query<(&mut HingedDoor, &mut Transform, &Children)>,
@@ -789,5 +1399,89 @@ fn animate_hinged_doors(
                 h_tf.rotation = Quat::from_rotation_z(hp.press_angle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MissionState;
+    use std::time::Duration;
+
+    #[test]
+    fn generator_audio_attenuates_with_distance() {
+        let close = spatial_attenuation(2.0, 5.0);
+        let inside_post = spatial_attenuation(10.0, 5.0);
+        assert!(close > inside_post);
+        assert!((0.0..1.0).contains(&inside_post));
+    }
+
+    #[test]
+    fn anomaly_waits_for_generator_check_and_return_to_post() {
+        let mut mission = MissionState::default();
+        let inside = Vec3::new(0.0, 0.0, 1.0);
+        mission.generator_running = true;
+        assert!(!should_trigger_anomaly(&mission, true, inside));
+
+        mission.reached_backyard = true;
+        assert!(!should_trigger_anomaly(&mission, false, inside));
+        assert!(should_trigger_anomaly(&mission, true, inside));
+        assert!(!should_trigger_anomaly(
+            &mission,
+            true,
+            Vec3::new(0.0, 0.0, 8.0)
+        ));
+    }
+
+    #[test]
+    fn flashlight_must_be_pointed_at_anomaly_to_reveal_it() {
+        assert!(beam_covers_target(
+            Vec3::ZERO,
+            -Vec3::Z,
+            34.0,
+            0.56,
+            Vec3::new(0.0, 0.0, -8.0)
+        ));
+        assert!(!beam_covers_target(
+            Vec3::ZERO,
+            -Vec3::Z,
+            34.0,
+            0.56,
+            Vec3::new(6.0, 0.0, -8.0)
+        ));
+        assert!(should_hide_anomaly(1.5, 2.0));
+        assert!(!should_hide_anomaly(1.49, 2.0));
+    }
+
+    #[test]
+    fn night_particles_drift_inside_their_local_radius() {
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs(1));
+
+        let mut app = App::new();
+        app.insert_resource(time)
+            .add_systems(Update, animate_night_particles);
+
+        let origin = Vec3::new(1.0, 2.0, 7.0);
+        let particle = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(origin),
+                NightParticle {
+                    origin,
+                    phase: 0.4,
+                    speed: 0.5,
+                    radius: Vec2::new(0.3, 0.2),
+                },
+            ))
+            .id();
+
+        app.update();
+
+        let offset = app.world().get::<Transform>(particle).unwrap().translation - origin;
+        assert!(offset.x.abs() <= 0.3);
+        assert!(offset.y.abs() <= 0.14);
+        assert!(offset.z.abs() <= 0.2);
+        assert!(offset.length_squared() > 0.0);
     }
 }

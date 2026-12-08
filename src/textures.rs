@@ -1,3 +1,5 @@
+use crate::assets::GameAssets;
+use bevy::asset::{AssetServer, LoadState};
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -7,7 +9,9 @@ pub struct ProceduralTexturesPlugin;
 
 impl Plugin for ProceduralTexturesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameMaterials>();
+        app.init_resource::<GameAssets>()
+            .init_resource::<GameMaterials>()
+            .add_systems(Update, apply_external_textures);
     }
 }
 
@@ -283,6 +287,81 @@ impl FromWorld for GameMaterials {
                 emissive: LinearRgba::rgb(0.4, 3.5, 0.7),
                 ..default()
             }),
+        }
+    }
+}
+
+fn apply_external_textures(
+    asset_server: Res<AssetServer>,
+    assets: Res<GameAssets>,
+    game_materials: Res<GameMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    apply_base_color_texture(
+        &asset_server,
+        assets.weathered_wall.as_ref(),
+        &mut materials,
+        &[&game_materials.wall_plaster, &game_materials.wall_wainscot],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.heritage_tile.as_ref(),
+        &mut materials,
+        &[&game_materials.ceramic_floor],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.wood_teak.as_ref(),
+        &mut materials,
+        &[&game_materials.aged_wood, &game_materials.dark_timber],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.rusted_metal.as_ref(),
+        &mut materials,
+        &[&game_materials.genset_body],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.forest_ground.as_ref(),
+        &mut materials,
+        &[&game_materials.forest_soil],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.tree_bark.as_ref(),
+        &mut materials,
+        &[&game_materials.tree_bark],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.tree_foliage.as_ref(),
+        &mut materials,
+        &[&game_materials.pine_foliage],
+    );
+}
+
+fn apply_base_color_texture(
+    asset_server: &AssetServer,
+    texture: Option<&Handle<Image>>,
+    materials: &mut Assets<StandardMaterial>,
+    targets: &[&Handle<StandardMaterial>],
+) {
+    let Some(texture) = texture else {
+        return;
+    };
+    if !matches!(
+        asset_server.get_load_state(texture.id()),
+        Some(LoadState::Loaded)
+    ) {
+        return;
+    }
+
+    for handle in targets {
+        if let Some(material) = materials.get_mut(*handle) {
+            if material.base_color_texture.as_ref() != Some(texture) {
+                material.base_color_texture = Some(texture.clone());
+            }
         }
     }
 }

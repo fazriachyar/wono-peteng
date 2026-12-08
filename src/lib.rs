@@ -1,6 +1,8 @@
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
+mod assets;
+mod audio;
 mod meshes;
 mod phone_system;
 mod player;
@@ -122,25 +124,24 @@ fn animate_horror_atmosphere(
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
         let base_density = if mission.generator_running {
-            0.052
+            0.032
         } else {
-            0.038 + mission.horror_tension * 0.014
+            0.032 + (mission.horror_tension - 0.18).max(0.0) * 0.004
         };
         fog.falloff = FogFalloff::Exponential {
-            density: base_density + (t * 0.28).sin() * 0.0025,
+            density: base_density + (t * 0.28).sin() * 0.001,
         };
     }
 
     for (mut light, lamp) in &mut flicker_q {
         let wave = (t * lamp.speed + lamp.phase).sin() * 0.5 + 0.5;
-        let spike = ((t * 17.3 + lamp.phase * 3.1).sin() * (t * 29.7).cos()).max(0.0);
-        let instability = if mission.generator_running {
-            0.38
-        } else {
-            0.15
-        };
-        let factor =
-            (1.0 - instability * (1.0 - wave) - instability * 1.45 * spike.powi(4)).max(0.10);
+        let irregular = (t * lamp.speed * 2.73 + lamp.phase * 5.31).sin() * 0.5 + 0.5;
+        let pulse = ((t * lamp.speed * 4.7 + lamp.phase * 2.1).sin())
+            .max(0.0)
+            .powi(10);
+        let instability = if mission.generator_running { 1.15 } else { 1.0 };
+        let fluctuation = 0.55 * (1.0 - wave) + 0.45 * (1.0 - irregular) + 0.2 * pulse;
+        let factor = (1.0 - lamp.variation * instability * fluctuation).clamp(0.88, 1.0);
         light.intensity = lamp.base_intensity * factor;
     }
 }
@@ -164,6 +165,9 @@ mod tests {
                     pitch: 0.0,
                     walk_bob_timer: 0.0,
                     sway_offset: Vec2::ZERO,
+                    movement_velocity: Vec2::ZERO,
+                    camera_bob: Vec2::ZERO,
+                    camera_roll: 0.0,
                 },
             ))
             .id();
@@ -227,6 +231,7 @@ mod tests {
                     base_intensity: 100.0,
                     speed: 1.0,
                     phase: 0.0,
+                    variation: 0.15,
                 },
             ))
             .id();
@@ -237,7 +242,7 @@ mod tests {
             _ => panic!("expected exponential fog"),
         };
         let initial_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
-        assert!((initial_density - 0.04052).abs() < 0.0001);
+        assert!((initial_density - 0.032).abs() < 0.0001);
         assert!((initial_intensity - 92.5).abs() < 0.01);
 
         app.world_mut()
@@ -250,7 +255,7 @@ mod tests {
             _ => panic!("expected exponential fog"),
         };
         let running_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
-        assert!((running_density - 0.052).abs() < 0.0001);
+        assert!((running_density - 0.032).abs() < 0.0001);
         assert!(running_intensity < initial_intensity);
     }
 }
