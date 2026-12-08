@@ -11,8 +11,8 @@ jobs:
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+      ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/28.2.13676358
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/28.2.13676358
 
     steps:
       - name: Checkout repository
@@ -33,14 +33,22 @@ jobs:
           sudo apt-get install -y pkg-config libssl-dev libasound2-dev libudev-dev cmake clang lld
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
           cargo install cargo-apk --locked
 
       - name: Build APK (arm64-v8a & x86_64)
         run: |
-          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           keytool -genkey -v -keystore release.keystore -alias wonopeteng -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=WonoPeteng, OU=Dev, O=GameDev, L=Jakarta, S=Jakarta, C=ID"
           cargo apk build --lib --release
+          for apk in target/release/apk/*.apk; do
+            aligned="${apk%.apk}.aligned.apk"
+            zipalign -P 16 -f 4 "$apk" "$aligned"
+            apksigner sign --ks release.keystore --ks-key-alias wonopeteng --ks-pass pass:android --key-pass pass:android "$aligned"
+            mv "$aligned" "$apk"
+            zipalign -c -P 16 -v 4 "$apk"
+            apksigner verify --verbose "$apk"
+          done
           ls -lh target/release/apk/*.apk
 
       - name: Upload APK artifacts
