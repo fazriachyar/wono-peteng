@@ -1,6 +1,6 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
-use crate::player::{PlayerControls, PlayerInputSet};
+use crate::player::{IntroJourney, PlayerControls, PlayerInputSet};
 use crate::textures::GameMaterials;
 use crate::world_ch1::GeneratorInteractable;
 use crate::{GamePhase, MissionState};
@@ -12,7 +12,8 @@ impl Plugin for PhonePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameAssets>()
             .init_resource::<PhoneState>()
-            .add_systems(Startup, setup_phone_hud)
+            .init_resource::<IntroJourney>()
+            .add_systems(Update, setup_phone_hud.run_if(crate::game_has_started))
             .add_systems(
                 Update,
                 (
@@ -21,7 +22,8 @@ impl Plugin for PhonePlugin {
                     sync_hud_overlay,
                 )
                     .chain()
-                    .after(PlayerInputSet),
+                    .after(PlayerInputSet)
+                    .run_if(crate::game_has_started),
             );
     }
 }
@@ -33,6 +35,46 @@ pub enum PhoneTab {
     Camera,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingSms {
+    GeneratorAcknowledgement,
+    FirstCabin,
+    SecondCabinWarning,
+    FinalReturn,
+}
+
+impl PendingSms {
+    fn message(self) -> &'static str {
+        match self {
+            Self::GeneratorAcknowledgement => {
+                "Foto diterima, Bim. Genset aman. Jalur listrik bawah tanah ke tiga gubuk pantau putus. Tarik kabel cadangan dari genset ke Gubuk Utara, Timur, dan Barat."
+            }
+            Self::FirstCabin => {
+                "Bagus, Bim. Gubuk pertama sudah menyala. Tetap fokus dan lanjutkan ke dua gubuk lainnya."
+            }
+            Self::SecondCabinWarning => {
+                "Kalau dengar suara yang manggil namamu dari balik pohon, jangan disahutin, Bim. Fokus pasang kabel terakhir."
+            }
+            Self::FinalReturn => {
+                "Semua gubuk sudah menyala. Segera kembali masuk ke Pos Sektor IV, amankan diri, dan tutup shift malam. Jangan keluar lagi."
+            }
+        }
+    }
+
+    fn status(self) -> &'static str {
+        match self {
+            Self::GeneratorAcknowledgement => {
+                "Pak Hendra: jalur listrik bawah tanah putus. Sambungkan kabel cadangan ke 3 gubuk."
+            }
+            Self::FirstCabin => "Pak Hendra: gubuk pertama menyala. Teruskan dengan hati-hati.",
+            Self::SecondCabinWarning => {
+                "Pak Hendra memperingatkan Bima agar tidak menyahut suara dari balik pohon."
+            }
+            Self::FinalReturn => "Pak Hendra meminta Bima segera kembali ke Pos Sektor IV.",
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct PhoneState {
     pub is_open: bool,
@@ -41,10 +83,14 @@ pub struct PhoneState {
     pub cutscene_timer: f32,
     pub camera_target_locked: bool,
     pub dirty_screen: bool,
+    start_requested: bool,
     pub typing_active: bool,
     typing_elapsed: f32,
     typing_duration: f32,
-    pending_report_reply: bool,
+    pending_sms: Option<PendingSms>,
+    cable_sms_stage: usize,
+    last_powered_hut_count: usize,
+    incoming_messages: Vec<&'static str>,
     signal_bars: u8,
     signal_timer: f32,
     signal_phase: f32,
@@ -62,10 +108,14 @@ impl Default for PhoneState {
             cutscene_timer: 0.0,
             camera_target_locked: false,
             dirty_screen: true,
+            start_requested: false,
             typing_active: false,
             typing_elapsed: 0.0,
             typing_duration: 0.0,
-            pending_report_reply: false,
+            pending_sms: None,
+            cable_sms_stage: 0,
+            last_powered_hut_count: 0,
+            incoming_messages: Vec::new(),
             signal_bars: 2,
             signal_timer: 0.0,
             signal_phase: 0.0,
@@ -108,7 +158,12 @@ struct HudCrosshair;
 #[derive(Component)]
 struct HudScreenFlash;
 
-fn setup_phone_hud(mut commands: Commands) {
+fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
+    if *phase == GamePhase::MainMenu || *hud_spawned {
+        return;
+    }
+    *hud_spawned = true;
+
     commands
         .spawn((
             Node {
@@ -207,6 +262,7 @@ fn update_cutscene_and_phone_input(
     assets: Res<GameAssets>,
     time: Res<Time>,
     controls: Res<PlayerControls>,
+    intro_journey: Res<IntroJourney>,
     mut phase: ResMut<GamePhase>,
     mut phone: ResMut<PhoneState>,
     mut mission: ResMut<MissionState>,
@@ -240,18 +296,25 @@ fn update_cutscene_and_phone_input(
         phone.dirty_screen = true;
     }
 
-    if phone.pending_report_reply {
+    if let Some(pending_sms) = phone.pending_sms {
         phone.typing_elapsed += dt;
         if phone.typing_elapsed >= phone.typing_duration {
-            phone.pending_report_reply = false;
+            phone.pending_sms = None;
             phone.typing_active = false;
             phone.is_open = true;
             phone.active_tab = PhoneTab::Sms;
+            phone.incoming_messages.push(pending_sms.message());
             phone.dirty_screen = true;
-            mission.status_hint =
-                "Pak Hendra: 'Foto diterima, Bima. Genset sudah aman. Tetap waspada di dalam pos.'"
-                    .to_string();
-            *phase = GamePhase::ChapterComplete;
+            mission.status_hint = pending_sms.status().to_string();
+            match pending_sms {
+                PendingSms::GeneratorAcknowledgement => {
+                    mission.generator_reply_received = true;
+                }
+                PendingSms::FirstCabin | PendingSms::SecondCabinWarning => {}
+                PendingSms::FinalReturn => {
+                    mission.final_return_sms_received = true;
+                }
+            }
             trigger_incoming_sms(&mut phone);
             play_phone_sfx(&mut commands, &assets, "sms_ringtone");
         }
@@ -277,20 +340,53 @@ fn update_cutscene_and_phone_input(
                 phone.typing_duration = typing_duration(phone.cutscene_step);
                 phone.dirty_screen = true;
             }
-        } else if phone.cutscene_step >= INTRO_SMS_LINES.len()
-            && (controls.advance_just_pressed || controls.phone_just_pressed)
-        {
-            *phase = GamePhase::Playing;
-            phone.is_open = false;
-            phone.dirty_screen = true;
-            mission.status_hint =
-                "Klik layar untuk kunci kamera. Dekati Pintu Utama lalu tekan [E].".to_string();
+        } else if phone.cutscene_step >= INTRO_SMS_LINES.len() {
+            phone.start_requested |= controls.advance_just_pressed || controls.phone_just_pressed;
+            if intro_journey.arrived && phone.start_requested {
+                *phase = GamePhase::Playing;
+                phone.is_open = false;
+                phone.start_requested = false;
+                phone.dirty_screen = true;
+                mission.status_hint =
+                    "Dekati Pintu Utama lalu tekan [E] untuk masuk ke Pos Sektor IV.".to_string();
+            } else if phone.start_requested
+                && !mission
+                    .status_hint
+                    .contains("Bima berjalan menuju Pos Sektor IV")
+            {
+                mission.status_hint =
+                    "Bima berjalan menuju Pos Sektor IV; kontrol penuh terbuka saat tiba."
+                        .to_string();
+            }
         }
         return;
     }
 
     if *phase != GamePhase::Playing {
         return;
+    }
+
+    let powered_huts = mission.powered_hut_count().min(3);
+    if phone.last_powered_hut_count != powered_huts {
+        phone.last_powered_hut_count = powered_huts;
+        phone.dirty_screen = true;
+    }
+    let next_cable_sms_stage = phone.cable_sms_stage + 1;
+    if mission.generator_reply_received
+        && powered_huts >= next_cable_sms_stage
+        && next_cable_sms_stage <= 3
+        && phone.pending_sms.is_none()
+    {
+        phone.cable_sms_stage = next_cable_sms_stage;
+        phone.pending_sms = Some(match next_cable_sms_stage {
+            1 => PendingSms::FirstCabin,
+            2 => PendingSms::SecondCabinWarning,
+            _ => PendingSms::FinalReturn,
+        });
+        phone.typing_active = true;
+        phone.typing_elapsed = 0.0;
+        phone.typing_duration = 2.2;
+        phone.dirty_screen = true;
     }
 
     if phone.is_open && phone.active_tab == PhoneTab::Camera {
@@ -363,7 +459,7 @@ fn update_cutscene_and_phone_input(
         phone.typing_active = true;
         phone.typing_elapsed = 0.0;
         phone.typing_duration = 2.35;
-        phone.pending_report_reply = true;
+        phone.pending_sms = Some(PendingSms::GeneratorAcknowledgement);
         phone.dirty_screen = true;
     }
 }
@@ -517,7 +613,7 @@ fn render_3d_phone_screen_texture(
                     fill_rect(data, w, h, 94 + dot * 18, 359, 7, 7, [175, 235, 185]);
                 }
             }
-            if mission.report_sent && !phone.pending_report_reply {
+            if mission.report_sent && phone.pending_sms.is_none() {
                 fill_rect(data, w, h, 44, 386, 196, 48, [34, 92, 58]);
                 fill_rect(data, w, h, 56, 402, 165, 7, [200, 255, 210]);
             }
@@ -537,6 +633,23 @@ fn render_3d_phone_screen_texture(
                 let box_col = if *done { [65, 225, 115] } else { [80, 95, 85] };
                 fill_rect(data, w, h, 20, y0, 20, 20, box_col);
                 fill_rect(data, w, h, 50, y0 + 5, 176, 8, [160, 210, 175]);
+            }
+            for index in 0..3 {
+                let powered = mission.powered_huts[index];
+                fill_rect(
+                    data,
+                    w,
+                    h,
+                    24 + index * 36,
+                    402,
+                    24,
+                    12,
+                    if powered {
+                        [65, 225, 115]
+                    } else {
+                        [65, 82, 70]
+                    },
+                );
             }
         }
         PhoneTab::Camera => {
@@ -598,21 +711,67 @@ fn fill_rect(
 fn sync_hud_overlay(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
+    intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
-    mut top_q: Query<&mut Text, With<HudTopBarText>>,
-    mut top_panel_q: Query<&mut Node, (With<HudTopBarPanel>, Without<HudPhoneReaderPanel>)>,
+    mut top_q: Query<
+        &mut Text,
+        (
+            With<HudTopBarText>,
+            Without<HudPhoneReaderText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut top_panel_q: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<HudTopBarPanel>,
+            Without<HudPhoneReaderPanel>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
     mut panel_q: Query<
         (&mut Visibility, &mut Node),
         (
             With<HudPhoneReaderPanel>,
             Without<HudTopBarPanel>,
             Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
         ),
     >,
-    mut reader_q: Query<&mut Text, (With<HudPhoneReaderText>, Without<HudTopBarText>)>,
+    mut reader_q: Query<
+        &mut Text,
+        (
+            With<HudPhoneReaderText>,
+            Without<HudTopBarText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut crosshair_q: Query<
+        &mut Visibility,
+        (
+            With<HudCrosshair>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneReaderPanel>,
+            Without<HudScreenFlash>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
     mut flash_q: Query<
         (&mut BackgroundColor, &mut Visibility),
-        (With<HudScreenFlash>, Without<HudPhoneReaderPanel>),
+        (
+            With<HudScreenFlash>,
+            Without<HudPhoneReaderPanel>,
+            Without<HudTopBarPanel>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
     >,
 ) {
     let battery_percent = (phone.battery.clamp(0.0, 1.0) * 100.0).round() as u8;
@@ -632,14 +791,28 @@ fn sync_hud_overlay(
 
     if let Ok(mut top_text) = top_q.get_single_mut() {
         let phase_tag = match *phase {
+            GamePhase::MainMenu => "MENU UTAMA",
             GamePhase::IntroSmsCutscene => "CUTSCENE SMS",
             GamePhase::Playing => "PATROLI MALAM",
             GamePhase::ChapterComplete => "CHAPTER 1 SELESAI",
         };
+        let cable_progress = if mission.generator_reply_received
+            || mission.powered_hut_count() > 0
+            || mission.final_return_sms_received
+        {
+            format!(
+                "\nGubuk menyala: {}/3 | Arah: {}",
+                mission.powered_hut_count(),
+                mission.next_hut_direction()
+            )
+        } else {
+            String::new()
+        };
         top_text.0 = format!(
-            "[{}] {}\nSinyal: {}/2 | Baterai: {}%{}{}",
+            "[{}] {}{}\nSinyal: {}/2 | Baterai: {}%{}{}",
             phase_tag,
             mission.status_hint,
+            cable_progress,
             phone.signal_bars,
             battery_percent,
             battery_warning,
@@ -648,9 +821,10 @@ fn sync_hud_overlay(
         top_text.0.push_str(&format!("\n{}", CONTROL_HINT));
     }
 
-    let show_reader = *phase == GamePhase::IntroSmsCutscene
-        || *phase == GamePhase::ChapterComplete
-        || phone.is_open;
+    let show_reader = *phase != GamePhase::MainMenu
+        && (*phase == GamePhase::IntroSmsCutscene
+            || *phase == GamePhase::ChapterComplete
+            || phone.is_open);
 
     let elapsed = (0.32 - phone.sms_effect_timer).max(0.0);
     let shake_strength = if phone.sms_effect_timer > 0.0 {
@@ -661,9 +835,22 @@ fn sync_hud_overlay(
     let shake_x = (elapsed * 92.0).sin() * shake_strength;
     let shake_y = (elapsed * 117.0).cos() * shake_strength;
 
-    if let Ok(mut node) = top_panel_q.get_single_mut() {
+    if let Ok((mut node, mut visibility)) = top_panel_q.get_single_mut() {
         node.left = Val::Px(18.0 + shake_x);
         node.top = Val::Px(16.0 + shake_y);
+        *visibility = if *phase == GamePhase::MainMenu {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+    }
+
+    if let Ok(mut visibility) = crosshair_q.get_single_mut() {
+        *visibility = if *phase == GamePhase::MainMenu {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
     }
 
     if let Ok((mut vis, mut node)) = panel_q.get_single_mut() {
@@ -714,23 +901,25 @@ fn sync_hud_overlay(
                 msg.push_str(typing_dots(phone.typing_elapsed));
             } else if count < INTRO_SMS_LINES.len() {
                 msg.push_str("[Menunggu pesan berikutnya... Tekan SPASI untuk meminta balasan]");
+            } else if !intro_journey.arrived {
+                msg.push_str("[Bima sedang berjalan menuju Pos Sektor IV...]");
             } else {
                 msg.push_str("[Tekan ENTER atau H untuk menurunkan HP & mulai tugas]");
             }
-            append_phone_status(&mut msg, &phone, battery_percent, battery_warning);
+            append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
             body_text.0 = msg;
             return;
         }
 
         if *phase == GamePhase::ChapterComplete {
-            let mut msg = "HP BIMA — LAPORAN TERKIRIM
+            let mut msg = "HP BIMA — SHIFT MALAM SELESAI
 ----------------------------------------
-[FOTO BUKTI TERKIRIM KE PAK HENDRA]
+[3/3 GUBUK MENYALA | BIMA KEMBALI KE POS]
 
-Pak Hendra: \"Foto diterima, Bima. Genset sudah aman. Tetap waspada di dalam pos, jangan keluar jauh ke bukit kabut malam ini.\"
+Pak Hendra: \"Terima kasih, Bima. Semua gubuk teraliri listrik. Tetap di dalam pos sampai regu pagi tiba.\"
 
 === CHAPTER 1 SELESAI ===".to_string();
-            append_phone_status(&mut msg, &phone, battery_percent, battery_warning);
+            append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
             body_text.0 = msg;
             return;
         }
@@ -749,28 +938,38 @@ Pak Hendra: \"Foto diterima, Bima. Genset sudah aman. Tetap waspada di dalam pos
                 if mission.report_sent {
                     msg.push_str("\nBima: Foto genset sudah saya kirim, Pak.\n");
                 }
+                for reply in &phone.incoming_messages {
+                    msg.push_str("\nPak Hendra: \"");
+                    msg.push_str(reply);
+                    msg.push_str("\"\n");
+                }
                 if phone.typing_active {
                     msg.push_str("\nPak Hendra sedang mengetik");
                     msg.push_str(typing_dots(phone.typing_elapsed));
                     msg.push('\n');
-                } else if *phase == GamePhase::ChapterComplete {
-                    msg.push_str("\nPak Hendra: Foto diterima, Bima. Tetap waspada.\n");
                 }
-                append_phone_status(&mut msg, &phone, battery_percent, battery_warning);
+                append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
                 msg
             }
             PhoneTab::Objective => {
                 let mut msg = format!(
                     "HP BIMA — DAFTAR TUGAS SHIFT MALAM
 ----------------------------------------
+[{}] Tiba di Pos Sektor IV
 [{}] Masuk ke rumah dinas
 [{}] Periksa buku log patroli (opsional)
 [{}] Menuju halaman belakang
 [{}] Nyalakan genset cadangan ([E])
 [{}] Foto bukti genset menyala ([C])
-[{}] Kirim laporan ke Pak Hendra ([Enter])
+[{}] Kirim bukti ke Pak Hendra ([Enter])
+
+Gubuk menyala: {}/3
+Arah berikutnya: {}
+[{}] Terima pesan kembali ke Pos
+[{}] Kembali masuk ke Pos Sektor IV
 
 [H] Tutup HP | [C] Buka Kamera",
+                    if mission.arrived_at_post { "x" } else { " " },
                     if mission.entered_house { "x" } else { " " },
                     if mission.inspected_logbook { "x" } else { " " },
                     if mission.reached_backyard { "x" } else { " " },
@@ -781,8 +980,16 @@ Pak Hendra: \"Foto diterima, Bima. Genset sudah aman. Tetap waspada di dalam pos
                         " "
                     },
                     if mission.report_sent { "x" } else { " " },
+                    mission.powered_hut_count(),
+                    mission.next_hut_direction(),
+                    if mission.final_return_sms_received {
+                        "x"
+                    } else {
+                        " "
+                    },
+                    if mission.returned_to_post { "x" } else { " " },
                 );
-                append_phone_status(&mut msg, &phone, battery_percent, battery_warning);
+                append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
                 msg
             }
             PhoneTab::Camera => {
@@ -815,11 +1022,24 @@ Status Bidikan: {}
     }
 }
 
-fn append_phone_status(msg: &mut String, phone: &PhoneState, battery_percent: u8, warning: &str) {
+fn append_phone_status(
+    msg: &mut String,
+    phone: &PhoneState,
+    mission: &MissionState,
+    battery_percent: u8,
+    warning: &str,
+) {
     msg.push_str(&format!(
         "\n\nSinyal: {}/2 bar | Baterai: {}%{}",
         phone.signal_bars, battery_percent, warning
     ));
+    if mission.generator_reply_received || mission.powered_hut_count() > 0 {
+        msg.push_str(&format!(
+            "\nGubuk menyala: {}/3 | Arah: {}",
+            mission.powered_hut_count(),
+            mission.next_hut_direction()
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -835,6 +1055,7 @@ mod tests {
             .insert_resource(GameAssets::empty())
             .insert_resource(GamePhase::IntroSmsCutscene)
             .insert_resource(PhoneState::default())
+            .insert_resource(IntroJourney::default())
             .insert_resource(MissionState::default())
             .insert_resource(PlayerControls {
                 advance_just_pressed: true,
@@ -851,11 +1072,111 @@ mod tests {
     }
 
     #[test]
+    fn generator_acknowledgement_starts_the_cable_stage_without_completing_chapter() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(GameAssets::empty())
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(PlayerControls::default())
+            .insert_resource(IntroJourney::default())
+            .insert_resource(MissionState::default())
+            .insert_resource(PhoneState {
+                pending_sms: Some(PendingSms::GeneratorAcknowledgement),
+                typing_active: true,
+                typing_duration: 0.1,
+                ..default()
+            })
+            .add_systems(Update, update_cutscene_and_phone_input);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.2));
+
+        app.update();
+
+        let mission = app.world().resource::<MissionState>();
+        let phone = app.world().resource::<PhoneState>();
+        assert!(mission.generator_reply_received);
+        assert!(!mission.final_return_sms_received);
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+        assert_eq!(phone.incoming_messages.len(), 1);
+        assert!(phone.incoming_messages[0].contains("tiga gubuk pantau"));
+    }
+
+    #[test]
+    fn cabin_sms_escalation_is_ordered_through_the_final_return_message() {
+        let mut mission = MissionState::default();
+        mission.generator_reply_received = true;
+        mission.powered_huts[0] = true;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(GameAssets::empty())
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(PlayerControls::default())
+            .insert_resource(IntroJourney::default())
+            .insert_resource(mission)
+            .insert_resource(PhoneState::default())
+            .add_systems(Update, update_cutscene_and_phone_input);
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<PhoneState>().pending_sms,
+            Some(PendingSms::FirstCabin)
+        );
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(2.3));
+        app.update();
+        assert_eq!(
+            app.world().resource::<PhoneState>().incoming_messages,
+            vec![PendingSms::FirstCabin.message()]
+        );
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+
+        app.world_mut().resource_mut::<MissionState>().powered_huts[1] = true;
+        app.update();
+        assert_eq!(
+            app.world().resource::<PhoneState>().pending_sms,
+            Some(PendingSms::SecondCabinWarning)
+        );
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(2.3));
+        app.update();
+        let phone = app.world().resource::<PhoneState>();
+        assert!(phone
+            .incoming_messages
+            .last()
+            .is_some_and(|message| message.contains("jangan disahutin")));
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+
+        app.world_mut().resource_mut::<MissionState>().powered_huts[2] = true;
+        app.update();
+        assert_eq!(
+            app.world().resource::<PhoneState>().pending_sms,
+            Some(PendingSms::FinalReturn)
+        );
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(2.3));
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MissionState>()
+                .final_return_sms_received
+        );
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+    }
+
+    #[test]
     fn hud_overlay_queries_are_disjoint() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(GamePhase::Playing)
             .insert_resource(PhoneState::default())
+            .insert_resource(IntroJourney::default())
             .insert_resource(MissionState::default())
             .add_systems(Update, sync_hud_overlay);
 
@@ -908,6 +1229,10 @@ mod tests {
             .add_plugins(AssetPlugin::default())
             .insert_resource(GameAssets::empty())
             .insert_resource(GamePhase::IntroSmsCutscene)
+            .insert_resource(IntroJourney {
+                elapsed: 24.0,
+                arrived: true,
+            })
             .insert_resource(PhoneState {
                 cutscene_step: INTRO_SMS_LINES.len(),
                 ..default()
@@ -928,5 +1253,41 @@ mod tests {
             .resource::<MissionState>()
             .status_hint
             .contains("Pintu Utama"));
+    }
+
+    #[test]
+    fn opening_controls_remain_locked_until_bima_reaches_the_post() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .insert_resource(GameAssets::empty())
+            .insert_resource(GamePhase::IntroSmsCutscene)
+            .insert_resource(IntroJourney::default())
+            .insert_resource(PhoneState {
+                cutscene_step: INTRO_SMS_LINES.len(),
+                ..default()
+            })
+            .insert_resource(MissionState::default())
+            .insert_resource(PlayerControls {
+                advance_just_pressed: true,
+                ..default()
+            })
+            .add_systems(Update, update_cutscene_and_phone_input);
+
+        app.update();
+        assert_eq!(
+            *app.world().resource::<GamePhase>(),
+            GamePhase::IntroSmsCutscene
+        );
+        assert!(app.world().resource::<PhoneState>().is_open);
+
+        app.world_mut().resource_mut::<IntroJourney>().arrived = true;
+        app.world_mut()
+            .resource_mut::<PlayerControls>()
+            .advance_just_pressed = false;
+        app.update();
+
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+        assert!(!app.world().resource::<PhoneState>().is_open);
     }
 }

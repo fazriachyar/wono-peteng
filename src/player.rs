@@ -6,23 +6,30 @@ use crate::meshes::{
 use crate::phone_system::PhoneState;
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
-    GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
-    LogbookInteractable, SpatialAudioEmitter, WallCollider,
+    CabinHorrorSilhouette, CabinInteriorLight, CabinPowerIndicator, CabinPowerPanel, CablePickup,
+    CableStatus, GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
+    LogbookInteractable, PowerCableNetwork, PowerSurge, SpatialAudioEmitter, WallCollider,
+    INTRO_END_Z, INTRO_START_Z,
 };
-use crate::{GamePhase, MissionState};
+use crate::{GamePhase, GraphicsSettings, MissionState};
 use bevy::audio::{SpatialListener, Volume};
+use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
 use bevy::input::mouse::MouseMotion;
 #[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
+use bevy::render::camera::Exposure;
 #[cfg(not(target_os = "android"))]
 use bevy::window::CursorGrabMode;
 use bevy::window::PrimaryWindow;
 #[cfg(target_os = "android")]
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+
+const INTRO_WALK_DURATION: f32 = 24.0;
 
 pub struct PlayerPlugin;
 
@@ -30,8 +37,11 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerControls>()
             .init_resource::<StaminaState>()
+            .init_resource::<IntroJourney>()
+            .init_resource::<HorrorCameraFocus>()
+            .init_resource::<PowerCableNetwork>()
             .configure_sets(Update, PlayerInputSet)
-            .add_systems(Startup, spawn_bima_player)
+            .add_systems(Update, spawn_bima_player.run_if(crate::game_has_started))
             .add_systems(
                 Update,
                 (
@@ -40,7 +50,8 @@ impl Plugin for PlayerPlugin {
                     handle_world_interactions,
                 )
                     .chain()
-                    .after(PlayerInputSet),
+                    .after(PlayerInputSet)
+                    .run_if(crate::game_has_started),
             );
 
         #[cfg(not(target_os = "android"))]
@@ -52,7 +63,11 @@ impl Plugin for PlayerPlugin {
         );
 
         #[cfg(target_os = "android")]
-        app.add_systems(Startup, setup_mobile_controls).add_systems(
+        app.add_systems(
+            Update,
+            setup_mobile_controls.run_if(crate::game_has_started),
+        )
+        .add_systems(
             Update,
             (collect_mobile_controls, sync_mobile_controls)
                 .chain()
@@ -76,6 +91,62 @@ pub struct PlayerControls {
     pub submit_just_pressed: bool,
     pub advance_just_pressed: bool,
     pub mouse_left_just_pressed: bool,
+}
+
+#[derive(Resource)]
+pub struct IntroJourney {
+    pub(crate) elapsed: f32,
+    pub(crate) arrived: bool,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct HorrorCameraFocus {
+    pub target_pos: Option<Vec3>,
+    pub remaining: f32,
+    pub duration: f32,
+    pub(crate) queued_targets: VecDeque<(Vec3, f32)>,
+}
+
+impl Default for HorrorCameraFocus {
+    fn default() -> Self {
+        Self {
+            target_pos: None,
+            remaining: 0.0,
+            duration: 1.8,
+            queued_targets: VecDeque::new(),
+        }
+    }
+}
+
+impl HorrorCameraFocus {
+    pub fn trigger(&mut self, target_pos: Vec3, duration: f32) {
+        let duration = duration.clamp(1.5, 2.0);
+        if self.remaining > 0.0 {
+            self.queued_targets.push_back((target_pos, duration));
+            return;
+        }
+        self.target_pos = Some(target_pos);
+        self.duration = duration;
+        self.remaining = self.duration;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.remaining > 0.0 && self.target_pos.is_some()
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CarriedCable {
+    pub cable_id: u8,
+}
+
+impl Default for IntroJourney {
+    fn default() -> Self {
+        Self {
+            elapsed: 0.0,
+            arrived: false,
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -132,6 +203,64 @@ pub struct FlashlightLensMesh;
 #[derive(Component)]
 pub struct LeftPhoneArm {
     pub raise_alpha: f32,
+}
+
+#[derive(SystemParam)]
+struct WorldInteractionQueries<'w, 's> {
+    player: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Transform,
+            &'static PlayerRoot,
+            Option<&'static CarriedCable>,
+        ),
+    >,
+    doors: Query<'w, 's, (&'static mut HingedDoor, &'static Transform)>,
+    logbook: Query<'w, 's, &'static Transform, With<LogbookInteractable>>,
+    generator: Query<'w, 's, &'static Transform, With<GeneratorInteractable>>,
+    generator_indicator:
+        Query<'w, 's, &'static mut MeshMaterial3d<StandardMaterial>, With<GeneratorIndicatorLed>>,
+    generator_light: Query<'w, 's, &'static mut PointLight, With<GeneratorWorkLight>>,
+    cabin_panels: Query<'w, 's, (&'static mut CabinPowerPanel, &'static Transform)>,
+    cabin_indicators: Query<
+        'w,
+        's,
+        (
+            &'static CabinPowerIndicator,
+            &'static mut MeshMaterial3d<StandardMaterial>,
+        ),
+        (Without<GeneratorIndicatorLed>, Without<FlashlightLensMesh>),
+    >,
+    cabin_lights: Query<
+        'w,
+        's,
+        (
+            &'static CabinInteriorLight,
+            &'static mut PointLight,
+            Option<&'static mut PowerSurge>,
+        ),
+        Without<GeneratorWorkLight>,
+    >,
+    cable_pickups: Query<'w, 's, (&'static CablePickup, &'static Transform)>,
+    horror_silhouettes: Query<
+        'w,
+        's,
+        (
+            &'static CabinHorrorSilhouette,
+            &'static Transform,
+            &'static mut Visibility,
+        ),
+    >,
+    flashlight_arm: Query<'w, 's, &'static mut RightFlashlightArm>,
+    flashlight_beam: Query<'w, 's, &'static mut SpotLight, With<FlashlightBeam>>,
+    flashlight_lens: Query<
+        'w,
+        's,
+        &'static mut MeshMaterial3d<StandardMaterial>,
+        (With<FlashlightLensMesh>, Without<GeneratorIndicatorLed>),
+    >,
 }
 
 #[derive(Component)]
@@ -198,7 +327,16 @@ fn collect_desktop_controls(
 }
 
 #[cfg(target_os = "android")]
-fn setup_mobile_controls(mut commands: Commands) {
+fn setup_mobile_controls(
+    mut commands: Commands,
+    phase: Res<GamePhase>,
+    mut controls_spawned: Local<bool>,
+) {
+    if *phase == GamePhase::MainMenu || *controls_spawned {
+        return;
+    }
+    *controls_spawned = true;
+
     commands
         .spawn((
             Node {
@@ -386,9 +524,17 @@ fn spawn_bima_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mats: Res<GameMaterials>,
+    settings: Res<GraphicsSettings>,
+    phase: Res<GamePhase>,
+    mut player_spawned: Local<bool>,
 ) {
+    if *phase == GamePhase::MainMenu || *player_spawned {
+        return;
+    }
+    *player_spawned = true;
+
     let start_x = 0.0;
-    let start_z = 11.4;
+    let start_z = INTRO_START_Z;
     let start_y = terrain_height_at(start_x, start_z);
 
     let hand_right_mesh = meshes.add(build_bima_hand_mesh(false));
@@ -443,6 +589,9 @@ fn spawn_bima_player(
                 .spawn((
                     Camera3d::default(),
                     Msaa::Off,
+                    Exposure {
+                        ev100: settings.brightness.ev100(),
+                    },
                     SpatialListener::new(0.18),
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
@@ -590,11 +739,14 @@ fn player_look_and_move(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     controls: Res<PlayerControls>,
+    mut horror_focus: ResMut<HorrorCameraFocus>,
     mut stamina: ResMut<StaminaState>,
+    mut intro_journey: ResMut<IntroJourney>,
     mut player_q: Query<(&mut PlayerRoot, &mut Transform)>,
     mut cam_q: Query<(&mut Transform, &mut Projection, &PlayerCamera), (Without<PlayerRoot>,)>,
     colliders: Query<(&Transform, &WallCollider), (Without<PlayerRoot>, Without<PlayerCamera>)>,
     doors: Query<&HingedDoor>,
+    carried_cable_q: Query<(), With<CarriedCable>>,
 ) {
     let dt = time.delta_secs();
     let Ok((mut player, mut p_tf)) = player_q.get_single_mut() else {
@@ -605,7 +757,9 @@ fn player_look_and_move(
     };
 
     let can_control = *phase == GamePhase::Playing && !phone.is_open;
-    if can_control {
+    let focus_active = horror_focus.is_active();
+    let intro_walk_active = *phase == GamePhase::IntroSmsCutscene && !intro_journey.arrived;
+    if can_control && !focus_active {
         player.yaw -= controls.look_delta.x * 0.0022;
         player.pitch = (player.pitch - controls.look_delta.y * 0.0020).clamp(-1.32, 1.32);
         player.sway_offset = player.sway_offset.lerp(
@@ -615,26 +769,58 @@ fn player_look_and_move(
             ),
             (dt * 12.0).min(1.0),
         );
+    } else if intro_walk_active {
+        intro_journey.elapsed = (intro_journey.elapsed + dt).min(INTRO_WALK_DURATION);
+        let progress = (intro_journey.elapsed / INTRO_WALK_DURATION).clamp(0.0, 1.0);
+        p_tf.translation.x = 0.0;
+        p_tf.translation.z = intro_walk_z(progress);
+
+        let look_weight = 1.0 - smooth_progress(0.78, 1.0, progress);
+        player.yaw = ((intro_journey.elapsed * 0.52).sin() * 0.13
+            + (intro_journey.elapsed * 0.23 + 1.1).sin() * 0.035)
+            * look_weight;
+        player.pitch = -0.035 + (intro_journey.elapsed * 0.38).sin() * 0.018;
+        if progress >= 1.0 {
+            intro_journey.arrived = true;
+            player.yaw = 0.0;
+            player.pitch = -0.02;
+        }
     } else {
         player.sway_offset = player.sway_offset.lerp(Vec2::ZERO, (dt * 8.0).min(1.0));
     }
 
     p_tf.rotation = Quat::from_rotation_y(player.yaw);
 
-    let move_input = if can_control {
+    let mut move_input = if can_control {
         controls.movement.clamp_length_max(1.0)
     } else {
         Vec2::ZERO
     };
-    let sprint_requested = controls.sprint_pressed && move_input.length_squared() > 0.01;
+    if intro_walk_active {
+        let progress = (intro_journey.elapsed / INTRO_WALK_DURATION).clamp(0.0, 1.0);
+        let start_stop = smooth_progress(0.0, 0.10, progress);
+        let finish_stop = 1.0 - smooth_progress(0.88, 1.0, progress);
+        move_input = Vec2::new(0.0, -2.65 * start_stop * finish_stop);
+    }
+
+    let sprint_requested =
+        can_control && controls.sprint_pressed && move_input.length_squared() > 0.01;
     let sprinting = advance_stamina(&mut stamina, sprint_requested, dt);
 
     let speed = if sprinting {
         2.45 + (3.8 - 2.45) * stamina.current
     } else {
         2.45
+    } * if sprinting && !carried_cable_q.is_empty() {
+        0.78
+    } else {
+        1.0
     };
-    let target_velocity = move_input * speed;
+    let target_velocity = if intro_walk_active {
+        move_input
+    } else {
+        move_input * speed
+    };
     let acceleration = if move_input.length_squared() > 0.01 {
         8.0
     } else {
@@ -694,6 +880,47 @@ fn player_look_and_move(
     cam_tf.rotation =
         Quat::from_rotation_x(player.pitch) * Quat::from_rotation_z(player.camera_roll);
 
+    let mut focus_zoom = 0.0;
+    if focus_active {
+        if let Some(target_pos) = horror_focus.target_pos {
+            let camera_world_position = p_tf.translation + p_tf.rotation * cam_tf.translation;
+            if let Some((target_yaw, target_pitch)) =
+                focus_angles(camera_world_position, target_pos)
+            {
+                let focus_blend = (1.0 - (-14.0 * dt).exp()).clamp(0.0, 1.0);
+                let target_root_rotation = Quat::from_rotation_y(target_yaw);
+                p_tf.rotation = p_tf.rotation.slerp(target_root_rotation, focus_blend);
+                let root_forward = p_tf.rotation * -Vec3::Z;
+                player.yaw = (-root_forward.x).atan2(-root_forward.z);
+
+                cam_tf.rotation = cam_tf
+                    .rotation
+                    .slerp(Quat::from_rotation_x(target_pitch), focus_blend);
+                let camera_forward = cam_tf.rotation * -Vec3::Z;
+                player.pitch = camera_forward
+                    .y
+                    .atan2(Vec2::new(camera_forward.x, camera_forward.z).length());
+                player.camera_roll *= 1.0 - focus_blend;
+
+                let strength = (horror_focus.remaining / horror_focus.duration).clamp(0.0, 1.0);
+                let shake_phase = time.elapsed_secs() * 37.0;
+                cam_tf.translation.x += shake_phase.sin() * 0.008 * strength;
+                cam_tf.translation.y += (shake_phase * 1.31).cos() * 0.006 * strength;
+                focus_zoom = 0.075 * strength;
+            }
+        }
+        horror_focus.remaining = (horror_focus.remaining - dt).max(0.0);
+        if horror_focus.remaining == 0.0 {
+            if let Some((target_pos, duration)) = horror_focus.queued_targets.pop_front() {
+                horror_focus.target_pos = Some(target_pos);
+                horror_focus.duration = duration;
+                horror_focus.remaining = duration;
+            } else {
+                horror_focus.target_pos = None;
+            }
+        }
+    }
+
     stamina.breath_phase = (stamina.breath_phase
         + dt * if stamina.exhausted {
             3.5
@@ -706,9 +933,21 @@ fn player_look_and_move(
     let fatigue = 1.0 - stamina.current;
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
     if let Projection::Perspective(perspective) = &mut *projection {
-        perspective.fov = (camera.base_fov - fatigue * 0.035 + breath_pulse)
+        perspective.fov = (camera.base_fov - fatigue * 0.035 + breath_pulse - focus_zoom)
             .clamp(camera.base_fov - 0.05, camera.base_fov + 0.005);
     }
+}
+
+fn focus_angles(camera_position: Vec3, target_position: Vec3) -> Option<(f32, f32)> {
+    let direction = target_position - camera_position;
+    if direction.length_squared() <= 0.0001 {
+        return None;
+    }
+    let direction = direction.normalize();
+    let yaw = (-direction.x).atan2(-direction.z);
+    let horizontal_length = Vec2::new(direction.x, direction.z).length();
+    let pitch = direction.y.atan2(horizontal_length);
+    Some((yaw, pitch))
 }
 
 fn advance_stamina(stamina: &mut StaminaState, sprint_requested: bool, dt: f32) -> bool {
@@ -741,6 +980,16 @@ fn compute_walkable_height(x: f32, z: f32) -> f32 {
         return 0.12;
     }
     terrain_height_at(x, z)
+}
+
+fn smooth_progress(start: f32, end: f32, value: f32) -> f32 {
+    let t = ((value - start) / (end - start)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn intro_walk_z(progress: f32) -> f32 {
+    let eased_progress = smooth_progress(0.0, 1.0, progress);
+    INTRO_START_Z + (INTRO_END_Z - INTRO_START_Z) * eased_progress
 }
 
 fn collides_at(
@@ -792,12 +1041,20 @@ fn animate_bima_body_and_hands(
     time: Res<Time>,
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
+    horror_focus: Res<HorrorCameraFocus>,
+    mats: Res<GameMaterials>,
     player_q: Query<&PlayerRoot>,
     mut right_arm_q: Query<
-        (&RightFlashlightArm, &mut Transform, &mut FlashlightInertia),
+        (
+            &mut RightFlashlightArm,
+            &mut Transform,
+            &mut FlashlightInertia,
+        ),
         Without<LeftPhoneArm>,
     >,
     mut left_arm_q: Query<(&mut LeftPhoneArm, &mut Transform), Without<RightFlashlightArm>>,
+    mut beam_q: Query<&mut SpotLight, With<FlashlightBeam>>,
+    mut lens_q: Query<&mut MeshMaterial3d<StandardMaterial>, With<FlashlightLensMesh>>,
 ) {
     let dt = time.delta_secs();
     let Ok(player) = player_q.get_single() else {
@@ -807,7 +1064,7 @@ fn animate_bima_body_and_hands(
     let bob_x = (player.walk_bob_timer).cos() * 0.012;
     let bob_y = (player.walk_bob_timer * 2.0).sin() * 0.010;
 
-    if let Ok((_arm, mut r_tf, mut inertia)) = right_arm_q.get_single_mut() {
+    if let Ok((mut arm, mut r_tf, mut inertia)) = right_arm_q.get_single_mut() {
         let target_pos = Vec3::new(
             0.23 + bob_x + player.sway_offset.x,
             -0.21 + bob_y + player.sway_offset.y,
@@ -823,16 +1080,32 @@ fn animate_bima_body_and_hands(
             player.sway_offset.y * 1.8,
             -0.08 + bob_x * 2.5,
         );
-        let target_world_rotation = camera_world_rotation * hand_sway;
-        let inertia_blend = (1.0 - (-8.0 * dt).exp()).clamp(0.0, 1.0);
+        let target_world_rotation = if horror_focus.is_active() {
+            camera_world_rotation
+        } else {
+            camera_world_rotation * hand_sway
+        };
+        let inertia_speed = if horror_focus.is_active() { 16.0 } else { 8.0 };
+        let inertia_blend = (1.0 - (-inertia_speed * dt).exp()).clamp(0.0, 1.0);
         inertia.world_rotation = inertia
             .world_rotation
             .slerp(target_world_rotation, inertia_blend);
         r_tf.rotation = camera_world_rotation.inverse() * inertia.world_rotation;
+
+        if horror_focus.is_active() && !arm.is_on {
+            arm.is_on = true;
+            for mut beam in &mut beam_q {
+                beam.intensity = 4800.0;
+            }
+            for mut lens in &mut lens_q {
+                lens.0 = mats.flashlight_lens_on.clone();
+            }
+        }
     }
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.get_single_mut() {
-        let want_raised = *phase == GamePhase::IntroSmsCutscene || phone.is_open;
+        let want_raised = *phase == GamePhase::IntroSmsCutscene
+            || (*phase != GamePhase::MainMenu && phone.is_open);
         let target_alpha = if want_raised { 1.0 } else { 0.0 };
         l_arm.raise_alpha += (target_alpha - l_arm.raise_alpha) * (dt * 8.5).min(1.0);
 
@@ -880,30 +1153,27 @@ fn handle_world_interactions(
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
-    player_q: Query<(&Transform, &PlayerRoot)>,
-    mut door_q: Query<(&mut HingedDoor, &Transform)>,
-    logbook_q: Query<&Transform, With<LogbookInteractable>>,
-    genset_q: Query<&Transform, With<GeneratorInteractable>>,
-    mut led_q: Query<&mut MeshMaterial3d<StandardMaterial>, With<GeneratorIndicatorLed>>,
-    mut work_light_q: Query<&mut PointLight, With<GeneratorWorkLight>>,
-    mut right_arm_q: Query<&mut RightFlashlightArm>,
-    mut beam_q: Query<&mut SpotLight, With<FlashlightBeam>>,
-    mut lens_q: Query<
-        &mut MeshMaterial3d<StandardMaterial>,
-        (With<FlashlightLensMesh>, Without<GeneratorIndicatorLed>),
-    >,
+    mut cable_network: ResMut<PowerCableNetwork>,
+    mut horror_focus: ResMut<HorrorCameraFocus>,
+    mut queries: WorldInteractionQueries,
 ) {
     if *phase != GamePhase::Playing {
         return;
     }
 
+    if mission.generator_reply_received && !cable_network.unlocked {
+        cable_network.unlock();
+        mission.status_hint =
+            "Pak Hendra memberi tugas baru. Ambil Kabel Daya di dekat genset.".to_string();
+    }
+
     if controls.flashlight_just_pressed {
-        if let Ok(mut arm) = right_arm_q.get_single_mut() {
+        if let Ok(mut arm) = queries.flashlight_arm.get_single_mut() {
             arm.is_on = !arm.is_on;
-            if let Ok(mut beam) = beam_q.get_single_mut() {
+            if let Ok(mut beam) = queries.flashlight_beam.get_single_mut() {
                 beam.intensity = if arm.is_on { 4800.0 } else { 0.0 };
             }
-            if let Ok(mut lens) = lens_q.get_single_mut() {
+            if let Ok(mut lens) = queries.flashlight_lens.get_single_mut() {
                 lens.0 = if arm.is_on {
                     mats.flashlight_lens_on.clone()
                 } else {
@@ -917,14 +1187,14 @@ fn handle_world_interactions(
         return;
     }
 
-    let Ok((p_tf, player)) = player_q.get_single() else {
+    let Ok((player_entity, p_tf, player, carried_cable)) = queries.player.get_single() else {
         return;
     };
     let forward = Quat::from_rotation_y(player.yaw) * -Vec3::Z;
     let eye = p_tf.translation + Vec3::Y * 1.4;
 
     let mut best_door: Option<(usize, f32)> = None;
-    for (i, (_door, d_tf)) in door_q.iter().enumerate() {
+    for (i, (_door, d_tf)) in queries.doors.iter().enumerate() {
         let door_center = d_tf.translation + Vec3::Y * 1.1 + (d_tf.rotation * Vec3::X) * 0.6;
         let to_door = door_center - eye;
         let dist = to_door.length();
@@ -936,7 +1206,7 @@ fn handle_world_interactions(
     }
 
     if let Some((idx, _)) = best_door {
-        if let Some((mut door, _)) = door_q.iter_mut().nth(idx) {
+        if let Some((mut door, _)) = queries.doors.iter_mut().nth(idx) {
             door.is_open = !door.is_open;
             play_sfx(&mut commands, &game_assets, "door_creak");
             mission.status_hint = if door.is_open {
@@ -948,7 +1218,7 @@ fn handle_world_interactions(
         }
     }
 
-    if let Ok(lb_tf) = logbook_q.get_single() {
+    if let Ok(lb_tf) = queries.logbook.get_single() {
         let to_lb = lb_tf.translation - eye;
         if to_lb.length() < 2.2 && to_lb.normalize().dot(forward) > 0.45 {
             mission.inspected_logbook = true;
@@ -960,7 +1230,105 @@ fn handle_world_interactions(
         }
     }
 
-    if let Ok(g_tf) = genset_q.get_single() {
+    let mut best_panel: Option<(usize, f32)> = None;
+    for (index, (_panel, panel_tf)) in queries.cabin_panels.iter().enumerate() {
+        let to_panel = panel_tf.translation + Vec3::Y * 0.1 - eye;
+        let distance = to_panel.length();
+        if distance < 2.8 && to_panel.normalize().dot(forward) > 0.35 {
+            if best_panel.map_or(true, |(_, best_distance)| distance < best_distance) {
+                best_panel = Some((index, distance));
+            }
+        }
+    }
+
+    if let Some((index, _)) = best_panel {
+        if let Some((mut panel, _)) = queries.cabin_panels.iter_mut().nth(index) {
+            if panel.powered {
+                mission.status_hint = format!("{} sudah mendapat aliran listrik.", panel.name);
+                return;
+            }
+            let Some(carried_cable) = carried_cable else {
+                mission.status_hint = format!(
+                    "{}: ambil Kabel Daya dari dekat genset terlebih dahulu.",
+                    panel.name
+                );
+                return;
+            };
+            if !cable_network.connect(carried_cable.cable_id, panel.id) {
+                mission.status_hint =
+                    "Kabel tidak dapat dipasang. Ambil ujung kabel yang tersedia.".to_string();
+                return;
+            }
+            commands.entity(player_entity).remove::<CarriedCable>();
+            panel.powered = true;
+            if let Some(powered) = mission.powered_huts.get_mut(panel.id as usize) {
+                *powered = true;
+            }
+            for (indicator, mut material) in &mut queries.cabin_indicators {
+                if indicator.0 == panel.id {
+                    material.0 = mats.indicator_on.clone();
+                }
+            }
+            for (light, mut point_light, surge) in &mut queries.cabin_lights {
+                if light.0 == panel.id {
+                    point_light.intensity = 620.0;
+                    if let Some(mut surge) = surge {
+                        surge.timer = 0.8;
+                    }
+                }
+            }
+            mission.horror_tension = (mission.horror_tension + 0.08).min(1.0);
+            mission.status_hint = format!(
+                "Kabel tersambung ke {}. Gubuk menyala: {}/3.",
+                panel.name,
+                mission.powered_hut_count()
+            );
+
+            if cable_network.connected_count() >= 2 {
+                let mut target_pos = None;
+                for (silhouette, silhouette_tf, mut visibility) in &mut queries.horror_silhouettes {
+                    if silhouette.0 == panel.id {
+                        *visibility = Visibility::Visible;
+                        target_pos = Some(silhouette_tf.translation + Vec3::Y * 1.15);
+                        break;
+                    }
+                }
+                if let Some(target_pos) = target_pos {
+                    horror_focus.trigger(target_pos, 1.8);
+                }
+            }
+            return;
+        }
+    }
+
+    if carried_cable.is_none() && cable_network.unlocked {
+        let mut closest_pickup: Option<(u8, f32)> = None;
+        for (pickup, pickup_tf) in &queries.cable_pickups {
+            if cable_network.cables.get(pickup.0 as usize) != Some(&CableStatus::Available) {
+                continue;
+            }
+            let to_pickup = pickup_tf.translation + Vec3::Y * 0.18 - eye;
+            let distance = to_pickup.length();
+            if distance < 2.8
+                && to_pickup.normalize().dot(forward) > 0.35
+                && closest_pickup.map_or(true, |(_, best)| distance < best)
+            {
+                closest_pickup = Some((pickup.0, distance));
+            }
+        }
+
+        if let Some((cable_id, _)) = closest_pickup {
+            if cable_network.pick_up(cable_id) {
+                commands
+                    .entity(player_entity)
+                    .insert(CarriedCable { cable_id });
+                mission.status_hint = "Membawa Kabel Daya — Cari Gubuk di Hutan.".to_string();
+                return;
+            }
+        }
+    }
+
+    if let Ok(g_tf) = queries.generator.get_single() {
         let to_g = (g_tf.translation + Vec3::Y * 0.5) - eye;
         if to_g.length() < 2.8 && to_g.normalize().dot(forward) > 0.35 {
             if !mission.generator_running {
@@ -975,10 +1343,10 @@ fn handle_world_interactions(
                 mission.status_hint =
                     "Genset menyala! Tekan [C] untuk membuka kamera HP & memotret bukti."
                         .to_string();
-                if let Ok(mut led) = led_q.get_single_mut() {
+                if let Ok(mut led) = queries.generator_indicator.get_single_mut() {
                     led.0 = mats.indicator_on.clone();
                 }
-                if let Ok(mut light) = work_light_q.get_single_mut() {
+                if let Ok(mut light) = queries.generator_light.get_single_mut() {
                     light.intensity = 420.0;
                 }
             }
@@ -1009,5 +1377,100 @@ mod tests {
         assert!(stamina.exhausted);
         advance_stamina(&mut stamina, false, 0.3);
         assert!(!stamina.exhausted);
+    }
+
+    #[test]
+    fn intro_walk_moves_smoothly_from_the_road_to_the_porch() {
+        assert!((intro_walk_z(0.0) - INTRO_START_Z).abs() < 0.001);
+        assert!((intro_walk_z(0.5) - (INTRO_START_Z + INTRO_END_Z) * 0.5).abs() < 0.001);
+        assert!((intro_walk_z(1.0) - INTRO_END_Z).abs() < 0.001);
+        assert!(intro_walk_z(0.25) > intro_walk_z(0.75));
+    }
+
+    #[test]
+    fn horror_focus_angles_point_camera_at_target() {
+        let angles = focus_angles(Vec3::ZERO, Vec3::new(1.0, 1.0, -1.0));
+        let Some((yaw, pitch)) = angles else {
+            panic!("expected target angles");
+        };
+        assert!((yaw + FRAC_PI_4).abs() < 0.001);
+        assert!((pitch - 0.61548).abs() < 0.001);
+        assert!(focus_angles(Vec3::ZERO, Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn horror_focus_duration_is_bounded_and_does_not_restart_mid_event() {
+        let mut focus = HorrorCameraFocus::default();
+        focus.trigger(Vec3::X, 9.0);
+        assert!((focus.duration - 2.0).abs() < 0.001);
+        assert_eq!(focus.target_pos, Some(Vec3::X));
+        focus.trigger(Vec3::Z, 1.7);
+        assert_eq!(focus.target_pos, Some(Vec3::X));
+        assert_eq!(focus.queued_targets.len(), 1);
+        focus.queued_targets.clear();
+        focus.remaining = 0.0;
+        focus.trigger(Vec3::Z, 0.2);
+        assert!((focus.duration - 1.5).abs() < 0.001);
+        assert_eq!(focus.target_pos, Some(Vec3::Z));
+    }
+
+    #[test]
+    fn active_horror_focus_overrides_manual_look_and_updates_player_angles() {
+        let mut focus = HorrorCameraFocus::default();
+        let target = Vec3::new(1.0, 2.0, -5.0);
+        focus.trigger(target, 1.8);
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(PhoneState::default())
+            .insert_resource(PlayerControls {
+                look_delta: Vec2::new(2000.0, -1200.0),
+                ..default()
+            })
+            .insert_resource(focus)
+            .insert_resource(StaminaState::default())
+            .insert_resource(IntroJourney::default())
+            .add_systems(Update, player_look_and_move);
+        let player = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                PlayerRoot {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    walk_bob_timer: 0.0,
+                    sway_offset: Vec2::ZERO,
+                    movement_velocity: Vec2::ZERO,
+                    camera_bob: Vec2::ZERO,
+                    camera_roll: 0.0,
+                },
+            ))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(0.0, 1.66, 0.0),
+                Projection::Perspective(PerspectiveProjection::default()),
+                PlayerCamera {
+                    base_fov: FRAC_PI_4,
+                },
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.1));
+        app.update();
+
+        let player_root = app.world().get::<PlayerRoot>(player).unwrap();
+        let camera_tf = app.world().get::<Transform>(camera).unwrap();
+        let root_tf = app.world().get::<Transform>(player).unwrap();
+        let forward = root_tf.rotation * camera_tf.rotation * -Vec3::Z;
+        let target_direction = (target - (root_tf.translation + Vec3::Y * 1.66)).normalize();
+        assert!(player_root.yaw.abs() < 0.5);
+        assert!(player_root.yaw < 0.0);
+        assert!(forward.dot(target_direction) > 0.9);
+        assert!(app.world().resource::<HorrorCameraFocus>().remaining < 1.8);
     }
 }
