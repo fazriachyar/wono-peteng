@@ -63,12 +63,10 @@ fn spawn_world_ch1(
     asset_server: Res<AssetServer>,
 ) {
     // 0. AUDIO AMBIENT HUTAN MALAM (jika file audio tersedia di assets/audio/)
-    if Path::new("assets/audio/forest_night.wav").exists() {
-        commands.spawn((
-            AudioPlayer::new(asset_server.load("audio/forest_night.wav")),
-            PlaybackSettings::LOOP,
-        ));
-    }
+    commands.spawn((
+        AudioPlayer::new(asset_server.load("audio/rain_ambience.wav")),
+        PlaybackSettings::LOOP,
+    ));
 
     // 1. CAHAYA BULAN REMANG & MEDAN HUTAN BERBUKIT
     commands.spawn((

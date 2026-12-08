@@ -2,7 +2,6 @@ use crate::textures::GameMaterials;
 use crate::world_ch1::GeneratorInteractable;
 use crate::{GamePhase, MissionState};
 use bevy::prelude::*;
-use std::path::Path;
 
 pub struct PhonePlugin;
 
@@ -146,13 +145,10 @@ fn setup_phone_hud(mut commands: Commands) {
 }
 
 fn play_phone_sfx(commands: &mut Commands, asset_server: &AssetServer, rel_path: &'static str) {
-    let full = format!("assets/{}", rel_path);
-    if Path::new(&full).exists() {
-        commands.spawn((
-            AudioPlayer::new(asset_server.load(rel_path)),
-            PlaybackSettings::DESPAWN,
-        ));
-    }
+    commands.spawn((
+        AudioPlayer::new(asset_server.load(rel_path)),
+        PlaybackSettings::DESPAWN,
+    ));
 }
 
 fn update_cutscene_and_phone_input(
@@ -179,10 +175,11 @@ fn update_cutscene_and_phone_input(
             phone.cutscene_timer = 0.0;
             phone.cutscene_step += 1;
             phone.dirty_screen = true;
-            play_phone_sfx(&mut commands, &asset_server, "audio/sms_tone.wav");
+            play_phone_sfx(&mut commands, &asset_server, "audio/sms_ringtone.wav");
         } else if phone.cutscene_step >= INTRO_SMS_LINES.len()
             && (keys.just_pressed(KeyCode::Enter)
                 || keys.just_pressed(KeyCode::Space)
+                || mouse.just_pressed(MouseButton::Left)
                 || keys.just_pressed(KeyCode::KeyH))
         {
             *phase = GamePhase::Playing;
@@ -254,7 +251,7 @@ fn update_cutscene_and_phone_input(
                 .to_string();
         phone.active_tab = PhoneTab::Sms;
         phone.dirty_screen = true;
-        play_phone_sfx(&mut commands, &asset_server, "audio/sms_tone.wav");
+        play_phone_sfx(&mut commands, &asset_server, "audio/sms_ringtone.wav");
         *phase = GamePhase::ChapterComplete;
     }
 }
@@ -519,5 +516,40 @@ Status Bidikan: {}
                 )
             }
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::AssetPlugin;
+
+    #[test]
+    fn left_click_starts_game_after_final_intro_message() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .insert_resource(GamePhase::IntroSmsCutscene)
+            .insert_resource(PhoneState {
+                cutscene_step: INTRO_SMS_LINES.len(),
+                ..default()
+            })
+            .insert_resource(MissionState::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, update_cutscene_and_phone_input);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+        assert!(!app.world().resource::<PhoneState>().is_open);
+        assert!(app
+            .world()
+            .resource::<MissionState>()
+            .status_hint
+            .contains("Pintu Utama"));
     }
 }

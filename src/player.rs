@@ -13,7 +13,6 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, PrimaryWindow};
 use std::f32::consts::FRAC_PI_2;
-use std::path::Path;
 
 pub struct PlayerPlugin;
 
@@ -461,14 +460,22 @@ fn animate_bima_body_and_hands(
     }
 }
 
-fn play_sfx_if_exists(commands: &mut Commands, asset_server: &AssetServer, rel_path: &'static str) {
-    let full_path = format!("assets/{}", rel_path);
-    if Path::new(&full_path).exists() {
-        commands.spawn((
-            AudioPlayer::new(asset_server.load(rel_path)),
-            PlaybackSettings::DESPAWN,
-        ));
-    }
+fn play_sfx(commands: &mut Commands, asset_server: &AssetServer, rel_path: &'static str) {
+    commands.spawn((
+        AudioPlayer::new(asset_server.load(rel_path)),
+        PlaybackSettings::DESPAWN,
+    ));
+}
+
+fn play_loop(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    rel_path: &'static str,
+) {
+    commands.spawn((
+        AudioPlayer::new(asset_server.load(rel_path)),
+        PlaybackSettings::LOOP,
+    ));
 }
 
 fn handle_world_interactions(
@@ -537,7 +544,7 @@ fn handle_world_interactions(
     if let Some((idx, _)) = best_door {
         if let Some((mut door, _)) = door_q.iter_mut().nth(idx) {
             door.is_open = !door.is_open;
-            play_sfx_if_exists(&mut commands, &asset_server, "audio/door_latch.wav");
+            play_sfx(&mut commands, &asset_server, "audio/door_creak.wav");
             mission.status_hint = if door.is_open {
                 format!("{} dibuka.", door.label)
             } else {
@@ -565,7 +572,7 @@ fn handle_world_interactions(
             if !mission.generator_running {
                 mission.generator_running = true;
                 mission.horror_tension = 0.85;
-                play_sfx_if_exists(&mut commands, &asset_server, "audio/genset_start.wav");
+                play_loop(&mut commands, &asset_server, "audio/generator_loop.wav");
                 mission.status_hint =
                     "Genset menyala! Tekan [C] untuk membuka kamera HP & memotret bukti."
                         .to_string();

@@ -70,7 +70,10 @@ pub fn main() {
             PlayerPlugin,
             PhonePlugin,
         ))
-        .add_systems(Update, (update_mission_progression, animate_horror_atmosphere))
+        .add_systems(
+            Update,
+            (update_mission_progression, animate_horror_atmosphere),
+        )
         .run();
 }
 
@@ -139,5 +142,115 @@ fn animate_horror_atmosphere(
         let factor =
             (1.0 - instability * (1.0 - wave) - instability * 1.45 * spike.powi(4)).max(0.10);
         light.intensity = lamp.base_intensity * factor;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mission_app(phase: GamePhase, position: Vec3) -> (App, Entity) {
+        let mut app = App::new();
+        app.insert_resource(phase)
+            .insert_resource(MissionState::default())
+            .add_systems(Update, update_mission_progression);
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(position),
+                player::PlayerRoot {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    walk_bob_timer: 0.0,
+                    sway_offset: Vec2::ZERO,
+                },
+            ))
+            .id();
+
+        (app, player)
+    }
+
+    #[test]
+    fn mission_progression_waits_until_playing() {
+        let (mut app, _) = mission_app(GamePhase::IntroSmsCutscene, Vec3::new(0.0, 0.0, 0.0));
+
+        app.update();
+
+        let mission = app.world().resource::<MissionState>();
+        assert!(!mission.entered_house);
+        assert!(!mission.reached_backyard);
+    }
+
+    #[test]
+    fn mission_progression_records_house_then_backyard() {
+        let (mut app, player) = mission_app(GamePhase::Playing, Vec3::new(0.0, 0.0, 0.0));
+
+        app.update();
+        {
+            let mission = app.world().resource::<MissionState>();
+            assert!(mission.entered_house);
+            assert!(!mission.reached_backyard);
+            assert_eq!(mission.horror_tension, 0.36);
+            assert!(mission.status_hint.contains("ruang jaga"));
+        }
+
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation = Vec3::new(0.0, 0.0, -6.0);
+        app.update();
+
+        let mission = app.world().resource::<MissionState>();
+        assert!(mission.entered_house);
+        assert!(mission.reached_backyard);
+        assert_eq!(mission.horror_tension, 0.58);
+        assert!(mission.status_hint.contains("genset"));
+    }
+
+    #[test]
+    fn horror_atmosphere_responds_to_generator_state() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(MissionState::default())
+            .add_systems(Update, animate_horror_atmosphere);
+
+        let fog = app.world_mut().spawn(DistanceFog::default()).id();
+        let lamp = app
+            .world_mut()
+            .spawn((
+                PointLight {
+                    intensity: 100.0,
+                    ..default()
+                },
+                world_ch1::FlickeringLamp {
+                    base_intensity: 100.0,
+                    speed: 1.0,
+                    phase: 0.0,
+                },
+            ))
+            .id();
+
+        app.update();
+        let initial_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
+            FogFalloff::Exponential { density } => density,
+            _ => panic!("expected exponential fog"),
+        };
+        let initial_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
+        assert!((initial_density - 0.04052).abs() < 0.0001);
+        assert!((initial_intensity - 92.5).abs() < 0.01);
+
+        app.world_mut()
+            .resource_mut::<MissionState>()
+            .generator_running = true;
+        app.update();
+
+        let running_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
+            FogFalloff::Exponential { density } => density,
+            _ => panic!("expected exponential fog"),
+        };
+        let running_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
+        assert!((running_density - 0.052).abs() < 0.0001);
+        assert!(running_intensity < initial_intensity);
     }
 }
