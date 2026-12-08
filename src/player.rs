@@ -353,8 +353,11 @@ fn collect_mobile_controls(
 fn sync_mobile_controls(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
-    mut action_q: Query<(&MobileActionButton, &mut Visibility)>,
-    mut joystick_q: Query<&mut Visibility, With<MobileJoystickVisual>>,
+    mut action_q: Query<(&MobileActionButton, &mut Visibility), Without<MobileJoystickVisual>>,
+    mut joystick_q: Query<
+        &mut Visibility,
+        (With<MobileJoystickVisual>, Without<MobileActionButton>),
+    >,
 ) {
     let active = *phase == GamePhase::Playing && !phone.is_open;
     for (button, mut visibility) in &mut action_q {

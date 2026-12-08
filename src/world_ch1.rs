@@ -803,8 +803,11 @@ fn update_spatial_audio_volumes(
 fn sync_optional_model_visibility(
     asset_server: Res<AssetServer>,
     assets: Res<GameAssets>,
-    mut fallbacks: Query<(&ProceduralModelVisual, &mut Visibility)>,
-    mut external_models: Query<(&ExternalModelVisual, &mut Visibility)>,
+    mut fallbacks: Query<(&ProceduralModelVisual, &mut Visibility), Without<ExternalModelVisual>>,
+    mut external_models: Query<
+        (&ExternalModelVisual, &mut Visibility),
+        Without<ProceduralModelVisual>,
+    >,
 ) {
     for (model, mut visibility) in &mut fallbacks {
         let loaded = model_scene_loaded(&asset_server, &assets, model.0);
@@ -1406,7 +1409,43 @@ fn animate_hinged_doors(
 mod tests {
     use super::*;
     use crate::MissionState;
+    use bevy::asset::AssetPlugin;
     use std::time::Duration;
+
+    #[test]
+    fn optional_model_visibility_uses_fallback_until_scene_loads() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AssetPlugin::default())
+            .insert_resource(GameAssets::empty())
+            .add_systems(Update, sync_optional_model_visibility);
+
+        let fallback = app
+            .world_mut()
+            .spawn((
+                ProceduralModelVisual(OptionalModelKind::Radio),
+                Visibility::Hidden,
+            ))
+            .id();
+        let external = app
+            .world_mut()
+            .spawn((
+                ExternalModelVisual(OptionalModelKind::Radio),
+                Visibility::Visible,
+            ))
+            .id();
+
+        app.update();
+
+        assert_eq!(
+            app.world().get::<Visibility>(fallback),
+            Some(&Visibility::Visible)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(external),
+            Some(&Visibility::Hidden)
+        );
+    }
 
     #[test]
     fn generator_audio_attenuates_with_distance() {

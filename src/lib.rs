@@ -1,3 +1,4 @@
+use bevy::asset::AssetPlugin;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
@@ -51,14 +52,21 @@ impl Default for MissionState {
 #[bevy_main]
 pub fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "WONO PETENG — Chapter 1: Pos Sektor IV (Enhanced)".to_string(),
-                resolution: (1366.0_f32, 768.0_f32).into(),
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: assets::asset_root_path(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "WONO PETENG — Chapter 1: Pos Sektor IV (Enhanced)".to_string(),
+                        resolution: (1366.0_f32, 768.0_f32).into(),
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .insert_resource(ClearColor(Color::srgb(0.04, 0.055, 0.08)))
         .insert_resource(AmbientLight {
             color: Color::srgb(0.55, 0.65, 0.8),

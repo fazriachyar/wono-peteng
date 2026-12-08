@@ -600,10 +600,20 @@ fn sync_hud_overlay(
     phone: Res<PhoneState>,
     mission: Res<MissionState>,
     mut top_q: Query<&mut Text, With<HudTopBarText>>,
-    mut top_panel_q: Query<&mut Node, With<HudTopBarPanel>>,
-    mut panel_q: Query<(&mut Visibility, &mut Node), With<HudPhoneReaderPanel>>,
+    mut top_panel_q: Query<&mut Node, (With<HudTopBarPanel>, Without<HudPhoneReaderPanel>)>,
+    mut panel_q: Query<
+        (&mut Visibility, &mut Node),
+        (
+            With<HudPhoneReaderPanel>,
+            Without<HudTopBarPanel>,
+            Without<HudScreenFlash>,
+        ),
+    >,
     mut reader_q: Query<&mut Text, (With<HudPhoneReaderText>, Without<HudTopBarText>)>,
-    mut flash_q: Query<(&mut BackgroundColor, &mut Visibility), With<HudScreenFlash>>,
+    mut flash_q: Query<
+        (&mut BackgroundColor, &mut Visibility),
+        (With<HudScreenFlash>, Without<HudPhoneReaderPanel>),
+    >,
 ) {
     let battery_percent = (phone.battery.clamp(0.0, 1.0) * 100.0).round() as u8;
     let battery_warning = if phone.battery <= 0.2 {
@@ -838,6 +848,18 @@ mod tests {
         assert_eq!(phone.cutscene_step, 1);
         assert!(phone.typing_active);
         assert!((1.5..=3.0).contains(&phone.typing_duration));
+    }
+
+    #[test]
+    fn hud_overlay_queries_are_disjoint() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(PhoneState::default())
+            .insert_resource(MissionState::default())
+            .add_systems(Update, sync_hud_overlay);
+
+        app.update();
     }
 
     #[test]

@@ -6,6 +6,39 @@ use std::collections::HashMap;
 #[cfg(not(target_os = "android"))]
 use std::path::Path;
 
+pub(crate) fn asset_root_path() -> String {
+    #[cfg(target_os = "android")]
+    {
+        "assets".to_owned()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut candidates = Vec::with_capacity(3);
+        match std::env::current_dir() {
+            Ok(directory) => candidates.push(directory.join("assets")),
+            Err(error) => warn!("Could not resolve current directory for assets: {error}"),
+        }
+        match std::env::current_exe() {
+            Ok(executable) => {
+                let mut directory = executable.parent();
+                while let Some(path) = directory {
+                    candidates.push(path.join("assets"));
+                    directory = path.parent();
+                }
+            }
+            Err(error) => warn!("Could not resolve executable directory for assets: {error}"),
+        }
+
+        if let Some(root) = candidates.into_iter().find(|path| path.is_dir()) {
+            return root.to_string_lossy().into_owned();
+        }
+
+        warn!("Could not find the assets directory; falling back to the default path.");
+        "assets".to_owned()
+    }
+}
+
 #[derive(Resource)]
 pub struct GameAssets {
     pub radio_scene: Option<Handle<Scene>>,
@@ -134,11 +167,21 @@ fn load_optional<T: Asset>(
     #[cfg(not(target_os = "android"))]
     {
         let file_path = rel_path.split_once('#').map_or(rel_path, |(path, _)| path);
-        if !Path::new("assets").join(file_path).is_file() {
+        if !Path::new(&asset_root_path()).join(file_path).is_file() {
             warn!("Optional asset is missing; procedural fallback will be used: {rel_path}");
             return None;
         }
     }
 
     Some(asset_server.load(rel_path))
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asset_root_resolves_the_project_assets_directory() {
+        assert!(Path::new(&asset_root_path()).join("audio").is_dir());
+    }
 }
