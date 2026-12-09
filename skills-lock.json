@@ -1,0 +1,61 @@
+{
+  "skills": {
+    "bevy-3d-lighting": {
+      "commit": "db004d74c40686ca2f7a35fe067b119a9cda593e",
+      "computedHash": "7c0a4c132800d536ef1469ad3aff0316ec87780fe2aaf4fa28ff0de43cfb8e5d",
+      "skillPath": "skills/bevy-3d-lighting/SKILL.md",
+      "source": "thedivergentai/Game-Dev-Agentic-Skills",
+      "sourceType": "github"
+    },
+    "bevy-camera-systems": {
+      "commit": "db004d74c40686ca2f7a35fe067b119a9cda593e",
+      "computedHash": "a60639243011e0fecab5a6d736c1954fc1c5d14982cd850b76737ecaade00bb1",
+      "skillPath": "skills/bevy-camera-systems/SKILL.md",
+      "source": "thedivergentai/Game-Dev-Agentic-Skills",
+      "sourceType": "github"
+    },
+    "bevy-ecs": {
+      "commit": "38c4a0267b7fc7e454a53186992ba30d209f04ac",
+      "computedHash": "c5861f1fb451691cad61d25a1230b8b44d458cc3dc8d7aab52be45f5d837b174",
+      "skillPath": "skills/other-engines/bevy-ecs/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "bevy-platform-mobile": {
+      "commit": "db004d74c40686ca2f7a35fe067b119a9cda593e",
+      "computedHash": "d1e1652446753648340435dcaf6149aff995260ba10413a63009a9a56f8b9b4d",
+      "skillPath": "skills/bevy-platform-mobile/SKILL.md",
+      "source": "thedivergentai/Game-Dev-Agentic-Skills",
+      "sourceType": "github"
+    },
+    "bevy-quest-system": {
+      "commit": "db004d74c40686ca2f7a35fe067b119a9cda593e",
+      "computedHash": "7858238f4ca211b7c43ad65d6079f4d4e3a3f7f103c7a47ae4397220e1f16af0",
+      "skillPath": "skills/bevy-quest-system/SKILL.md",
+      "source": "thedivergentai/Game-Dev-Agentic-Skills",
+      "sourceType": "github"
+    },
+    "m15-anti-pattern": {
+      "commit": "5c40d3ad785193231b7d0dbfb8e1eb447e5edd94",
+      "computedHash": "cca1e6bdaa93e83822a52347f77a2b17a28b2b45d71ddad7a485cc1c4bc5abc5",
+      "skillPath": "skills/m15-anti-pattern/SKILL.md",
+      "source": "actionbook/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-best-practices": {
+      "commit": "02e1fc572a830921a7109d34b566289d05117389",
+      "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0",
+      "skillPath": "skills/rust-best-practices/SKILL.md",
+      "source": "apollographql/skills",
+      "sourceType": "github"
+    },
+    "rust-patterns": {
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "computedHash": "14ef9aaa812d58a8342ac913f2c00b1564b85606e588c9a2d9a4e4ffe2e5441e",
+      "skillPath": "skills/rust-patterns/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -57,9 +57,9 @@ impl GraphicsQuality {
 
     fn fog_density(self) -> f32 {
         match self {
-            Self::Low => 0.036,
-            Self::Medium => 0.032,
-            Self::High => 0.029,
+            Self::Low => 0.050,
+            Self::Medium => 0.046,
+            Self::High => 0.042,
         }
     }
 
@@ -110,9 +110,9 @@ impl ScreenBrightness {
 
     fn ambient_brightness(self) -> f32 {
         match self {
-            Self::Dim => 300.0,
-            Self::Normal => 400.0,
-            Self::Bright => 520.0,
+            Self::Dim => 12.0,
+            Self::Normal => 18.0,
+            Self::Bright => 22.0,
         }
     }
 }
@@ -213,6 +213,7 @@ pub struct MissionState {
     pub inspected_logbook: bool,
     pub reached_backyard: bool,
     pub generator_running: bool,
+    pub house_lights_on: bool,
     pub generator_photographed: bool,
     pub report_sent: bool,
     pub generator_reply_received: bool,
@@ -249,6 +250,7 @@ impl Default for MissionState {
             inspected_logbook: false,
             reached_backyard: false,
             generator_running: false,
+            house_lights_on: false,
             generator_photographed: false,
             report_sent: false,
             generator_reply_received: false,
@@ -281,8 +283,8 @@ pub fn main() {
         )
         .insert_resource(ClearColor(Color::srgb(0.04, 0.055, 0.08)))
         .insert_resource(AmbientLight {
-            color: Color::srgb(0.55, 0.65, 0.8),
-            brightness: 400.0, // Naikkan dari 20.0 (coba kisaran 300.0 - 600.0)
+            color: Color::srgb(0.42, 0.50, 0.68),
+            brightness: 18.0,
         })
         .init_resource::<GamePhase>()
         .init_resource::<GraphicsSettings>()
@@ -714,6 +716,7 @@ fn animate_horror_atmosphere(
     mut fog_q: Query<&mut DistanceFog>,
     mut flicker_q: Query<(&mut PointLight, &world_ch1::FlickeringLamp)>,
     mut directional_q: Query<&mut DirectionalLight>,
+    mut house_lights: Query<&mut PointLight, With<world_ch1::HouseInteriorLight>>,
 ) {
     let t = time.elapsed_secs();
 
@@ -721,7 +724,7 @@ fn animate_horror_atmosphere(
         let base_density = if mission.generator_running {
             settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.0015
         } else {
-            settings.quality.fog_density() + (mission.horror_tension - 0.18).max(0.0) * 0.004
+            settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
         };
         fog.falloff = FogFalloff::Exponential {
             density: base_density + (t * 0.28).sin() * 0.001,
@@ -730,6 +733,14 @@ fn animate_horror_atmosphere(
 
     for mut light in &mut directional_q {
         light.shadows_enabled = settings.quality.shadows_enabled();
+    }
+
+    for mut light in &mut house_lights {
+        light.intensity = if mission.house_lights_on && mission.generator_running {
+            1_800.0
+        } else {
+            0.0
+        };
     }
 
     for (mut light, lamp) in &mut flicker_q {

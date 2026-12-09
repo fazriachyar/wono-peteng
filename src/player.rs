@@ -8,8 +8,8 @@ use crate::textures::GameMaterials;
 use crate::world_ch1::{
     CabinHorrorSilhouette, CabinInteriorLight, CabinPowerIndicator, CabinPowerPanel, CablePickup,
     CableStatus, GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
-    LogbookInteractable, PowerCableNetwork, PowerSurge, SpatialAudioEmitter, WallCollider,
-    INTRO_END_Z, INTRO_START_Z,
+    HouseInteriorLight, HouseLightSwitch, LogbookInteractable, PowerCableNetwork, PowerSurge,
+    SpatialAudioEmitter, WallCollider, INTRO_END_Z, INTRO_START_Z,
 };
 use crate::{GamePhase, GraphicsSettings, MissionState};
 use bevy::audio::{SpatialListener, Volume};
@@ -219,10 +219,22 @@ struct WorldInteractionQueries<'w, 's> {
     >,
     doors: Query<'w, 's, (&'static mut HingedDoor, &'static Transform)>,
     logbook: Query<'w, 's, &'static Transform, With<LogbookInteractable>>,
+    house_switches: Query<'w, 's, (&'static HouseLightSwitch, &'static Transform)>,
+    house_lights: Query<
+        'w,
+        's,
+        &'static mut PointLight,
+        (With<HouseInteriorLight>, Without<GeneratorWorkLight>, Without<CabinInteriorLight>),
+    >,
     generator: Query<'w, 's, &'static Transform, With<GeneratorInteractable>>,
     generator_indicator:
         Query<'w, 's, &'static mut MeshMaterial3d<StandardMaterial>, With<GeneratorIndicatorLed>>,
-    generator_light: Query<'w, 's, &'static mut PointLight, With<GeneratorWorkLight>>,
+    generator_light: Query<
+        'w,
+        's,
+        &'static mut PointLight,
+        (With<GeneratorWorkLight>, Without<HouseInteriorLight>, Without<CabinInteriorLight>),
+    >,
     cabin_panels: Query<'w, 's, (&'static mut CabinPowerPanel, &'static Transform)>,
     cabin_indicators: Query<
         'w,
@@ -596,7 +608,7 @@ fn spawn_bima_player(
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
                         color: Color::srgb(0.03, 0.045, 0.065),
-                        falloff: FogFalloff::Exponential { density: 0.032 },
+                        falloff: FogFalloff::Exponential { density: 0.046 },
                         ..default()
                     },
                     PlayerCamera {
@@ -645,10 +657,10 @@ fn spawn_bima_player(
                             fl.spawn((
                                 SpotLight {
                                     color: Color::srgb(1.0, 0.94, 0.80),
-                                    intensity: 4800.0,
-                                    range: 34.0,
-                                    inner_angle: 0.24,
-                                    outer_angle: 0.56,
+                                    intensity: 280_000.0,
+                                    range: 48.0,
+                                    inner_angle: 0.32,
+                                    outer_angle: 0.58,
                                     shadows_enabled: true,
                                     ..default()
                                 },
@@ -1014,12 +1026,12 @@ fn collides_at(
                 }
             }
             "Pintu Gudang" => {
-                if (pos.x + 1.6).abs() < (0.18 + radius) && pos.z > -2.22 && pos.z < -0.92 {
+                if (pos.x + 1.6).abs() < (0.18 + radius) && pos.z > -1.62 && pos.z < -0.26 {
                     return true;
                 }
             }
             "Pintu Kamar Tidur" => {
-                if (pos.x - 1.6).abs() < (0.18 + radius) && pos.z > -2.22 && pos.z < -0.92 {
+                if (pos.x - 1.6).abs() < (0.18 + radius) && pos.z > -1.62 && pos.z < -0.26 {
                     return true;
                 }
             }
@@ -1095,7 +1107,7 @@ fn animate_bima_body_and_hands(
         if horror_focus.is_active() && !arm.is_on {
             arm.is_on = true;
             for mut beam in &mut beam_q {
-                beam.intensity = 4800.0;
+                beam.intensity = 280_000.0;
             }
             for mut lens in &mut lens_q {
                 lens.0 = mats.flashlight_lens_on.clone();
@@ -1171,7 +1183,7 @@ fn handle_world_interactions(
         if let Ok(mut arm) = queries.flashlight_arm.get_single_mut() {
             arm.is_on = !arm.is_on;
             if let Ok(mut beam) = queries.flashlight_beam.get_single_mut() {
-                beam.intensity = if arm.is_on { 4800.0 } else { 0.0 };
+                beam.intensity = if arm.is_on { 280_000.0 } else { 0.0 };
             }
             if let Ok(mut lens) = queries.flashlight_lens.get_single_mut() {
                 lens.0 = if arm.is_on {
@@ -1192,6 +1204,37 @@ fn handle_world_interactions(
     };
     let forward = Quat::from_rotation_y(player.yaw) * -Vec3::Z;
     let eye = p_tf.translation + Vec3::Y * 1.4;
+
+    let mut closest_switch: Option<(usize, f32)> = None;
+    for (index, (_switch, switch_tf)) in queries.house_switches.iter().enumerate() {
+        let to_switch = switch_tf.translation - eye;
+        let distance = to_switch.length();
+        if distance < 2.2
+            && to_switch.normalize().dot(forward) > 0.35
+            && closest_switch.map_or(true, |(_, best)| distance < best)
+        {
+            closest_switch = Some((index, distance));
+        }
+    }
+    if let Some((index, _)) = closest_switch {
+        if let Some((switch, _)) = queries.house_switches.iter().nth(index) {
+            if !mission.generator_running {
+                mission.status_hint = format!("{}: aliran listrik pos masih mati. Nyalakan genset terlebih dahulu.", switch.label);
+                return;
+            }
+            mission.house_lights_on = !mission.house_lights_on;
+            mission.status_hint = if mission.house_lights_on {
+                format!("{} ditekan. Lampu rumah dinyalakan.", switch.label)
+            } else {
+                format!("{} ditekan. Lampu rumah dimatikan.", switch.label)
+            };
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            for mut light in &mut queries.house_lights {
+                light.intensity = if mission.house_lights_on { 1_800.0 } else { 0.0 };
+            }
+            return;
+        }
+    }
 
     let mut best_door: Option<(usize, f32)> = None;
     for (i, (_door, d_tf)) in queries.doors.iter().enumerate() {

@@ -126,11 +126,12 @@ impl Default for PhoneState {
     }
 }
 
-const INTRO_SMS_LINES: [&str; 4] = [
-    "Pak Hendra: Bima, kamu sudah tiba di Pos Sektor IV Wono Peteng?",
-    "Pak Hendra: Jalur listrik utama putus tertimpa pohon tumbang di lereng timur.",
-    "Pak Hendra: Masuk ke rumah dinas, tembus ke halaman belakang, nyalakan genset cadangan.",
-    "Pak Hendra: Foto genset yang menyala lewat HP ini lalu kirim ke saya. Hati-hati kabut turun.",
+const INTRO_SMS_LINES: [&str; 5] = [
+    "Pak Hendra: Bima, selamat datang di Pos Pengawasan Sektor 4. Saya Pak Hendra, koordinator wilayah Polhut.",
+    "Pak Hendra: Mulai malam ini kamu adalah Polisi Hutan pemula yang menggantikan Pak Darmo. Ia menghilang tanpa kabar.",
+    "Pak Hendra: Rutinitasmu: nyalakan genset & lampu pos, periksa pagar, patok batas, lalu amankan jalur kabel tiga gubuk pantau.",
+    "Pak Hendra: Jaga HT-mu. Pos Pusat akan mengirim arahan. Sopir pikap tidak berani menginap, jadi kamu ditinggalkan malam ini.",
+    "Pak Hendra: Masuk ke pos, fotokan genset yang menyala, lalu hubungi saya. Jangan menjawab suara yang memanggil dari hutan.",
 ];
 
 #[cfg(target_os = "android")]

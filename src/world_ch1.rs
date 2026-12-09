@@ -6,7 +6,9 @@ use crate::meshes::{
     build_paneled_door_leaf_mesh, build_terrain_mesh, terrain_height_at,
 };
 use crate::phone_system::{PhoneState, PhoneTab};
-use crate::player::{CarriedCable, FlashlightBeam, HorrorCameraFocus, PlayerCamera, PlayerRoot};
+use crate::player::{
+    CarriedCable, FlashlightBeam, HorrorCameraFocus, IntroJourney, PlayerCamera, PlayerRoot,
+};
 use crate::textures::GameMaterials;
 use crate::{GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
@@ -41,21 +43,21 @@ struct RemoteHutLayout {
 const REMOTE_HUTS: [RemoteHutLayout; 3] = [
     RemoteHutLayout {
         id: 0,
-        name: "Gubuk Utara",
+        name: "Gubuk Belakang",
         x: 0.0,
         z: -57.0,
         yaw: 0.0,
     },
     RemoteHutLayout {
         id: 1,
-        name: "Gubuk Timur",
+        name: "Gubuk Kanan",
         x: 57.0,
         z: 0.0,
         yaw: -FRAC_PI_2,
     },
     RemoteHutLayout {
         id: 2,
-        name: "Gubuk Barat",
+        name: "Gubuk Kiri",
         x: -57.0,
         z: 0.0,
         yaw: FRAC_PI_2,
@@ -83,6 +85,7 @@ impl Plugin for WorldCh1Plugin {
                     update_power_cable_visuals,
                     animate_power_surge,
                     sync_cable_silhouettes,
+                    animate_intro_hendra_pickup,
                     update_spatial_audio_volumes,
                     play_forest_calls,
                     update_chapter_horror_events,
@@ -137,6 +140,14 @@ pub struct CabinPowerIndicator(pub u8);
 
 #[derive(Component)]
 pub struct CabinInteriorLight(pub u8);
+
+#[derive(Component)]
+pub struct HouseLightSwitch {
+    pub label: &'static str,
+}
+
+#[derive(Component)]
+pub struct HouseInteriorLight;
 
 #[derive(Component)]
 pub struct PowerSurge {
@@ -310,6 +321,30 @@ struct NightParticle {
     is_visible: bool,
 }
 
+#[derive(Component)]
+struct IntroPickup;
+
+#[derive(Component)]
+struct PakHendra;
+
+#[derive(Component)]
+struct IntroHeadlight;
+
+#[derive(Component)]
+struct HendraDeparture {
+    elapsed: f32,
+    departing: bool,
+}
+
+impl Default for HendraDeparture {
+    fn default() -> Self {
+        Self {
+            elapsed: 0.0,
+            departing: false,
+        }
+    }
+}
+
 fn spawn_world_ch1(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -369,7 +404,7 @@ fn spawn_world_ch1(
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(0.48, 0.59, 0.82),
-            illuminance: 70.0,
+            illuminance: 24.0,
             shadows_enabled: true,
             ..default()
         },
@@ -382,20 +417,20 @@ fn spawn_world_ch1(
     });
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(0.075))),
-        MeshMaterial3d(porch_lamp_material),
+        MeshMaterial3d(porch_lamp_material.clone()),
         Transform::from_xyz(0.0, 2.72, 6.85),
     ));
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.69, 0.38),
-            intensity: 520.0,
+            intensity: 220.0,
             range: 8.5,
             shadows_enabled: false,
             ..default()
         },
         Transform::from_xyz(0.0, 2.55, 6.85),
         FlickeringLamp {
-            base_intensity: 520.0,
+            base_intensity: 220.0,
             speed: 0.62,
             phase: 0.83,
             variation: 0.10,
@@ -506,13 +541,120 @@ fn spawn_world_ch1(
     ));
 
     let road_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.17, 0.155, 0.13),
-        perceptual_roughness: 0.98,
+        base_color: Color::srgb(0.25, 0.205, 0.145),
+        perceptual_roughness: 1.0,
         ..default()
     });
-    commands.spawn((
+    let road_entity = commands.spawn((
         Mesh3d(meshes.add(build_front_road_mesh(5.0, ROAD_START_Z, ROAD_END_Z, 160))),
         MeshMaterial3d(road_material),
+        Transform::IDENTITY,
+    )).id();
+    let rut_mesh = meshes.add(Cylinder::new(0.035, 3.8));
+    let rut_material = mats.forest_soil.clone();
+    commands.entity(road_entity).with_children(|road| {
+        for &x in &[-2.5_f32, 2.5_f32] {
+            road.spawn((
+                Mesh3d(rut_mesh.clone()),
+                MeshMaterial3d(rut_material.clone()),
+                Transform::from_xyz(x, 0.03, 49.0)
+                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                    .with_scale(Vec3::new(1.0, 1.0, 9.0)),
+            ));
+        }
+    });
+
+    let pickup_pos = Vec3::new(-3.3, terrain_height_at(-3.3, 34.0) + 0.15, 34.0);
+    let pickup_body = meshes.add(Cuboid::new(3.1, 0.75, 1.55));
+    let pickup_cabin = meshes.add(Cuboid::new(1.35, 0.72, 1.48));
+    let wheel_mesh = meshes.add(Cylinder::new(0.42, 0.22));
+    let pickup_yaw = 0.0;
+    commands
+        .spawn((
+            Transform::from_translation(pickup_pos).with_rotation(Quat::from_rotation_y(pickup_yaw)),
+            Visibility::Visible,
+            IntroPickup,
+            HendraDeparture::default(),
+        ))
+        .with_children(|pickup| {
+            pickup.spawn((
+                Mesh3d(pickup_body.clone()),
+                MeshMaterial3d(mats.dark_iron.clone()),
+                Transform::from_xyz(-0.45, 0.65, 0.0),
+            ));
+            pickup.spawn((
+                Mesh3d(pickup_cabin.clone()),
+                MeshMaterial3d(mats.aged_wood.clone()),
+                Transform::from_xyz(0.75, 1.25, 0.0),
+            ));
+            pickup.spawn((
+                Mesh3d(meshes.add(Cuboid::new(1.25, 0.12, 1.62))),
+                MeshMaterial3d(mats.aged_wood.clone()),
+                Transform::from_xyz(-1.05, 1.05, 0.0),
+            ));
+            for x in [-1.15_f32, 0.95_f32] {
+                for z in [-0.76_f32, 0.76_f32] {
+                    pickup.spawn((
+                        Mesh3d(wheel_mesh.clone()),
+                        MeshMaterial3d(mats.dark_iron.clone()),
+                        Transform::from_xyz(x, 0.42, z)
+                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                    ));
+                }
+            }
+            for z in [-0.62_f32, 0.62_f32] {
+                pickup.spawn((
+                    Mesh3d(meshes.add(Sphere::new(0.13))),
+                    MeshMaterial3d(porch_lamp_material.clone()),
+                    Transform::from_xyz(-1.62, 0.82, z),
+                    IntroHeadlight,
+                ));
+                pickup.spawn((
+                    SpotLight {
+                        color: Color::srgb(1.0, 0.88, 0.68),
+                        intensity: 2200.0,
+                        range: 28.0,
+                        inner_angle: 0.15,
+                        outer_angle: 0.34,
+                        shadows_enabled: true,
+                        ..default()
+                    },
+                    Transform::from_xyz(-1.62, 0.82, z).looking_to(Vec3::NEG_Z, Vec3::Y),
+                ));
+            }
+        });
+
+    let hendra_pos = Vec3::new(2.4, terrain_height_at(2.4, 10.6), 10.6);
+    commands
+        .spawn((
+            Transform::from_translation(hendra_pos),
+            Visibility::Visible,
+            PakHendra,
+        ))
+        .with_children(|hendra| {
+            hendra.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.48, 1.22, 0.28))),
+                MeshMaterial3d(mats.bima_uniform.clone()),
+                Transform::from_xyz(0.0, 0.82, 0.0),
+            ));
+            hendra.spawn((
+                Mesh3d(meshes.add(Sphere::new(0.19))),
+                MeshMaterial3d(mats.bima_skin.clone()),
+                Transform::from_xyz(0.0, 1.60, 0.0),
+            ));
+            for side in [-0.29_f32, 0.29_f32] {
+                hendra.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(0.13, 0.84, 0.13))),
+                    MeshMaterial3d(mats.bima_uniform.clone()),
+                    Transform::from_xyz(side, 0.86, 0.0),
+                ));
+            }
+        });
+
+    let terrain_mesh = meshes.add(build_terrain_mesh(105.0, 160));
+    commands.spawn((
+        Mesh3d(terrain_mesh),
+        MeshMaterial3d(mats.forest_soil.clone()),
         Transform::IDENTITY,
     ));
 
@@ -673,44 +815,21 @@ fn spawn_world_ch1(
         Vec3::new(4.60, 3.0, 0.22),
     );
 
-    // Sekat Gudang Kiri (x = -1.6)
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-1.6, 0.0, -0.15),
-        Vec3::new(0.22, 3.0, 1.50),
-    );
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-1.6, 0.0, -3.85),
-        Vec3::new(0.22, 3.0, 3.30),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_timber.clone(),
-        Vec3::new(-1.6, 2.66, -1.55),
-        Vec3::new(0.24, 0.68, 1.34),
-    );
+    // Sekat Gudang Kiri (x = -1.6): celah pintu bersih 1.35m dengan lintel atas.
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(-1.6, 0.0, -3.55), Vec3::new(0.22, 3.0, 3.90));
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(-1.6, 0.0, 0.18), Vec3::new(0.22, 3.0, 0.84));
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(-1.6, 2.34, -0.94), Vec3::new(0.22, 1.32, 1.35));
 
-    // Sekat Kamar Tidur Kanan (x = +1.6)
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(1.6, 0.0, -0.15),
-        Vec3::new(0.22, 3.0, 1.50),
-    );
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(1.6, 0.0, -3.85),
-        Vec3::new(0.22, 3.0, 3.30),
-    );
+    // Sekat Kamar Tidur Kanan (x = +1.6): bukaan pintu bersih 1.35m.
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(1.6, 0.0, -3.55), Vec3::new(0.22, 3.0, 3.90));
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(1.6, 0.0, 0.18), Vec3::new(0.22, 3.0, 0.84));
+    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
+        Vec3::new(1.6, 2.34, -0.94), Vec3::new(0.22, 1.32, 1.35));
     spawn_prop(
         &mut commands,
         &mut meshes,
@@ -784,6 +903,26 @@ fn spawn_world_ch1(
         -FRAC_PI_2 + FRAC_PI_2 * 0.88,
         1.22,
     );
+    // Saklar fisik di ruang jaga, arsip, kamar, dan dapur.
+    for (position, label) in [
+        (Vec3::new(1.05, 1.30, 5.16), "Saklar Lampu Ruang Tamu"),
+        (Vec3::new(-4.20, 1.30, 0.58), "Saklar Lampu Ruang Arsip"),
+        (Vec3::new(1.80, 1.30, -0.72), "Saklar Lampu Kamar Tidur"),
+        (Vec3::new(4.85, 1.30, -3.65), "Saklar Lampu Dapur"),
+    ] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.18, 0.28, 0.055))),
+            MeshMaterial3d(mats.dark_iron.clone()),
+            Transform::from_translation(position),
+            HouseLightSwitch { label },
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.055, 0.09, 0.018))),
+            MeshMaterial3d(mats.brass_metal.clone()),
+            Transform::from_xyz(position.x, position.y + 0.03, position.z - 0.038),
+        ));
+    }
+
 
     // 5. INTERIOR & PERABOTAN RUMAH DINAS
     spawn_table_with_legs(
@@ -872,6 +1011,36 @@ fn spawn_world_ch1(
         Vec3::new(3.9, floor_y + 0.66, -4.15),
         Vec3::new(0.65, 0.10, 0.34),
     );
+
+
+    // Rak arsip, lemari kamar, gudang logistik, dan tungku dapur.
+    for shelf_z in [-4.25_f32, -3.65, -3.05] {
+        spawn_prop(&mut commands, &mut meshes, mats.dark_timber.clone(),
+            Vec3::new(-4.82, floor_y + 0.82, shelf_z), Vec3::new(0.16, 1.64, 0.10));
+    }
+    spawn_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
+        Vec3::new(-4.82, floor_y + 0.50, -3.65), Vec3::new(0.12, 0.10, 1.48));
+    spawn_prop(&mut commands, &mut meshes, mats.paper_logbook.clone(),
+        Vec3::new(-4.55, floor_y + 1.20, -1.35), Vec3::new(0.05, 0.72, 0.95));
+
+    spawn_solid_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
+        Vec3::new(4.72, floor_y + 0.90, -1.65), Vec3::new(0.62, 1.80, 1.28));
+    spawn_solid_prop(&mut commands, &mut meshes, mats.dark_iron.clone(),
+        Vec3::new(3.15, floor_y + 0.16, -2.15), Vec3::new(0.72, 0.32, 0.48));
+
+    for rack_x in [-4.75_f32, -3.55] {
+        spawn_solid_prop(&mut commands, &mut meshes, mats.dark_timber.clone(),
+            Vec3::new(rack_x, floor_y + 0.72, -4.72), Vec3::new(0.14, 1.44, 0.68));
+    }
+    for x in [-4.62_f32, -4.12, -3.62] {
+        spawn_prop(&mut commands, &mut meshes, mats.genset_body.clone(),
+            Vec3::new(x, floor_y + 0.92, -4.72), Vec3::new(0.38, 0.16, 0.58));
+    }
+
+    spawn_solid_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
+        Vec3::new(4.72, floor_y + 0.48, -3.92), Vec3::new(0.96, 0.96, 1.38));
+    spawn_prop(&mut commands, &mut meshes, mats.dark_iron.clone(),
+        Vec3::new(4.72, floor_y + 1.00, -3.92), Vec3::new(1.02, 0.10, 1.44));
 
     // 6. LAMPU INTERIOR REMANG & BERKEDIP
     spawn_ceiling_bulb(
@@ -1531,6 +1700,7 @@ fn spawn_ceiling_bulb(
             ..default()
         },
         Transform::from_translation(pos - Vec3::Y * 0.06),
+        HouseInteriorLight,
         FlickeringLamp {
             base_intensity: intensity,
             speed,
@@ -1591,9 +1761,12 @@ fn spawn_procedural_tree(
                 half_extents: Vec3::new(0.32 * scale, 2.5 * scale, 0.32 * scale),
             },
         ))
-        .with_children(|tree| {
-            tree.spawn((Mesh3d(trunk_mesh), MeshMaterial3d(mats.tree_bark.clone())));
-            tree.spawn((
+        .with_children(|parent| {
+            parent.spawn((
+                Mesh3d(trunk_mesh),
+                MeshMaterial3d(mats.tree_bark.clone()),
+            ));
+            parent.spawn((
                 Mesh3d(canopy_mesh),
                 MeshMaterial3d(mats.pine_foliage.clone()),
                 Transform::from_xyz(0.0, 5.2, 0.0).with_scale(Vec3::splat(1.35)),
@@ -1883,6 +2056,7 @@ fn near_remote_hut(x: f32, z: f32, radius: f32) -> bool {
         .any(|hut| Vec2::new(x - hut.x, z - hut.z).length() < radius)
 }
 
+
 fn build_front_road_mesh(half_width: f32, start_z: f32, end_z: f32, segments: u32) -> Mesh {
     let columns = [-half_width, 0.0, half_width];
     let mut positions = Vec::with_capacity((segments as usize + 1) * columns.len());
@@ -1998,8 +2172,7 @@ fn spawn_forest_foliage(
                 },
             ))
             .with_children(|parent| {
-                parent
-                    .spawn((
+                parent                    .spawn((
                         Transform::IDENTITY,
                         Visibility::Visible,
                         ProceduralModelVisual(OptionalModelKind::PineTree),
@@ -2237,8 +2410,8 @@ fn update_power_cable_visuals(
 
         let start = generator_pos + POWER_CABLE_SOURCE_OFFSETS[cable_index];
         let end = match status {
-            CableStatus::Carried if network.carried_id == Some(segment.cable_id) => player
-                .and_then(|(player_tf, player_root, carried)| {
+            CableStatus::Carried if network.carried_id == Some(segment.cable_id) => {
+                player.and_then(|(player_tf, player_root, carried)| {
                     carried
                         .filter(|cable| cable.cable_id == segment.cable_id)
                         .map(|_| {
@@ -2246,7 +2419,8 @@ fn update_power_cable_visuals(
                                 + player_tf.rotation * Vec3::new(0.22, 1.05, -0.36)
                                 + Vec3::Y * (player_root.camera_bob.y * 0.4)
                         })
-                }),
+                })
+            }
             CableStatus::Connected { hut_id } => panel_q
                 .iter()
                 .find(|(panel, _)| panel.id == *hut_id)
@@ -2356,6 +2530,38 @@ fn animate_hinged_doors(
                 hp.press_angle += (handle_target - hp.press_angle) * (dt * 14.0).min(1.0);
                 h_tf.rotation = Quat::from_rotation_z(hp.press_angle);
             }
+        }
+    }
+}
+
+fn animate_intro_hendra_pickup(
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    intro: Res<IntroJourney>,
+    mut pickup_q: Query<(&mut Transform, &mut HendraDeparture), With<IntroPickup>>,
+    mut hendra_q: Query<&mut Visibility, With<PakHendra>>,
+) {
+    let dt = time.delta_secs();
+
+    for (mut transform, mut departure) in &mut pickup_q {
+        if *phase == GamePhase::Playing
+            || (*phase == GamePhase::ChapterComplete)
+        {
+            departure.departing = true;
+        }
+        if departure.departing {
+            departure.elapsed += dt;
+            transform.translation.z -= dt * 3.8;
+            transform.translation.x -= dt * 0.15;
+            if departure.elapsed > 18.0 {
+                *transform = Transform::from_xyz(8.0, -50.0, 120.0);
+            }
+        }
+    }
+
+    if *phase == GamePhase::Playing || intro.arrived {
+        for mut visibility in &mut hendra_q {
+            *visibility = Visibility::Hidden;
         }
     }
 }
