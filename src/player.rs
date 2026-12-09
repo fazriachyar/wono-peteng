@@ -6,12 +6,15 @@ use crate::meshes::{
 use crate::phone_system::PhoneState;
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
-    CabinHorrorSilhouette, CabinInteriorLight, CabinPowerIndicator, CabinPowerPanel, CablePickup,
-    CableStatus, GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
-    HouseInteriorLight, HouseLightSwitch, LogbookInteractable, PowerCableNetwork, PowerSurge,
-    SpatialAudioEmitter, WallCollider, INTRO_END_Z, INTRO_START_Z,
+    ArchiveTapeInteractable, BoundaryPost, CabinInteriorLight, CabinPowerIndicator,
+    CabinPowerPanel, CablePickup, CableStatus, ForbiddenNoteInteractable, GeneratorIndicatorLed,
+    GeneratorInteractable, GeneratorWorkLight, HingedDoor, HorrorAppearanceQueue, HorrorTrigger,
+    HouseInteriorBulb, HouseInteriorLight, HouseLightSwitch, KitchenWindowInteractable,
+    LogbookInteractable, PowerCableNetwork, PowerSurge, RadioInteractable, SpatialAudioEmitter,
+    WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
+    KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{GamePhase, GraphicsSettings, MissionState};
+use crate::{ChapterObjective, GamePhase, GraphicsSettings, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -27,9 +30,11 @@ use bevy::window::PrimaryWindow;
 #[cfg(target_os = "android")]
 use std::collections::HashSet;
 use std::collections::VecDeque;
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 const INTRO_WALK_DURATION: f32 = 24.0;
+pub(crate) const INTRO_DEPARTURE_DURATION: f32 = 10.0;
+const PLAYER_COLLISION_RADIUS: f32 = 0.32;
 
 pub struct PlayerPlugin;
 
@@ -97,6 +102,9 @@ pub struct PlayerControls {
 pub struct IntroJourney {
     pub(crate) elapsed: f32,
     pub(crate) arrived: bool,
+    pub(crate) briefing_complete: bool,
+    pub(crate) departure_elapsed: f32,
+    pub(crate) departure_finished: bool,
 }
 
 #[derive(Resource, Debug, Clone)]
@@ -112,7 +120,7 @@ impl Default for HorrorCameraFocus {
         Self {
             target_pos: None,
             remaining: 0.0,
-            duration: 1.8,
+            duration: 2.0,
             queued_targets: VecDeque::new(),
         }
     }
@@ -120,7 +128,7 @@ impl Default for HorrorCameraFocus {
 
 impl HorrorCameraFocus {
     pub fn trigger(&mut self, target_pos: Vec3, duration: f32) {
-        let duration = duration.clamp(1.5, 2.0);
+        let duration = duration.clamp(1.8, 2.2);
         if self.remaining > 0.0 {
             self.queued_targets.push_back((target_pos, duration));
             return;
@@ -145,6 +153,9 @@ impl Default for IntroJourney {
         Self {
             elapsed: 0.0,
             arrived: false,
+            briefing_complete: false,
+            departure_elapsed: 0.0,
+            departure_finished: false,
         }
     }
 }
@@ -182,6 +193,7 @@ pub struct PlayerRoot {
 #[derive(Component)]
 pub struct PlayerCamera {
     pub base_fov: f32,
+    pub(crate) focus_zoom: f32,
 }
 
 #[derive(Component)]
@@ -218,22 +230,44 @@ struct WorldInteractionQueries<'w, 's> {
         ),
     >,
     doors: Query<'w, 's, (&'static mut HingedDoor, &'static Transform)>,
-    logbook: Query<'w, 's, &'static Transform, With<LogbookInteractable>>,
-    house_switches: Query<'w, 's, (&'static HouseLightSwitch, &'static Transform)>,
-    house_lights: Query<
+    archive_items: Query<
         'w,
         's,
-        &'static mut PointLight,
-        (With<HouseInteriorLight>, Without<GeneratorWorkLight>, Without<CabinInteriorLight>),
+        (
+            &'static Transform,
+            Option<&'static RadioInteractable>,
+            Option<&'static LogbookInteractable>,
+            Option<&'static ArchiveTapeInteractable>,
+            Option<&'static ForbiddenNoteInteractable>,
+        ),
+        Or<(
+            With<RadioInteractable>,
+            With<LogbookInteractable>,
+            With<ArchiveTapeInteractable>,
+            With<ForbiddenNoteInteractable>,
+        )>,
     >,
+    boundary_posts: Query<'w, 's, (&'static BoundaryPost, &'static Transform)>,
+    kitchen_window: Query<'w, 's, &'static Transform, With<KitchenWindowInteractable>>,
+    house_switches: Query<'w, 's, (&'static HouseLightSwitch, &'static Transform)>,
+    house_bulbs:
+        Query<'w, 's, &'static mut MeshMaterial3d<StandardMaterial>, With<HouseInteriorBulb>>,
     generator: Query<'w, 's, &'static Transform, With<GeneratorInteractable>>,
-    generator_indicator:
-        Query<'w, 's, &'static mut MeshMaterial3d<StandardMaterial>, With<GeneratorIndicatorLed>>,
+    generator_indicator: Query<
+        'w,
+        's,
+        &'static mut MeshMaterial3d<StandardMaterial>,
+        (With<GeneratorIndicatorLed>, Without<HouseInteriorBulb>),
+    >,
     generator_light: Query<
         'w,
         's,
         &'static mut PointLight,
-        (With<GeneratorWorkLight>, Without<HouseInteriorLight>, Without<CabinInteriorLight>),
+        (
+            With<GeneratorWorkLight>,
+            Without<HouseInteriorLight>,
+            Without<CabinInteriorLight>,
+        ),
     >,
     cabin_panels: Query<'w, 's, (&'static mut CabinPowerPanel, &'static Transform)>,
     cabin_indicators: Query<
@@ -243,7 +277,11 @@ struct WorldInteractionQueries<'w, 's> {
             &'static CabinPowerIndicator,
             &'static mut MeshMaterial3d<StandardMaterial>,
         ),
-        (Without<GeneratorIndicatorLed>, Without<FlashlightLensMesh>),
+        (
+            Without<GeneratorIndicatorLed>,
+            Without<FlashlightLensMesh>,
+            Without<HouseInteriorBulb>,
+        ),
     >,
     cabin_lights: Query<
         'w,
@@ -256,22 +294,17 @@ struct WorldInteractionQueries<'w, 's> {
         Without<GeneratorWorkLight>,
     >,
     cable_pickups: Query<'w, 's, (&'static CablePickup, &'static Transform)>,
-    horror_silhouettes: Query<
-        'w,
-        's,
-        (
-            &'static CabinHorrorSilhouette,
-            &'static Transform,
-            &'static mut Visibility,
-        ),
-    >,
     flashlight_arm: Query<'w, 's, &'static mut RightFlashlightArm>,
     flashlight_beam: Query<'w, 's, &'static mut SpotLight, With<FlashlightBeam>>,
     flashlight_lens: Query<
         'w,
         's,
         &'static mut MeshMaterial3d<StandardMaterial>,
-        (With<FlashlightLensMesh>, Without<GeneratorIndicatorLed>),
+        (
+            With<FlashlightLensMesh>,
+            Without<GeneratorIndicatorLed>,
+            Without<HouseInteriorBulb>,
+        ),
     >,
 }
 
@@ -600,6 +633,10 @@ fn spawn_bima_player(
             player
                 .spawn((
                     Camera3d::default(),
+                    Projection::Perspective(PerspectiveProjection {
+                        fov: 75.0_f32.to_radians(),
+                        ..default()
+                    }),
                     Msaa::Off,
                     Exposure {
                         ev100: settings.brightness.ev100(),
@@ -608,11 +645,12 @@ fn spawn_bima_player(
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
                         color: Color::srgb(0.03, 0.045, 0.065),
-                        falloff: FogFalloff::Exponential { density: 0.046 },
+                        falloff: FogFalloff::Exponential { density: 0.060 },
                         ..default()
                     },
                     PlayerCamera {
-                        base_fov: FRAC_PI_4,
+                        base_fov: 75.0_f32.to_radians(),
+                        focus_zoom: 0.0,
                     },
                 ))
                 .with_children(|cam| {
@@ -755,7 +793,7 @@ fn player_look_and_move(
     mut stamina: ResMut<StaminaState>,
     mut intro_journey: ResMut<IntroJourney>,
     mut player_q: Query<(&mut PlayerRoot, &mut Transform)>,
-    mut cam_q: Query<(&mut Transform, &mut Projection, &PlayerCamera), (Without<PlayerRoot>,)>,
+    mut cam_q: Query<(&mut Transform, &mut Projection, &mut PlayerCamera), (Without<PlayerRoot>,)>,
     colliders: Query<(&Transform, &WallCollider), (Without<PlayerRoot>, Without<PlayerCamera>)>,
     doors: Query<&HingedDoor>,
     carried_cable_q: Query<(), With<CarriedCable>>,
@@ -764,12 +802,15 @@ fn player_look_and_move(
     let Ok((mut player, mut p_tf)) = player_q.get_single_mut() else {
         return;
     };
-    let Ok((mut cam_tf, mut projection, camera)) = cam_q.get_single_mut() else {
+    let Ok((mut cam_tf, mut projection, mut camera)) = cam_q.get_single_mut() else {
         return;
     };
 
     let can_control = *phase == GamePhase::Playing && !phone.is_open;
     let focus_active = horror_focus.is_active();
+    let focus_zoom_target = if focus_active { 1.0 } else { 0.0 };
+    let zoom_blend = (1.0 - (-4.2 * dt).exp()).clamp(0.0, 1.0);
+    camera.focus_zoom += (focus_zoom_target - camera.focus_zoom) * zoom_blend;
     let intro_walk_active = *phase == GamePhase::IntroSmsCutscene && !intro_journey.arrived;
     if can_control && !focus_active {
         player.yaw -= controls.look_delta.x * 0.0022;
@@ -846,7 +887,7 @@ fn player_look_and_move(
     if can_control && player.movement_velocity.length_squared() > 0.0025 {
         let local_velocity = Vec3::new(player.movement_velocity.x, 0.0, player.movement_velocity.y);
         let step = p_tf.rotation * local_velocity * dt;
-        let radius = 0.34;
+        let radius = PLAYER_COLLISION_RADIUS;
         let next_x = Vec3::new(
             p_tf.translation.x + step.x,
             p_tf.translation.y,
@@ -892,7 +933,6 @@ fn player_look_and_move(
     cam_tf.rotation =
         Quat::from_rotation_x(player.pitch) * Quat::from_rotation_z(player.camera_roll);
 
-    let mut focus_zoom = 0.0;
     if focus_active {
         if let Some(target_pos) = horror_focus.target_pos {
             let camera_world_position = p_tf.translation + p_tf.rotation * cam_tf.translation;
@@ -914,11 +954,12 @@ fn player_look_and_move(
                     .atan2(Vec2::new(camera_forward.x, camera_forward.z).length());
                 player.camera_roll *= 1.0 - focus_blend;
 
-                let strength = (horror_focus.remaining / horror_focus.duration).clamp(0.0, 1.0);
+                let focus_elapsed =
+                    (horror_focus.duration - horror_focus.remaining).clamp(0.0, 1.5);
+                let shake_strength = 1.0 - focus_elapsed / 1.5;
                 let shake_phase = time.elapsed_secs() * 37.0;
-                cam_tf.translation.x += shake_phase.sin() * 0.008 * strength;
-                cam_tf.translation.y += (shake_phase * 1.31).cos() * 0.006 * strength;
-                focus_zoom = 0.075 * strength;
+                cam_tf.translation.x += shake_phase.sin() * 0.008 * shake_strength;
+                cam_tf.translation.y += (shake_phase * 1.31).cos() * 0.006 * shake_strength;
             }
         }
         horror_focus.remaining = (horror_focus.remaining - dt).max(0.0);
@@ -945,8 +986,10 @@ fn player_look_and_move(
     let fatigue = 1.0 - stamina.current;
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
     if let Projection::Perspective(perspective) = &mut *projection {
-        perspective.fov = (camera.base_fov - fatigue * 0.035 + breath_pulse - focus_zoom)
-            .clamp(camera.base_fov - 0.05, camera.base_fov + 0.005);
+        let zoomed_fov =
+            camera.base_fov + (60.0_f32.to_radians() - camera.base_fov) * camera.focus_zoom;
+        perspective.fov = (zoomed_fov - fatigue * 0.035 + breath_pulse)
+            .clamp(60.0_f32.to_radians() - 0.05, camera.base_fov + 0.005);
     }
 }
 
@@ -1026,12 +1069,30 @@ fn collides_at(
                 }
             }
             "Pintu Gudang" => {
-                if (pos.x + 1.6).abs() < (0.18 + radius) && pos.z > -1.62 && pos.z < -0.26 {
+                if (pos.x + 1.6).abs() < (0.18 + radius)
+                    && (pos.z - SIDE_DOOR_CENTER_Z).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
+                {
                     return true;
                 }
             }
             "Pintu Kamar Tidur" => {
-                if (pos.x - 1.6).abs() < (0.18 + radius) && pos.z > -1.62 && pos.z < -0.26 {
+                if (pos.x - 1.6).abs() < (0.18 + radius)
+                    && (pos.z - SIDE_DOOR_CENTER_Z).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
+                {
+                    return true;
+                }
+            }
+            "Pintu Ruang Arsip" => {
+                if (pos.x - ARCHIVE_DOOR_CENTER_X).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
+                    && (pos.z - 0.6).abs() < (0.18 + radius)
+                {
+                    return true;
+                }
+            }
+            "Pintu Dapur" => {
+                if (pos.z - KITCHEN_DOOR_CENTER_Z).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
+                    && (pos.x - KITCHEN_PARTITION_X).abs() < (0.18 + radius)
+                {
                     return true;
                 }
             }
@@ -1116,8 +1177,7 @@ fn animate_bima_body_and_hands(
     }
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.get_single_mut() {
-        let want_raised = *phase == GamePhase::IntroSmsCutscene
-            || (*phase != GamePhase::MainMenu && phone.is_open);
+        let want_raised = *phase != GamePhase::MainMenu && phone.is_open;
         let target_alpha = if want_raised { 1.0 } else { 0.0 };
         l_arm.raise_alpha += (target_alpha - l_arm.raise_alpha) * (dt * 8.5).min(1.0);
 
@@ -1166,17 +1226,20 @@ fn handle_world_interactions(
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
     mut cable_network: ResMut<PowerCableNetwork>,
-    mut horror_focus: ResMut<HorrorCameraFocus>,
+    mut horror_appearances: ResMut<HorrorAppearanceQueue>,
     mut queries: WorldInteractionQueries,
 ) {
     if *phase != GamePhase::Playing {
         return;
     }
 
-    if mission.generator_reply_received && !cable_network.unlocked {
+    if mission.generator_reply_received
+        && mission.boundary_patrol_complete()
+        && !cable_network.unlocked
+    {
         cable_network.unlock();
         mission.status_hint =
-            "Pak Hendra memberi tugas baru. Ambil Kabel Daya di dekat genset.".to_string();
+            "Patroli selesai dan laporan terkirim. Ambil Kabel Daya di dekat genset.".to_string();
     }
 
     if controls.flashlight_just_pressed {
@@ -1219,7 +1282,10 @@ fn handle_world_interactions(
     if let Some((index, _)) = closest_switch {
         if let Some((switch, _)) = queries.house_switches.iter().nth(index) {
             if !mission.generator_running {
-                mission.status_hint = format!("{}: aliran listrik pos masih mati. Nyalakan genset terlebih dahulu.", switch.label);
+                mission.status_hint = format!(
+                    "{}: aliran listrik pos masih mati. Nyalakan genset terlebih dahulu.",
+                    switch.label
+                );
                 return;
             }
             mission.house_lights_on = !mission.house_lights_on;
@@ -1229,8 +1295,194 @@ fn handle_world_interactions(
                 format!("{} ditekan. Lampu rumah dimatikan.", switch.label)
             };
             play_sfx(&mut commands, &game_assets, "door_creak");
-            for mut light in &mut queries.house_lights {
-                light.intensity = if mission.house_lights_on { 1_800.0 } else { 0.0 };
+            for mut bulb in &mut queries.house_bulbs {
+                bulb.0 = if mission.house_lights_on {
+                    mats.flashlight_lens_on.clone()
+                } else {
+                    mats.flashlight_lens_off.clone()
+                };
+            }
+            return;
+        }
+    }
+
+    let mut closest_boundary: Option<(usize, f32)> = None;
+    for (index, (_, post_tf)) in queries.boundary_posts.iter().enumerate() {
+        let to_post = post_tf.translation - eye;
+        let distance = to_post.length();
+        if distance < 3.2
+            && to_post.normalize().dot(forward) > 0.3
+            && closest_boundary.map_or(true, |(_, best)| distance < best)
+        {
+            closest_boundary = Some((index, distance));
+        }
+    }
+    if let Some((query_index, _)) = closest_boundary {
+        if let Some((post, _)) = queries.boundary_posts.iter().nth(query_index) {
+            if mission.objective() != ChapterObjective::PatrolBoundaries {
+                mission.status_hint = if mission.radio_instructions_received {
+                    "Selesaikan laporan foto genset sebelum memulai patroli patok batas."
+                        .to_string()
+                } else {
+                    "Periksa Radio HT di ruang arsip setelah genset dan lampu rumah menyala."
+                        .to_string()
+                };
+                return;
+            }
+            let Some(inspected) = mission.boundary_posts_inspected.get_mut(post.0) else {
+                return;
+            };
+            if *inspected {
+                mission.status_hint = format!(
+                    "Patok {} sudah diperiksa. Arah patroli berikutnya: {}.",
+                    post.0 + 1,
+                    mission.next_boundary_direction()
+                );
+                return;
+            }
+
+            *inspected = true;
+            mission.horror_tension = (mission.horror_tension + 0.07).min(0.9);
+            mission.status_hint = match post.0 {
+                0 => "Patok BATAS HUTAN LINDUNG - SEKTOR 4 (Utara): aman, tidak bergeser."
+                    .to_string(),
+                1 => "Patok BATAS HUTAN LINDUNG - SEKTOR 4 (Timur): aman, tidak bergeser."
+                    .to_string(),
+                2 => {
+                    mission.logging_evidence_found = true;
+                    "Patok Selatan: tunggul bergergaji, gelondongan, dan serbuk gergaji masih baru. Dokumentasikan lalu laporkan lewat HP."
+                        .to_string()
+                }
+                3 => "Patok Barat: ditemukan jejak kaki telanjang berlumpur, kemenyan, dan bunga yang masih baru."
+                    .to_string(),
+                _ => "Patok batas diperiksa.".to_string(),
+            };
+            if post.0 == 3 {
+                horror_appearances.request(p_tf.translation, None, HorrorTrigger::BoundaryOffering);
+            }
+            return;
+        }
+    }
+
+    let mut closest_archive_item: Option<(usize, f32, f32)> = None;
+    for (index, (item_tf, ..)) in queries.archive_items.iter().enumerate() {
+        let to_item = item_tf.translation - eye;
+        let distance = to_item.length();
+        let aim_dot = to_item.normalize().dot(forward);
+        if distance < 2.25
+            && aim_dot > 0.72
+            && closest_archive_item.map_or(true, |(_, best_dot, best_distance)| {
+                aim_dot > best_dot + 0.001
+                    || ((aim_dot - best_dot).abs() <= 0.001 && distance < best_distance)
+            })
+        {
+            closest_archive_item = Some((index, aim_dot, distance));
+        }
+    }
+    if let Some((index, _, _)) = closest_archive_item {
+        if let Some((_, radio, logbook, tape, note)) = queries.archive_items.iter().nth(index) {
+            if radio.is_some() {
+                if !mission.generator_running || !mission.house_lights_on {
+                    mission.status_hint =
+                        "Radio HT belum aktif. Nyalakan genset dan saklar lampu rumah terlebih dahulu."
+                            .to_string();
+                } else if mission.radio_instructions_received {
+                    mission.status_hint =
+                        "Radio HT: Pos Pusat meminta patroli empat patok batas dan pemeriksaan jalur listrik."
+                            .to_string();
+                } else {
+                    mission.radio_instructions_received = true;
+                    mission.horror_tension = (mission.horror_tension + 0.05).min(0.8);
+                    mission.status_hint =
+                        "Radio HT Pos Pusat: periksa empat patok batas hutan lindung, dokumentasikan pembalakan liar, lalu laporkan melalui HP."
+                            .to_string();
+                }
+            } else if logbook.is_some() {
+                if !mission.returned_to_post {
+                    mission.status_hint =
+                        "Selesaikan patroli dan sambungkan listrik tiga gubuk sebelum memeriksa arsip."
+                            .to_string();
+                } else if mission.inspected_logbook {
+                    mission.status_hint =
+                        "Buku Log Pak Darmo: Pos Sektor 4 berdiri tepat di atas batas antara wilayah manusia dan kawasan larangan hutan."
+                            .to_string();
+                } else {
+                    mission.inspected_logbook = true;
+                    mission.horror_tension = (mission.horror_tension + 0.14).min(0.95);
+                    mission.status_hint =
+                        "Buku Log Pak Darmo: Pos Sektor 4 berdiri tepat di atas \"batas\" antara wilayah manusia dan kawasan larangan hutan."
+                            .to_string();
+                }
+            } else if tape.is_some() {
+                if !mission.returned_to_post || !mission.inspected_logbook {
+                    mission.status_hint =
+                        "Baca Buku Log Pak Darmo terlebih dahulu setelah kembali ke Pos."
+                            .to_string();
+                } else if mission.archive_tape_played {
+                    mission.status_hint =
+                        "Kaset memutar rekaman napas dan langkah tergesa Pak Darmo dari arah pintu belakang."
+                            .to_string();
+                } else {
+                    mission.archive_tape_played = true;
+                    mission.horror_tension = (mission.horror_tension + 0.08).min(1.0);
+                    mission.status_hint =
+                        "Kaset diputar: suara Pak Darmo berbisik, \"Ada yang berdiri di luar. Jangan buka pintu belakang.\""
+                            .to_string();
+                }
+            } else if note.is_some() {
+                if !mission.returned_to_post
+                    || !mission.inspected_logbook
+                    || !mission.archive_tape_played
+                {
+                    mission.status_hint =
+                        "Periksa Buku Log dan putar Kaset Rekaman sebelum membaca catatan larangan."
+                            .to_string();
+                } else if !mission.is_after_midnight() {
+                    mission.status_hint =
+                        "Catatan itu menyebut larangan berlaku setelah pukul 00:00 WIB."
+                            .to_string();
+                } else if !mission.warning_note_read {
+                    mission.warning_note_read = true;
+                    mission.kitchen_knocks_started = true;
+                    mission.kitchen_knock_count = 0;
+                    mission.kitchen_knock_timer = 0.0;
+                    mission.horror_tension = 1.0;
+                    mission.kitchen_horror_finished = false;
+                    mission.status_hint =
+                        "Catatan: \"Jangan buka pintu belakang setelah pukul 12 malam, dan jangan pernah menjawab ketukan jendela.\""
+                            .to_string();
+                } else {
+                    mission.status_hint =
+                        "Tunggu tiga ketukan dari jendela dapur, lalu periksa jendela itu."
+                            .to_string();
+                }
+            }
+            return;
+        }
+    }
+
+    if let Ok(window_tf) = queries.kitchen_window.get_single() {
+        let to_window = window_tf.translation - eye;
+        if to_window.length() < 2.6 && to_window.normalize().dot(forward) > 0.25 {
+            if !mission.kitchen_knocks_completed {
+                mission.status_hint =
+                    "Jendela dapur menghadap hutan. Tunggu sampai tiga ketukan berhenti."
+                        .to_string();
+            } else if !mission.archive_investigation_complete() {
+                mission.status_hint =
+                    "Selesaikan pemeriksaan Buku Log, Kaset, dan Catatan Larangan terlebih dahulu."
+                        .to_string();
+            } else {
+                mission.kitchen_window_checked = true;
+                mission.kitchen_horror_finished = false;
+                mission.horror_tension = 1.0;
+                mission.status_hint =
+                    "Di balik kaca, sosok mengintip dari balik pohon hutan...".to_string();
+                horror_appearances.request(
+                    window_tf.translation,
+                    Some(Vec3::NEG_Z),
+                    HorrorTrigger::KitchenWindow,
+                );
             }
             return;
         }
@@ -1257,18 +1509,6 @@ fn handle_world_interactions(
             } else {
                 format!("{} ditutup.", door.label)
             };
-            return;
-        }
-    }
-
-    if let Ok(lb_tf) = queries.logbook.get_single() {
-        let to_lb = lb_tf.translation - eye;
-        if to_lb.length() < 2.2 && to_lb.normalize().dot(forward) > 0.45 {
-            mission.inspected_logbook = true;
-            mission.horror_tension = (mission.horror_tension + 0.14).min(0.95);
-            mission.status_hint =
-                "Log Patroli (01:15 WIB): 'Jangan percaya suara panggilan dari balik kabut belakang pos. Nyalakan genset & foto bukti saja.'"
-                    .to_string();
             return;
         }
     }
@@ -1328,17 +1568,7 @@ fn handle_world_interactions(
             );
 
             if cable_network.connected_count() >= 2 {
-                let mut target_pos = None;
-                for (silhouette, silhouette_tf, mut visibility) in &mut queries.horror_silhouettes {
-                    if silhouette.0 == panel.id {
-                        *visibility = Visibility::Visible;
-                        target_pos = Some(silhouette_tf.translation + Vec3::Y * 1.15);
-                        break;
-                    }
-                }
-                if let Some(target_pos) = target_pos {
-                    horror_focus.trigger(target_pos, 1.8);
-                }
+                horror_appearances.request(p_tf.translation, None, HorrorTrigger::Cabin(panel.id));
             }
             return;
         }
@@ -1400,6 +1630,69 @@ fn handle_world_interactions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::FRAC_PI_4;
+
+    #[derive(Resource, Default)]
+    struct DoorwayProbe(Vec<bool>);
+
+    fn validate_world_interaction_queries(_queries: WorldInteractionQueries) {}
+
+    fn measure_doorway_clearance(
+        mut results: ResMut<DoorwayProbe>,
+        colliders: Query<(&Transform, &WallCollider), (Without<PlayerRoot>, Without<PlayerCamera>)>,
+        doors: Query<&HingedDoor>,
+    ) {
+        let door_centers = [
+            Vec3::new(-3.2, 0.0, 0.6),
+            Vec3::new(-1.6, 0.0, -0.92),
+            Vec3::new(1.6, 0.0, -0.92),
+            Vec3::new(3.55, 0.0, -3.55),
+        ];
+        results.0 = door_centers
+            .into_iter()
+            .map(|position| !collides_at(position, PLAYER_COLLISION_RADIUS, &colliders, &doors))
+            .collect();
+    }
+
+    #[test]
+    fn interior_door_openings_allow_the_player_collision_radius() {
+        assert!(PLAYER_COLLISION_RADIUS <= 0.32);
+        assert!(HOUSE_INTERIOR_DOOR_WIDTH >= 1.35);
+
+        let mut app = App::new();
+        app.init_resource::<DoorwayProbe>()
+            .add_systems(Update, measure_doorway_clearance);
+
+        for (center, half_extents) in [
+            (Vec3::new(-4.69, 0.0, 0.6), Vec3::new(0.81, 1.5, 0.11)),
+            (Vec3::new(-1.71, 0.0, 0.6), Vec3::new(0.81, 1.5, 0.11)),
+            (Vec3::new(-1.6, 0.0, -3.55), Vec3::new(0.11, 1.5, 1.95)),
+            (Vec3::new(-1.6, 0.0, 0.18), Vec3::new(0.11, 1.5, 0.42)),
+            (Vec3::new(1.6, 0.0, -3.55), Vec3::new(0.11, 1.5, 1.95)),
+            (Vec3::new(1.6, 0.0, 0.18), Vec3::new(0.11, 1.5, 0.42)),
+            (Vec3::new(3.55, 0.0, -4.865), Vec3::new(0.11, 1.5, 0.635)),
+            (Vec3::new(3.55, 0.0, -2.235), Vec3::new(0.11, 1.5, 0.635)),
+        ] {
+            app.world_mut().spawn((
+                Transform::from_translation(center),
+                WallCollider { half_extents },
+            ));
+        }
+
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<DoorwayProbe>().0,
+            vec![true, true, true, true]
+        );
+    }
+
+    #[test]
+    fn world_interaction_queries_are_disjoint() {
+        let mut app = App::new();
+        app.add_systems(Update, validate_world_interaction_queries);
+        app.update();
+    }
 
     #[test]
     fn stamina_requires_a_break_after_exhaustion() {
@@ -1445,7 +1738,7 @@ mod tests {
     fn horror_focus_duration_is_bounded_and_does_not_restart_mid_event() {
         let mut focus = HorrorCameraFocus::default();
         focus.trigger(Vec3::X, 9.0);
-        assert!((focus.duration - 2.0).abs() < 0.001);
+        assert!((focus.duration - 2.2).abs() < 0.001);
         assert_eq!(focus.target_pos, Some(Vec3::X));
         focus.trigger(Vec3::Z, 1.7);
         assert_eq!(focus.target_pos, Some(Vec3::X));
@@ -1453,7 +1746,7 @@ mod tests {
         focus.queued_targets.clear();
         focus.remaining = 0.0;
         focus.trigger(Vec3::Z, 0.2);
-        assert!((focus.duration - 1.5).abs() < 0.001);
+        assert!((focus.duration - 1.8).abs() < 0.001);
         assert_eq!(focus.target_pos, Some(Vec3::Z));
     }
 
@@ -1496,7 +1789,8 @@ mod tests {
                 Transform::from_xyz(0.0, 1.66, 0.0),
                 Projection::Perspective(PerspectiveProjection::default()),
                 PlayerCamera {
-                    base_fov: FRAC_PI_4,
+                    base_fov: 75.0_f32.to_radians(),
+                    focus_zoom: 0.0,
                 },
             ))
             .id();
@@ -1508,12 +1802,21 @@ mod tests {
 
         let player_root = app.world().get::<PlayerRoot>(player).unwrap();
         let camera_tf = app.world().get::<Transform>(camera).unwrap();
+        let camera_fov = app
+            .world()
+            .get::<Projection>(camera)
+            .and_then(|projection| match projection {
+                Projection::Perspective(perspective) => Some(perspective.fov),
+                _ => None,
+            });
         let root_tf = app.world().get::<Transform>(player).unwrap();
         let forward = root_tf.rotation * camera_tf.rotation * -Vec3::Z;
         let target_direction = (target - (root_tf.translation + Vec3::Y * 1.66)).normalize();
         assert!(player_root.yaw.abs() < 0.5);
         assert!(player_root.yaw < 0.0);
         assert!(forward.dot(target_direction) > 0.9);
+        assert!(camera_fov.is_some_and(|fov| fov < 75.0_f32.to_radians()));
+        assert!(camera_fov.is_some_and(|fov| fov > 60.0_f32.to_radians()));
         assert!(app.world().resource::<HorrorCameraFocus>().remaining < 1.8);
     }
 }

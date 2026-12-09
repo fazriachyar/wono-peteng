@@ -7,24 +7,31 @@ use crate::meshes::{
 };
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::player::{
-    CarriedCable, FlashlightBeam, HorrorCameraFocus, IntroJourney, PlayerCamera, PlayerRoot,
+    CarriedCable, HorrorCameraFocus, IntroJourney, PlayerCamera, PlayerRoot,
+    INTRO_DEPARTURE_DURATION,
 };
 use crate::textures::GameMaterials;
 use crate::{GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_asset::RenderAssetUsages;
 use rand::{rngs::StdRng, Rng, SeedableRng};
+use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const ROAD_START_Z: f32 = 8.0;
-pub const ROAD_END_Z: f32 = 75.0;
+pub const FRONT_PATH_START_Z: f32 = 8.0;
+pub const FRONT_PATH_END_Z: f32 = 75.0;
 pub const INTRO_START_Z: f32 = 74.0;
 pub const INTRO_END_Z: f32 = 10.4;
 pub const POWER_CABLE_COUNT: usize = 3;
+pub const HOUSE_INTERIOR_DOOR_WIDTH: f32 = 1.36;
+pub const ARCHIVE_DOOR_CENTER_X: f32 = -3.2;
+pub const KITCHEN_DOOR_CENTER_Z: f32 = -3.55;
+pub const KITCHEN_PARTITION_X: f32 = 3.55;
+pub const SIDE_DOOR_CENTER_Z: f32 = -0.92;
 const POWER_CABLE_SEGMENTS: usize = 18;
+const HUT_PLATFORM_HEIGHT: f32 = 0.68;
+const HENDRA_BOARD_DURATION: f32 = 1.35;
 const POWER_CABLE_SOURCE_OFFSETS: [Vec3; POWER_CABLE_COUNT] = [
     Vec3::new(-0.48, 0.0, 0.48),
     Vec3::new(0.0, 0.0, 0.56),
@@ -70,6 +77,7 @@ impl Plugin for WorldCh1Plugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldAnomalyState>()
             .init_resource::<WorldHorrorState>()
+            .init_resource::<HorrorAppearanceQueue>()
             .init_resource::<ForestAudioState>()
             .init_resource::<PowerCableNetwork>()
             .init_resource::<HorrorCameraFocus>()
@@ -84,12 +92,13 @@ impl Plugin for WorldCh1Plugin {
                     unlock_power_cables,
                     update_power_cable_visuals,
                     animate_power_surge,
-                    sync_cable_silhouettes,
                     animate_intro_hendra_pickup,
                     update_spatial_audio_volumes,
                     play_forest_calls,
                     update_chapter_horror_events,
+                    update_kitchen_knock_sequence,
                     update_world_anomaly,
+                    update_horror_appearance,
                     resolve_failed_audio_players,
                 )
                     .run_if(crate::game_has_started),
@@ -123,6 +132,71 @@ pub struct GeneratorInteractable;
 pub struct LogbookInteractable;
 
 #[derive(Component)]
+pub struct RadioInteractable;
+
+#[derive(Component)]
+pub struct ArchiveTapeInteractable;
+
+#[derive(Component)]
+pub struct ForbiddenNoteInteractable;
+
+#[derive(Component)]
+pub struct KitchenWindowInteractable;
+
+#[derive(Component)]
+pub struct BoundaryPost(pub usize);
+
+#[derive(Component)]
+pub struct Tree;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HorrorTrigger {
+    BoundaryOffering,
+    Cabin(u8),
+    KitchenWindow,
+    ReturnPath,
+    GeneratorAnomaly,
+}
+
+#[derive(Clone, Copy)]
+struct HorrorSpawnRequest {
+    origin: Vec3,
+    outward: Option<Vec3>,
+    trigger: HorrorTrigger,
+}
+
+#[derive(Resource, Default)]
+pub struct HorrorAppearanceQueue {
+    pending: VecDeque<HorrorSpawnRequest>,
+}
+
+impl HorrorAppearanceQueue {
+    pub fn request(&mut self, origin: Vec3, outward: Option<Vec3>, trigger: HorrorTrigger) {
+        if self
+            .pending
+            .iter()
+            .any(|pending| pending.trigger == trigger)
+        {
+            return;
+        }
+        self.pending.push_back(HorrorSpawnRequest {
+            origin,
+            outward,
+            trigger,
+        });
+    }
+}
+
+#[derive(Component, Default)]
+struct HorrorEntity {
+    active: bool,
+    elapsed: f32,
+    peek_position: Vec3,
+    hidden_position: Vec3,
+    trigger: Option<HorrorTrigger>,
+}
+
+#[derive(Component)]
 pub struct GeneratorIndicatorLed;
 
 #[derive(Component)]
@@ -142,12 +216,18 @@ pub struct CabinPowerIndicator(pub u8);
 pub struct CabinInteriorLight(pub u8);
 
 #[derive(Component)]
+pub struct CabinInteriorBulb(pub u8);
+
+#[derive(Component)]
 pub struct HouseLightSwitch {
     pub label: &'static str,
 }
 
 #[derive(Component)]
 pub struct HouseInteriorLight;
+
+#[derive(Component)]
+pub struct HouseInteriorBulb;
 
 #[derive(Component)]
 pub struct PowerSurge {
@@ -164,19 +244,11 @@ struct CableVisualSegment {
     segment_index: u8,
 }
 
-#[derive(Component)]
-pub struct CabinHorrorSilhouette(pub u8);
-
-#[derive(Component)]
-struct ReturnPathSilhouette;
-
 #[derive(Resource, Default)]
 pub struct WorldHorrorState {
     pub porch_flicker_remaining: f32,
     observed_powered_huts: usize,
     return_scare_triggered: bool,
-    return_scare_elapsed: f32,
-    return_flashlight_hold: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -275,17 +347,79 @@ struct ProceduralModelVisual(OptionalModelKind);
 #[derive(Component)]
 struct ExternalModelVisual(OptionalModelKind);
 
-#[derive(Component)]
-struct AnomalySilhouette;
-
 #[derive(Resource, Default)]
 struct WorldAnomalyState {
     left_generator_area: bool,
     triggered: bool,
-    elapsed: f32,
-    flashlight_hold: f32,
     phone_focus_time: f32,
     knock_played: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TreePeekPlacement {
+    peek_position: Vec3,
+    hidden_position: Vec3,
+    facing: Quat,
+    tree_distance: f32,
+}
+
+fn nearest_tree_peek_placement(
+    origin: Vec3,
+    outward: Option<Vec3>,
+    trigger: HorrorTrigger,
+    tree_positions: impl Iterator<Item = Vec3>,
+) -> Option<TreePeekPlacement> {
+    let origin_xz = Vec2::new(origin.x, origin.z);
+    let outward_xz = outward
+        .map(|direction| Vec2::new(direction.x, direction.z).normalize_or_zero())
+        .unwrap_or(Vec2::ZERO);
+    let mut nearest: Option<(Vec3, f32)> = None;
+
+    for tree_position in tree_positions {
+        let tree_xz = Vec2::new(tree_position.x, tree_position.z);
+        let from_origin = tree_xz - origin_xz;
+        let distance = from_origin.length();
+        if !(8.0..=18.0).contains(&distance) {
+            continue;
+        }
+        if outward.is_some() && from_origin.normalize_or_zero().dot(outward_xz) < 0.35 {
+            continue;
+        }
+        if nearest.map_or(true, |(_, best_distance)| distance < best_distance) {
+            nearest = Some((tree_position, distance));
+        }
+    }
+
+    let (tree_position, tree_distance) = nearest?;
+    let to_viewer =
+        Vec3::new(origin.x - tree_position.x, 0.0, origin.z - tree_position.z).normalize_or_zero();
+    if to_viewer.length_squared() < 0.001 {
+        return None;
+    }
+    let away_from_viewer = -to_viewer;
+    let lateral = Vec3::new(-away_from_viewer.z, 0.0, away_from_viewer.x);
+    let side = match trigger {
+        HorrorTrigger::BoundaryOffering | HorrorTrigger::Cabin(2) => -1.0,
+        HorrorTrigger::Cabin(1) | HorrorTrigger::KitchenWindow => 1.0,
+        HorrorTrigger::Cabin(0) | HorrorTrigger::ReturnPath | HorrorTrigger::GeneratorAnomaly => {
+            -1.0
+        }
+        HorrorTrigger::Cabin(_) => 1.0,
+    };
+    let tree_ground = Vec3::new(
+        tree_position.x,
+        terrain_height_at(tree_position.x, tree_position.z),
+        tree_position.z,
+    );
+    let peek_position = tree_ground + away_from_viewer * 0.22 + lateral * (0.48 * side);
+    let hidden_position = tree_ground + away_from_viewer * 0.48;
+    let facing = Quat::from_rotation_y((-to_viewer.x).atan2(-to_viewer.z));
+    Some(TreePeekPlacement {
+        peek_position,
+        hidden_position,
+        facing,
+        tree_distance,
+    })
 }
 
 #[derive(Resource)]
@@ -403,8 +537,8 @@ fn spawn_world_ch1(
     // 1. CAHAYA BULAN & LAMPU TERAS
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.48, 0.59, 0.82),
-            illuminance: 24.0,
+            color: Color::srgb(0.70, 0.52, 0.47),
+            illuminance: 180.0,
             shadows_enabled: true,
             ..default()
         },
@@ -470,108 +604,30 @@ fn spawn_world_ch1(
         ));
     }
 
-    let silhouette_material = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.012, 0.016, 0.022, 0.92),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
-    let silhouette_body = meshes.add(Cuboid::new(0.42, 1.15, 0.24));
-    let silhouette_head = meshes.add(Sphere::new(0.18));
-    let silhouette_arm = meshes.add(Cuboid::new(0.13, 0.88, 0.15));
-    commands
-        .spawn((
-            Transform::from_xyz(3.1, terrain_height_at(3.1, 7.4), 7.4)
-                .with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
-            Visibility::Hidden,
-            AnomalySilhouette,
-        ))
-        .with_children(|shadow| {
-            shadow.spawn((
-                Mesh3d(silhouette_body.clone()),
-                MeshMaterial3d(silhouette_material.clone()),
-                Transform::from_xyz(0.0, 0.98, 0.0),
-            ));
-            shadow.spawn((
-                Mesh3d(silhouette_head.clone()),
-                MeshMaterial3d(silhouette_material.clone()),
-                Transform::from_xyz(0.0, 1.68, 0.0),
-            ));
-            for side in [-0.28, 0.28] {
-                shadow.spawn((
-                    Mesh3d(silhouette_arm.clone()),
-                    MeshMaterial3d(silhouette_material.clone()),
-                    Transform::from_xyz(side, 1.03, 0.0)
-                        .with_rotation(Quat::from_rotation_z(side.signum() * -0.10)),
-                ));
-            }
-        });
-    commands
-        .spawn((
-            Transform::from_xyz(0.0, terrain_height_at(0.0, 0.0), 0.0),
-            Visibility::Hidden,
-            ReturnPathSilhouette,
-        ))
-        .with_children(|shadow| {
-            shadow.spawn((
-                Mesh3d(silhouette_body.clone()),
-                MeshMaterial3d(silhouette_material.clone()),
-                Transform::from_xyz(0.0, 0.98, 0.0),
-            ));
-            shadow.spawn((
-                Mesh3d(silhouette_head.clone()),
-                MeshMaterial3d(silhouette_material.clone()),
-                Transform::from_xyz(0.0, 1.68, 0.0),
-            ));
-            for side in [-0.28, 0.28] {
-                shadow.spawn((
-                    Mesh3d(silhouette_arm.clone()),
-                    MeshMaterial3d(silhouette_material.clone()),
-                    Transform::from_xyz(side, 1.03, 0.0)
-                        .with_rotation(Quat::from_rotation_z(side.signum() * -0.10)),
-                ));
-            }
-        });
+    spawn_horror_entity(&mut commands, &mut meshes, &mut materials);
 
-    let terrain_mesh = meshes.add(build_terrain_mesh(105.0, 160));
+    let terrain_mesh = meshes.add(build_terrain_mesh(
+        105.0,
+        160,
+        FRONT_PATH_START_Z,
+        FRONT_PATH_END_Z,
+    ));
     commands.spawn((
         Mesh3d(terrain_mesh),
         MeshMaterial3d(mats.forest_soil.clone()),
         Transform::IDENTITY,
     ));
+    spawn_front_path_details(&mut commands, &mut meshes, &mats);
 
-    let road_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.25, 0.205, 0.145),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let road_entity = commands.spawn((
-        Mesh3d(meshes.add(build_front_road_mesh(5.0, ROAD_START_Z, ROAD_END_Z, 160))),
-        MeshMaterial3d(road_material),
-        Transform::IDENTITY,
-    )).id();
-    let rut_mesh = meshes.add(Cylinder::new(0.035, 3.8));
-    let rut_material = mats.forest_soil.clone();
-    commands.entity(road_entity).with_children(|road| {
-        for &x in &[-2.5_f32, 2.5_f32] {
-            road.spawn((
-                Mesh3d(rut_mesh.clone()),
-                MeshMaterial3d(rut_material.clone()),
-                Transform::from_xyz(x, 0.03, 49.0)
-                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                    .with_scale(Vec3::new(1.0, 1.0, 9.0)),
-            ));
-        }
-    });
-
-    let pickup_pos = Vec3::new(-3.3, terrain_height_at(-3.3, 34.0) + 0.15, 34.0);
+    let pickup_pos = Vec3::new(-3.3, terrain_height_at(-3.3, 15.0) + 0.15, 15.0);
     let pickup_body = meshes.add(Cuboid::new(3.1, 0.75, 1.55));
     let pickup_cabin = meshes.add(Cuboid::new(1.35, 0.72, 1.48));
     let wheel_mesh = meshes.add(Cylinder::new(0.42, 0.22));
     let pickup_yaw = 0.0;
     commands
         .spawn((
-            Transform::from_translation(pickup_pos).with_rotation(Quat::from_rotation_y(pickup_yaw)),
+            Transform::from_translation(pickup_pos)
+                .with_rotation(Quat::from_rotation_y(pickup_yaw)),
             Visibility::Visible,
             IntroPickup,
             HendraDeparture::default(),
@@ -650,13 +706,6 @@ fn spawn_world_ch1(
                 ));
             }
         });
-
-    let terrain_mesh = meshes.add(build_terrain_mesh(105.0, 160));
-    commands.spawn((
-        Mesh3d(terrain_mesh),
-        MeshMaterial3d(mats.forest_soil.clone()),
-        Transform::IDENTITY,
-    ));
 
     // 2. PONDASI, TERAS, & LANTAI KERAMIK RUMAH DINAS (y lantai dalam = 0.14)
     let floor_y = 0.14;
@@ -764,8 +813,23 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(3.10, 0.0, -5.5),
-        Vec3::new(4.80, 3.0, 0.24),
+        Vec3::new(1.90, 0.0, -5.5),
+        Vec3::new(2.40, 3.0, 0.24),
+    );
+    spawn_window_wall_segment(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(3.80, 0.0, -5.5),
+        1.40,
+        true,
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(5.00, 0.0, -5.5),
+        Vec3::new(1.00, 3.0, 0.24),
     );
 
     // Dinding Samping Kiri & Kanan
@@ -799,13 +863,32 @@ fn spawn_world_ch1(
         false,
     );
 
-    // Sekat Ruang Tamu dengan Lorong Belakang (z = 0.6)
+    // Partisi ruang arsip memiliki bukaan pintu; lorong tengah tetap terbuka.
+    let archive_gap_half = HOUSE_INTERIOR_DOOR_WIDTH * 0.5;
+    let archive_left_edge = ARCHIVE_DOOR_CENTER_X - archive_gap_half;
+    let archive_right_edge = ARCHIVE_DOOR_CENTER_X + archive_gap_half;
+    let archive_left_width = archive_left_edge + 5.5;
+    let archive_right_width = -0.9 - archive_right_edge;
     spawn_detailed_wall(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(-3.20, 0.0, 0.6),
-        Vec3::new(4.60, 3.0, 0.22),
+        Vec3::new((-5.5 + archive_left_edge) * 0.5, 0.0, 0.6),
+        Vec3::new(archive_left_width, 3.0, 0.22),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new((archive_right_edge - 0.9) * 0.5, 0.0, 0.6),
+        Vec3::new(archive_right_width, 3.0, 0.22),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_timber.clone(),
+        Vec3::new(ARCHIVE_DOOR_CENTER_X, 2.66, 0.6),
+        Vec3::new(HOUSE_INTERIOR_DOOR_WIDTH, 0.68, 0.26),
     );
     spawn_detailed_wall(
         &mut commands,
@@ -816,26 +899,84 @@ fn spawn_world_ch1(
     );
 
     // Sekat Gudang Kiri (x = -1.6): celah pintu bersih 1.35m dengan lintel atas.
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(-1.6, 0.0, -3.55), Vec3::new(0.22, 3.0, 3.90));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(-1.6, 0.0, 0.18), Vec3::new(0.22, 3.0, 0.84));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(-1.6, 2.34, -0.94), Vec3::new(0.22, 1.32, 1.35));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.6, 0.0, -3.55),
+        Vec3::new(0.22, 3.0, 3.90),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.6, 0.0, 0.18),
+        Vec3::new(0.22, 3.0, 0.84),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-1.6, 2.34, SIDE_DOOR_CENTER_Z),
+        Vec3::new(0.22, 1.32, HOUSE_INTERIOR_DOOR_WIDTH),
+    );
 
     // Sekat Kamar Tidur Kanan (x = +1.6): bukaan pintu bersih 1.35m.
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(1.6, 0.0, -3.55), Vec3::new(0.22, 3.0, 3.90));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(1.6, 0.0, 0.18), Vec3::new(0.22, 3.0, 0.84));
-    spawn_detailed_wall(&mut commands, &mut meshes, &mats,
-        Vec3::new(1.6, 2.34, -0.94), Vec3::new(0.22, 1.32, 1.35));
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.6, 0.0, -3.55),
+        Vec3::new(0.22, 3.0, 3.90),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.6, 0.0, 0.18),
+        Vec3::new(0.22, 3.0, 0.84),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(1.6, 2.34, SIDE_DOOR_CENTER_Z),
+        Vec3::new(0.22, 1.32, HOUSE_INTERIOR_DOOR_WIDTH),
+    );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.dark_timber.clone(),
         Vec3::new(1.6, 2.66, -1.55),
         Vec3::new(0.24, 0.68, 1.34),
+    );
+
+    // Sekat dapur di sisi kamar, juga menyisakan bukaan bersih untuk pintu.
+    let kitchen_gap_half = HOUSE_INTERIOR_DOOR_WIDTH * 0.5;
+    let kitchen_gap_start_z = KITCHEN_DOOR_CENTER_Z - kitchen_gap_half;
+    let kitchen_gap_end_z = KITCHEN_DOOR_CENTER_Z + kitchen_gap_half;
+    let kitchen_lower_width = kitchen_gap_start_z + 5.5;
+    let kitchen_upper_width = -1.6 - kitchen_gap_end_z;
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(KITCHEN_PARTITION_X, 0.0, (-5.5 + kitchen_gap_start_z) * 0.5),
+        Vec3::new(0.22, 3.0, kitchen_lower_width),
+    );
+    spawn_detailed_wall(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(KITCHEN_PARTITION_X, 0.0, (kitchen_gap_end_z - 1.6) * 0.5),
+        Vec3::new(0.22, 3.0, kitchen_upper_width),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_timber.clone(),
+        Vec3::new(KITCHEN_PARTITION_X, 2.66, KITCHEN_DOOR_CENTER_Z),
+        Vec3::new(0.26, 0.68, HOUSE_INTERIOR_DOOR_WIDTH),
     );
 
     // Plafon Kayu & Atap Limasan
@@ -856,7 +997,7 @@ fn spawn_world_ch1(
 
     // 4. PINTU BERPANEL + GAGANG KUNINGAN REALISTIS
     let main_door_mesh = meshes.add(build_paneled_door_leaf_mesh(1.32, 2.18, 0.055));
-    let side_door_mesh = meshes.add(build_paneled_door_leaf_mesh(1.22, 2.18, 0.052));
+    let side_door_mesh = meshes.add(build_paneled_door_leaf_mesh(1.30, 2.18, 0.052));
     let handle_mesh = meshes.add(build_door_handle_mesh(0.055));
 
     spawn_hinged_door(
@@ -886,22 +1027,44 @@ fn spawn_world_ch1(
         &mats,
         side_door_mesh.clone(),
         handle_mesh.clone(),
+        "Pintu Ruang Arsip",
+        Vec3::new(archive_left_edge, floor_y, 0.6),
+        0.0,
+        FRAC_PI_2 * 0.92,
+        1.30,
+    );
+    spawn_hinged_door(
+        &mut commands,
+        &mats,
+        side_door_mesh.clone(),
+        handle_mesh.clone(),
         "Pintu Gudang",
-        Vec3::new(-1.6, floor_y, -0.94),
+        Vec3::new(-1.6, floor_y, -1.60),
         -FRAC_PI_2,
         -FRAC_PI_2 - FRAC_PI_2 * 0.88,
-        1.22,
+        1.30,
+    );
+    spawn_hinged_door(
+        &mut commands,
+        &mats,
+        side_door_mesh.clone(),
+        handle_mesh.clone(),
+        "Pintu Kamar Tidur",
+        Vec3::new(1.6, floor_y, -1.60),
+        -FRAC_PI_2,
+        -FRAC_PI_2 + FRAC_PI_2 * 0.88,
+        1.30,
     );
     spawn_hinged_door(
         &mut commands,
         &mats,
         side_door_mesh,
         handle_mesh,
-        "Pintu Kamar Tidur",
-        Vec3::new(1.6, floor_y, -0.94),
+        "Pintu Dapur",
+        Vec3::new(KITCHEN_PARTITION_X, floor_y, kitchen_gap_start_z),
         -FRAC_PI_2,
-        -FRAC_PI_2 + FRAC_PI_2 * 0.88,
-        1.22,
+        -FRAC_PI_2 - FRAC_PI_2 * 0.88,
+        1.30,
     );
     // Saklar fisik di ruang jaga, arsip, kamar, dan dapur.
     for (position, label) in [
@@ -923,7 +1086,6 @@ fn spawn_world_ch1(
         ));
     }
 
-
     // 5. INTERIOR & PERABOTAN RUMAH DINAS
     spawn_table_with_legs(
         &mut commands,
@@ -939,6 +1101,7 @@ fn spawn_world_ch1(
             Transform::from_translation(radio_position),
             Visibility::Visible,
             ProceduralModelVisual(OptionalModelKind::Radio),
+            RadioInteractable,
         ))
         .with_children(|fallback| {
             fallback.spawn((
@@ -971,8 +1134,22 @@ fn spawn_world_ch1(
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.32, 0.025, 0.24))),
         MeshMaterial3d(mats.paper_logbook.clone()),
-        Transform::from_xyz(3.25, floor_y + 0.795, 3.05).with_rotation(Quat::from_rotation_y(0.24)),
+        Transform::from_xyz(-3.55, floor_y + 0.795, 2.48)
+            .with_rotation(Quat::from_rotation_y(0.24)),
         LogbookInteractable,
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.28, 0.05, 0.19))),
+        MeshMaterial3d(mats.dark_iron.clone()),
+        Transform::from_xyz(-2.70, floor_y + 0.80, 2.55)
+            .with_rotation(Quat::from_rotation_y(-0.18)),
+        ArchiveTapeInteractable,
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.06, 0.56, 0.88))),
+        MeshMaterial3d(mats.paper_logbook.clone()),
+        Transform::from_xyz(-5.22, 1.75, 2.35).with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+        ForbiddenNoteInteractable,
     ));
 
     spawn_solid_prop(
@@ -994,53 +1171,140 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         mats.aged_wood.clone(),
-        Vec3::new(3.9, floor_y + 0.24, -3.4),
+        Vec3::new(2.5, floor_y + 0.24, -3.55),
         Vec3::new(1.35, 0.48, 2.05),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.fabric_bed.clone(),
-        Vec3::new(3.9, floor_y + 0.54, -3.4),
+        Vec3::new(2.5, floor_y + 0.54, -3.55),
         Vec3::new(1.26, 0.16, 1.96),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.fabric_bed.clone(),
-        Vec3::new(3.9, floor_y + 0.66, -4.15),
+        Vec3::new(2.5, floor_y + 0.66, -4.30),
         Vec3::new(0.65, 0.10, 0.34),
     );
 
-
     // Rak arsip, lemari kamar, gudang logistik, dan tungku dapur.
     for shelf_z in [-4.25_f32, -3.65, -3.05] {
-        spawn_prop(&mut commands, &mut meshes, mats.dark_timber.clone(),
-            Vec3::new(-4.82, floor_y + 0.82, shelf_z), Vec3::new(0.16, 1.64, 0.10));
+        spawn_prop(
+            &mut commands,
+            &mut meshes,
+            mats.dark_timber.clone(),
+            Vec3::new(-4.82, floor_y + 0.82, shelf_z),
+            Vec3::new(0.16, 1.64, 0.10),
+        );
     }
-    spawn_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
-        Vec3::new(-4.82, floor_y + 0.50, -3.65), Vec3::new(0.12, 0.10, 1.48));
-    spawn_prop(&mut commands, &mut meshes, mats.paper_logbook.clone(),
-        Vec3::new(-4.55, floor_y + 1.20, -1.35), Vec3::new(0.05, 0.72, 0.95));
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(-4.82, floor_y + 0.50, -3.65),
+        Vec3::new(0.12, 0.10, 1.48),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.paper_logbook.clone(),
+        Vec3::new(-4.55, floor_y + 1.20, -1.35),
+        Vec3::new(0.05, 0.72, 0.95),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_iron.clone(),
+        Vec3::new(-3.35, floor_y + 0.79, 2.58),
+        Vec3::new(0.34, 0.12, 0.24),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.paper_logbook.clone(),
+        Vec3::new(-4.95, floor_y + 1.85, 2.15),
+        Vec3::new(0.08, 0.95, 1.55),
+    );
 
-    spawn_solid_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
-        Vec3::new(4.72, floor_y + 0.90, -1.65), Vec3::new(0.62, 1.80, 1.28));
-    spawn_solid_prop(&mut commands, &mut meshes, mats.dark_iron.clone(),
-        Vec3::new(3.15, floor_y + 0.16, -2.15), Vec3::new(0.72, 0.32, 0.48));
+    spawn_solid_prop(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(2.65, floor_y + 0.90, -1.95),
+        Vec3::new(0.62, 1.80, 1.28),
+    );
+    spawn_solid_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_iron.clone(),
+        Vec3::new(4.72, floor_y + 0.16, -2.35),
+        Vec3::new(0.72, 0.32, 0.48),
+    );
+
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.fabric_bed.clone(),
+        Vec3::new(2.95, floor_y + 0.20, -4.82),
+        Vec3::new(0.34, 0.22, 0.25),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_iron.clone(),
+        Vec3::new(4.72, floor_y + 0.63, -2.35),
+        Vec3::new(0.48, 0.62, 0.34),
+    );
 
     for rack_x in [-4.75_f32, -3.55] {
-        spawn_solid_prop(&mut commands, &mut meshes, mats.dark_timber.clone(),
-            Vec3::new(rack_x, floor_y + 0.72, -4.72), Vec3::new(0.14, 1.44, 0.68));
+        spawn_solid_prop(
+            &mut commands,
+            &mut meshes,
+            mats.dark_timber.clone(),
+            Vec3::new(rack_x, floor_y + 0.72, -4.72),
+            Vec3::new(0.14, 1.44, 0.68),
+        );
     }
     for x in [-4.62_f32, -4.12, -3.62] {
-        spawn_prop(&mut commands, &mut meshes, mats.genset_body.clone(),
-            Vec3::new(x, floor_y + 0.92, -4.72), Vec3::new(0.38, 0.16, 0.58));
+        spawn_prop(
+            &mut commands,
+            &mut meshes,
+            mats.genset_body.clone(),
+            Vec3::new(x, floor_y + 0.92, -4.72),
+            Vec3::new(0.38, 0.16, 0.58),
+        );
     }
+    spawn_solid_prop(
+        &mut commands,
+        &mut meshes,
+        mats.genset_body.clone(),
+        Vec3::new(-2.35, floor_y + 0.30, -4.70),
+        Vec3::new(0.34, 0.60, 0.28),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_iron.clone(),
+        Vec3::new(-2.75, floor_y + 0.18, -3.55),
+        Vec3::new(0.44, 0.10, 0.44),
+    );
 
-    spawn_solid_prop(&mut commands, &mut meshes, mats.aged_wood.clone(),
-        Vec3::new(4.72, floor_y + 0.48, -3.92), Vec3::new(0.96, 0.96, 1.38));
-    spawn_prop(&mut commands, &mut meshes, mats.dark_iron.clone(),
-        Vec3::new(4.72, floor_y + 1.00, -3.92), Vec3::new(1.02, 0.10, 1.44));
+    spawn_solid_prop(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(4.72, floor_y + 0.48, -3.92),
+        Vec3::new(0.96, 0.96, 1.38),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_iron.clone(),
+        Vec3::new(4.72, floor_y + 1.00, -3.92),
+        Vec3::new(1.02, 0.10, 1.44),
+    );
 
     // 6. LAMPU INTERIOR REMANG & BERKEDIP
     spawn_ceiling_bulb(
@@ -1072,6 +1336,46 @@ fn spawn_world_ch1(
         130.0,
         7.8,
         3.9,
+    );
+    spawn_ceiling_bulb(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.8, 2.86, -3.0),
+        Color::srgb(1.0, 0.78, 0.48),
+        180.0,
+        4.8,
+        2.6,
+    );
+    spawn_ceiling_bulb(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.8, 2.86, 2.5),
+        Color::srgb(1.0, 0.78, 0.48),
+        180.0,
+        5.6,
+        0.9,
+    );
+    spawn_ceiling_bulb(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(2.55, 2.86, -3.6),
+        Color::srgb(1.0, 0.82, 0.55),
+        180.0,
+        6.2,
+        1.2,
+    );
+    spawn_ceiling_bulb(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(4.55, 2.86, -3.6),
+        Color::srgb(0.95, 0.75, 0.46),
+        180.0,
+        5.3,
+        4.1,
     );
 
     // 7. GENSET HALAMAN BELAKANG (z = -8.4)
@@ -1128,8 +1432,230 @@ fn spawn_world_ch1(
 
     // 8. HUTAN ORGANIK
     spawn_forest_foliage(&mut commands, &mut meshes, &mats, &game_assets);
-    spawn_remote_huts(&mut commands, &mut meshes, &mats);
+    spawn_boundary_posts(&mut commands, &mut meshes, &mut materials, &mats);
+    let hut_bulb_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.72, 0.38),
+        emissive: LinearRgba::rgb(3.0, 1.6, 0.55),
+        unlit: true,
+        ..default()
+    });
+    spawn_remote_huts(&mut commands, &mut meshes, &mats, hut_bulb_material);
     spawn_power_cable_props(&mut commands, &mut meshes, &mats, genset_pos);
+    commands.spawn((
+        Transform::from_xyz(3.80, terrain_height_at(3.80, -5.5) + 1.60, -5.5),
+        KitchenWindowInteractable,
+    ));
+}
+
+fn spawn_boundary_posts(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    mats: &GameMaterials,
+) {
+    let red = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.68, 0.075, 0.055),
+        perceptual_roughness: 0.88,
+        ..default()
+    });
+    let white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.83, 0.68),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    let sawdust = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.48, 0.30, 0.13),
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    let positions = [
+        (0.0, -44.0, "UTARA"),
+        (44.0, 0.0, "TIMUR"),
+        (0.0, 44.0, "SELATAN"),
+        (-44.0, 0.0, "BARAT"),
+    ];
+
+    for (index, (x, z, _direction)) in positions.into_iter().enumerate() {
+        let ground = terrain_height_at(x, z);
+        let inward_yaw = match index {
+            0 => 0.0,
+            1 => -FRAC_PI_2,
+            2 => std::f32::consts::PI,
+            _ => FRAC_PI_2,
+        };
+        let inward = Quat::from_rotation_y(inward_yaw) * Vec3::Z;
+        commands.spawn((
+            Transform::from_xyz(x, ground + 0.95, z),
+            BoundaryPost(index),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.86, 0.18, 0.82))),
+            MeshMaterial3d(mats.porch_stone.clone()),
+            Transform::from_xyz(x, ground + 0.09, z),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.48, 1.58, 0.48))),
+            MeshMaterial3d(mats.porch_stone.clone()),
+            Transform::from_xyz(x, ground + 0.91, z),
+        ));
+        for (height, material) in [
+            (0.42, red.clone()),
+            (0.83, white.clone()),
+            (1.24, red.clone()),
+        ] {
+            commands.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.50, 0.22, 0.50))),
+                MeshMaterial3d(material),
+                Transform::from_xyz(x, ground + height, z),
+            ));
+        }
+
+        let sign_position = Vec3::new(x, ground + 1.78, z) + inward * 0.31;
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.92, 0.38, 0.07))),
+            MeshMaterial3d(white.clone()),
+            Transform::from_translation(sign_position)
+                .with_rotation(Quat::from_rotation_y(inward_yaw)),
+        ));
+        commands.spawn((
+            Text2d::new("BATAS HUTAN\nLINDUNG - SEKTOR 4"),
+            TextFont {
+                font_size: 16.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.22, 0.10, 0.06)),
+            Transform::from_translation(sign_position + inward * 0.045)
+                .with_rotation(Quat::from_rotation_y(inward_yaw))
+                .with_scale(Vec3::splat(0.003)),
+        ));
+    }
+
+    let (logging_x, logging_z) = (2.5, 46.0);
+    let logging_ground = terrain_height_at(logging_x, logging_z);
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.48, 0.62))),
+        MeshMaterial3d(mats.tree_bark.clone()),
+        Transform::from_xyz(logging_x, logging_ground + 0.31, logging_z),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.39, 0.035))),
+        MeshMaterial3d(sawdust.clone()),
+        Transform::from_xyz(logging_x, logging_ground + 0.635, logging_z),
+    ));
+    for (dx, dz, length) in [(-0.9, 0.7, 1.8), (0.0, 1.2, 1.4), (0.8, 0.5, 1.5)] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.17, length))),
+            MeshMaterial3d(mats.tree_bark.clone()),
+            Transform::from_xyz(
+                logging_x + dx,
+                terrain_height_at(logging_x + dx, logging_z + dz) + 0.18,
+                logging_z + dz,
+            )
+            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+        ));
+    }
+    for (dx, dz) in [(-0.5, -0.5), (0.1, -0.7), (0.6, -0.35), (0.0, 0.2)] {
+        let x = logging_x + dx;
+        let z = logging_z + dz;
+        commands.spawn((
+            Mesh3d(meshes.add(Sphere::new(0.10))),
+            MeshMaterial3d(sawdust.clone()),
+            Transform::from_xyz(x, terrain_height_at(x, z) + 0.06, z)
+                .with_scale(Vec3::new(1.0, 0.25, 1.4)),
+        ));
+    }
+
+    let (offering_x, offering_z) = (-46.0, 2.0);
+    for (dx, dz) in [(-0.45, -0.6), (0.0, -0.1), (0.38, 0.45), (0.02, 0.9)] {
+        let x = offering_x + dx;
+        let z = offering_z + dz;
+        commands.spawn((
+            Mesh3d(meshes.add(Sphere::new(0.20))),
+            MeshMaterial3d(mats.dark_timber.clone()),
+            Transform::from_xyz(x, terrain_height_at(x, z) + 0.025, z)
+                .with_scale(Vec3::new(0.48, 0.10, 1.8)),
+        ));
+    }
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.24, 0.055))),
+        MeshMaterial3d(mats.dark_iron.clone()),
+        Transform::from_xyz(
+            offering_x,
+            terrain_height_at(offering_x, offering_z) + 0.03,
+            offering_z,
+        ),
+    ));
+    for (dx, dz) in [(-0.18, 0.0), (0.0, 0.0), (0.18, 0.0)] {
+        let x = offering_x + dx;
+        let z = offering_z + dz;
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.025, 0.32))),
+            MeshMaterial3d(mats.aged_wood.clone()),
+            Transform::from_xyz(x, terrain_height_at(x, z) + 0.18, z),
+        ));
+    }
+}
+
+fn spawn_horror_entity(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let cloth = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.012, 0.014, 0.018, 0.94),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let eyes = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.82, 0.16, 0.075),
+        emissive: LinearRgba::rgb(3.4, 0.20, 0.045),
+        unlit: true,
+        ..default()
+    });
+    let torso = meshes.add(Cuboid::new(0.42, 1.52, 0.26));
+    let hood = meshes.add(Sphere::new(0.22));
+    let arm = meshes.add(Cuboid::new(0.11, 1.04, 0.14));
+    let hanging_cloth = meshes.add(Cuboid::new(0.12, 0.42, 0.19));
+    let eye = meshes.add(Sphere::new(0.032));
+
+    commands
+        .spawn((
+            Transform::default(),
+            Visibility::Hidden,
+            HorrorEntity::default(),
+        ))
+        .with_children(|shadow| {
+            shadow.spawn((
+                Mesh3d(torso.clone()),
+                MeshMaterial3d(cloth.clone()),
+                Transform::from_xyz(0.0, 1.02, 0.0),
+            ));
+            shadow.spawn((
+                Mesh3d(hood.clone()),
+                MeshMaterial3d(cloth.clone()),
+                Transform::from_xyz(0.0, 1.92, 0.0).with_scale(Vec3::new(0.88, 1.18, 0.82)),
+            ));
+            for side in [-1.0_f32, 1.0] {
+                shadow.spawn((
+                    Mesh3d(arm.clone()),
+                    MeshMaterial3d(cloth.clone()),
+                    Transform::from_xyz(side * 0.30, 0.91, 0.01)
+                        .with_rotation(Quat::from_rotation_z(side * 0.10)),
+                ));
+                shadow.spawn((
+                    Mesh3d(hanging_cloth.clone()),
+                    MeshMaterial3d(cloth.clone()),
+                    Transform::from_xyz(side * 0.16, 0.19, 0.04)
+                        .with_rotation(Quat::from_rotation_z(side * -0.12)),
+                ));
+                shadow.spawn((
+                    Mesh3d(eye.clone()),
+                    MeshMaterial3d(eyes.clone()),
+                    Transform::from_xyz(side * 0.068, 1.96, -0.174),
+                ));
+            }
+        });
 }
 
 fn spawn_spatial_loop(
@@ -1283,10 +1809,8 @@ fn update_chapter_horror_events(
     phase: Res<GamePhase>,
     mission: Res<MissionState>,
     mut events: ResMut<WorldHorrorState>,
-    mut camera_focus: ResMut<HorrorCameraFocus>,
+    mut appearances: ResMut<HorrorAppearanceQueue>,
     player_q: Query<&GlobalTransform, With<PlayerRoot>>,
-    mut return_silhouette_q: Query<(&mut Transform, &mut Visibility), With<ReturnPathSilhouette>>,
-    beam_q: Query<(&SpotLight, &GlobalTransform), With<FlashlightBeam>>,
 ) {
     let dt = time.delta_secs();
     events.porch_flicker_remaining = (events.porch_flicker_remaining - dt).max(0.0);
@@ -1330,58 +1854,112 @@ fn update_chapter_horror_events(
         && !events.return_scare_triggered
         && (14.0..=38.0).contains(&distance_to_post)
     {
-        let toward_post = Vec3::new(-player_pos.x, 0.0, -player_pos.z).normalize_or_zero();
-        let side = Vec3::new(-toward_post.z, 0.0, toward_post.x);
-        let scare_ground = player_pos + toward_post * 4.5 + side * 2.2;
-        let scare_pos = Vec3::new(
-            scare_ground.x,
-            terrain_height_at(scare_ground.x, scare_ground.z),
-            scare_ground.z,
-        );
-        if let Ok((mut transform, mut visibility)) = return_silhouette_q.get_single_mut() {
-            transform.translation = scare_pos;
-            let toward_player = (player_pos - scare_pos).normalize_or_zero();
-            transform.rotation = Quat::from_rotation_y((-toward_player.x).atan2(-toward_player.z));
-            *visibility = Visibility::Visible;
-            events.return_scare_triggered = true;
-            events.return_scare_elapsed = 0.0;
-            events.return_flashlight_hold = 0.0;
-            camera_focus.trigger(scare_pos + Vec3::Y * 1.15, 1.8);
-        }
-    }
-
-    if events.return_scare_triggered {
-        let Ok((transform, mut visibility)) = return_silhouette_q.get_single_mut() else {
-            return;
-        };
-        if *visibility != Visibility::Visible {
-            return;
-        }
-        events.return_scare_elapsed += dt;
-        let target = transform.translation + Vec3::Y * 1.15;
-        let illuminated = beam_q.iter().any(|(spot, beam_transform)| {
-            spot.intensity > 0.0
-                && beam_covers_target(
-                    beam_transform.translation(),
-                    beam_transform.forward().as_vec3(),
-                    spot.range,
-                    spot.outer_angle,
-                    target,
-                )
-        });
-        if illuminated {
-            events.return_flashlight_hold += dt;
-        } else {
-            events.return_flashlight_hold = 0.0;
-        }
-        if should_hide_return_scare(events.return_flashlight_hold, events.return_scare_elapsed) {
-            *visibility = Visibility::Hidden;
-        }
+        appearances.request(player_pos, None, HorrorTrigger::ReturnPath);
+        events.return_scare_triggered = true;
     }
 }
 
-fn should_hide_return_scare(flashlight_hold: f32, elapsed: f32) -> bool {
-    flashlight_hold > 1.0 || elapsed > 7.5
+fn update_horror_appearance(
+    time: Res<Time>,
+    mut appearances: ResMut<HorrorAppearanceQueue>,
+    mut camera_focus: ResMut<HorrorCameraFocus>,
+    trees: Query<&Transform, (With<Tree>, Without<HorrorEntity>)>,
+    mut entity_q: Query<(&mut Transform, &mut Visibility, &mut HorrorEntity)>,
+    mut mission: ResMut<MissionState>,
+) {
+    let Ok((mut transform, mut visibility, mut horror)) = entity_q.get_single_mut() else {
+        return;
+    };
+
+    if horror.active {
+        horror.elapsed += time.delta_secs();
+        if horror.elapsed >= 1.55 {
+            let retreat = ((horror.elapsed - 1.55) / 0.65).clamp(0.0, 1.0);
+            transform.translation = horror.peek_position.lerp(horror.hidden_position, retreat);
+        }
+        if horror.elapsed >= 2.2 {
+            *visibility = Visibility::Hidden;
+            horror.active = false;
+            if horror.trigger == Some(HorrorTrigger::KitchenWindow) {
+                mission.kitchen_horror_finished = true;
+                mission.status_hint =
+                    "Sosok itu menghilang di balik batang pohon. Kembali ke dalam pos.".to_string();
+            }
+        }
+        return;
+    }
+
+    let Some(request) = appearances.pending.pop_front() else {
+        return;
+    };
+    let placement = nearest_tree_peek_placement(
+        request.origin,
+        request.outward,
+        request.trigger,
+        trees.iter().map(|tree| tree.translation),
+    );
+    let Some(placement) = placement else {
+        if request.trigger == HorrorTrigger::KitchenWindow {
+            mission.kitchen_horror_finished = true;
+            mission.status_hint =
+                "Hutan di balik jendela tampak kosong. Kembali ke dalam pos.".to_string();
+        }
+        return;
+    };
+
+    transform.translation = placement.peek_position;
+    transform.rotation = placement.facing;
+    *visibility = Visibility::Visible;
+    horror.active = true;
+    horror.elapsed = 0.0;
+    horror.peek_position = placement.peek_position;
+    horror.hidden_position = placement.hidden_position;
+    horror.trigger = Some(request.trigger);
+    camera_focus.trigger(placement.peek_position + Vec3::Y * 1.55, 2.0);
+}
+
+fn update_kitchen_knock_sequence(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    mut mission: ResMut<MissionState>,
+    mut events: ResMut<WorldHorrorState>,
+    window_q: Query<&Transform, With<KitchenWindowInteractable>>,
+) {
+    if *phase != GamePhase::Playing
+        || !mission.kitchen_knocks_started
+        || mission.kitchen_knocks_completed
+    {
+        return;
+    }
+
+    mission.kitchen_knock_timer += time.delta_secs();
+    if mission.kitchen_knock_timer < 0.82 {
+        return;
+    }
+    mission.kitchen_knock_timer -= 0.82;
+    mission.kitchen_knock_count = mission.kitchen_knock_count.saturating_add(1).min(3);
+
+    let target_pos = window_q
+        .iter()
+        .next()
+        .map_or(Vec3::new(3.8, 1.6, -5.5), |window| {
+            window.translation + Vec3::Y * 0.15
+        });
+    spawn_spatial_one_shot(&mut commands, &assets, "wall_knock", target_pos, 0.78, 8.0);
+    events.porch_flicker_remaining = events.porch_flicker_remaining.max(0.7);
+
+    if mission.kitchen_knock_count >= 3 {
+        mission.kitchen_knocks_completed = true;
+        mission.status_hint =
+            "Tiga ketukan berhenti. Periksa jendela dapur yang menghadap hutan.".to_string();
+    } else {
+        mission.status_hint = format!(
+            "Ketukan keras {}/3 terdengar dari jendela dapur...",
+            mission.kitchen_knock_count
+        );
+    }
 }
 
 fn update_world_anomaly(
@@ -1391,22 +1969,16 @@ fn update_world_anomaly(
     phase: Res<GamePhase>,
     mission: Res<MissionState>,
     phone: Res<PhoneState>,
-    mut camera_focus: ResMut<HorrorCameraFocus>,
+    mut appearances: ResMut<HorrorAppearanceQueue>,
     mut anomaly: ResMut<WorldAnomalyState>,
     player_q: Query<&GlobalTransform, With<PlayerRoot>>,
     generator_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
-    mut silhouette_q: Query<(&mut Visibility, &GlobalTransform), With<AnomalySilhouette>>,
-    beam_q: Query<(&SpotLight, &GlobalTransform), With<FlashlightBeam>>,
 ) {
     if *phase != GamePhase::Playing {
         return;
     }
 
-    let (Ok(player), Ok(generator), Ok((mut visibility, silhouette))) = (
-        player_q.get_single(),
-        generator_q.get_single(),
-        silhouette_q.get_single_mut(),
-    ) else {
+    let (Ok(player), Ok(generator)) = (player_q.get_single(), generator_q.get_single()) else {
         return;
     };
     let player_position = player.translation();
@@ -1420,34 +1992,7 @@ fn update_world_anomaly(
         && should_trigger_anomaly(&mission, anomaly.left_generator_area, player_position)
     {
         anomaly.triggered = true;
-        anomaly.elapsed = 0.0;
-        anomaly.flashlight_hold = 0.0;
-        *visibility = Visibility::Visible;
-        camera_focus.trigger(silhouette.translation() + Vec3::Y * 1.1, 1.8);
-    }
-
-    if anomaly.triggered && *visibility == Visibility::Visible {
-        anomaly.elapsed += dt;
-        let target = silhouette.translation() + Vec3::Y * 1.1;
-        let illuminated = beam_q.iter().any(|(spot, beam_transform)| {
-            spot.intensity > 0.0
-                && beam_covers_target(
-                    beam_transform.translation(),
-                    beam_transform.forward().as_vec3(),
-                    spot.range,
-                    spot.outer_angle,
-                    target,
-                )
-        });
-        if illuminated {
-            anomaly.flashlight_hold += dt;
-        } else {
-            anomaly.flashlight_hold = 0.0;
-        }
-
-        if should_hide_anomaly(anomaly.flashlight_hold, anomaly.elapsed) {
-            *visibility = Visibility::Hidden;
-        }
+        appearances.request(player_position, None, HorrorTrigger::GeneratorAnomaly);
     }
 
     if anomaly.triggered
@@ -1483,24 +2028,6 @@ fn should_trigger_anomaly(mission: &MissionState, left_generator_area: bool, pos
         && mission.reached_backyard
         && left_generator_area
         && is_inside_post(pos)
-}
-
-fn should_hide_anomaly(flashlight_hold: f32, elapsed: f32) -> bool {
-    flashlight_hold >= 1.5 || elapsed >= 7.0
-}
-
-fn beam_covers_target(
-    origin: Vec3,
-    forward: Vec3,
-    range: f32,
-    outer_angle: f32,
-    target: Vec3,
-) -> bool {
-    let to_target = target - origin;
-    let distance = to_target.length();
-    distance > 0.1
-        && distance < range
-        && to_target.normalize().dot(forward.normalize()) > outer_angle.cos()
 }
 
 fn spatial_attenuation(distance: f32, reference_distance: f32) -> f32 {
@@ -1596,6 +2123,34 @@ fn spawn_window_wall_segment(
         MeshMaterial3d(mats.glass_window.clone()),
         Transform::from_xyz(base_pos.x, 1.6, base_pos.z),
     ));
+
+    for offset in [-0.28_f32, 0.0, 0.28] {
+        let (position, size) = if along_x {
+            (
+                Vec3::new(base_pos.x + span * offset, 1.6, base_pos.z),
+                Vec3::new(0.055, 1.10, 0.09),
+            )
+        } else {
+            (
+                Vec3::new(base_pos.x, 1.6, base_pos.z + span * offset),
+                Vec3::new(0.09, 1.10, 0.055),
+            )
+        };
+        spawn_prop(commands, meshes, mats.dark_timber.clone(), position, size);
+    }
+
+    let crossbar_size = if along_x {
+        Vec3::new(span - 0.08, 0.055, 0.09)
+    } else {
+        Vec3::new(0.09, 0.055, span - 0.08)
+    };
+    spawn_prop(
+        commands,
+        meshes,
+        mats.dark_timber.clone(),
+        Vec3::new(base_pos.x, 1.6, base_pos.z),
+        crossbar_size,
+    );
 }
 
 fn spawn_hinged_door(
@@ -1688,13 +2243,14 @@ fn spawn_ceiling_bulb(
     );
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(0.045))),
-        MeshMaterial3d(mats.flashlight_lens_on.clone()),
+        MeshMaterial3d(mats.flashlight_lens_off.clone()),
         Transform::from_translation(pos),
+        HouseInteriorBulb,
     ));
     commands.spawn((
         PointLight {
             color,
-            intensity,
+            intensity: 0.0,
             range: 9.5,
             shadows_enabled: false,
             ..default()
@@ -1760,12 +2316,10 @@ fn spawn_procedural_tree(
             WallCollider {
                 half_extents: Vec3::new(0.32 * scale, 2.5 * scale, 0.32 * scale),
             },
+            Tree,
         ))
         .with_children(|parent| {
-            parent.spawn((
-                Mesh3d(trunk_mesh),
-                MeshMaterial3d(mats.tree_bark.clone()),
-            ));
+            parent.spawn((Mesh3d(trunk_mesh), MeshMaterial3d(mats.tree_bark.clone())));
             parent.spawn((
                 Mesh3d(canopy_mesh),
                 MeshMaterial3d(mats.pine_foliage.clone()),
@@ -1774,20 +2328,38 @@ fn spawn_procedural_tree(
         });
 }
 
-fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &GameMaterials) {
-    let shadow_body = meshes.add(Cuboid::new(0.42, 1.15, 0.24));
-    let shadow_head = meshes.add(Sphere::new(0.18));
-    let shadow_arm = meshes.add(Cuboid::new(0.13, 0.88, 0.15));
-
+fn spawn_remote_huts(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &GameMaterials,
+    bulb_material: Handle<StandardMaterial>,
+) {
     for hut in REMOTE_HUTS {
         let origin = Vec3::new(hut.x, terrain_height_at(hut.x, hut.z), hut.z);
+        let raised_origin = origin + Vec3::Y * HUT_PLATFORM_HEIGHT;
         let rotation = Quat::from_rotation_y(hut.yaw);
+
+        for x in [-2.05, 2.05] {
+            for z in [-1.95, 1.95] {
+                spawn_hut_prop(
+                    commands,
+                    meshes,
+                    mats.dark_timber.clone(),
+                    origin,
+                    rotation,
+                    Vec3::new(x, HUT_PLATFORM_HEIGHT * 0.5, z),
+                    Vec3::new(0.24, HUT_PLATFORM_HEIGHT, 0.24),
+                    Quat::IDENTITY,
+                    false,
+                );
+            }
+        }
 
         spawn_hut_prop(
             commands,
             meshes,
             mats.aged_wood.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(0.0, 0.10, 0.0),
             Vec3::new(4.8, 0.20, 4.6),
@@ -1799,7 +2371,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
                 commands,
                 meshes,
                 mats.aged_wood.clone(),
-                origin,
+                raised_origin,
                 rotation,
                 Vec3::new(side * 2.30, 1.30, 0.0),
                 Vec3::new(0.20, 2.60, 4.6),
@@ -1811,7 +2383,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             commands,
             meshes,
             mats.aged_wood.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(0.0, 1.30, -2.20),
             Vec3::new(4.8, 2.60, 0.20),
@@ -1823,7 +2395,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
                 commands,
                 meshes,
                 mats.aged_wood.clone(),
-                origin,
+                raised_origin,
                 rotation,
                 Vec3::new(side * 1.65, 1.30, 2.20),
                 Vec3::new(1.50, 2.60, 0.20),
@@ -1835,7 +2407,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             commands,
             meshes,
             mats.dark_timber.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(0.0, 2.38, 2.20),
             Vec3::new(1.80, 0.44, 0.20),
@@ -1847,7 +2419,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             commands,
             meshes,
             mats.dark_timber.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(-1.22, 2.76, 0.0),
             Vec3::new(2.90, 0.18, 4.9),
@@ -1858,7 +2430,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             commands,
             meshes,
             mats.dark_timber.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(1.22, 2.76, 0.0),
             Vec3::new(2.90, 0.18, 4.9),
@@ -1866,11 +2438,40 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             false,
         );
 
+        for x in [-2.0_f32, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0] {
+            let side = if x < 0.0 { 1.0 } else { -1.0 };
+            spawn_hut_prop(
+                commands,
+                meshes,
+                mats.dark_iron.clone(),
+                raised_origin,
+                rotation,
+                Vec3::new(x, 2.76 - x.abs() * 0.42, 0.0),
+                Vec3::new(0.055, 0.065, 4.7),
+                Quat::from_rotation_z(side * 0.48),
+                false,
+            );
+        }
+
+        for x in [-2.25, 2.25] {
+            spawn_hut_prop(
+                commands,
+                meshes,
+                mats.dark_timber.clone(),
+                raised_origin,
+                rotation,
+                Vec3::new(x, 1.35, 2.08),
+                Vec3::new(0.18, 2.70, 0.18),
+                Quat::IDENTITY,
+                false,
+            );
+        }
+
         spawn_hut_prop(
             commands,
             meshes,
             mats.aged_wood.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(-0.95, 1.0, 2.90),
             Vec3::new(1.45, 1.95, 0.13),
@@ -1881,7 +2482,7 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             commands,
             meshes,
             mats.porch_stone.clone(),
-            origin,
+            raised_origin,
             rotation,
             Vec3::new(0.0, 0.13, 2.75),
             Vec3::new(1.9, 0.20, 0.85),
@@ -1889,9 +2490,82 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             false,
         );
 
+        for (index, (step_z, step_y)) in [(4.05, 0.10), (3.68, 0.28), (3.31, 0.46), (2.94, 0.64)]
+            .into_iter()
+            .enumerate()
+        {
+            spawn_hut_prop(
+                commands,
+                meshes,
+                if index % 2 == 0 {
+                    mats.aged_wood.clone()
+                } else {
+                    mats.dark_timber.clone()
+                },
+                origin,
+                rotation,
+                Vec3::new(0.0, step_y, step_z),
+                Vec3::new(1.25, 0.20, 0.40),
+                Quat::IDENTITY,
+                false,
+            );
+        }
+
+        for side in [-1.0_f32, 1.0] {
+            for z in [-1.72, -0.85, 0.0, 0.85, 1.72] {
+                spawn_hut_prop(
+                    commands,
+                    meshes,
+                    mats.dark_timber.clone(),
+                    raised_origin,
+                    rotation,
+                    Vec3::new(side * 2.20, 1.30, z),
+                    Vec3::new(0.045, 2.25, 0.045),
+                    Quat::IDENTITY,
+                    false,
+                );
+            }
+        }
+
+        for x in [-0.48_f32, 0.48] {
+            spawn_hut_prop(
+                commands,
+                meshes,
+                mats.dark_timber.clone(),
+                raised_origin,
+                rotation,
+                Vec3::new(x, 0.54, 0.1),
+                Vec3::new(0.10, 0.92, 0.10),
+                Quat::IDENTITY,
+                false,
+            );
+        }
+        spawn_hut_prop(
+            commands,
+            meshes,
+            mats.aged_wood.clone(),
+            raised_origin,
+            rotation,
+            Vec3::new(0.0, 1.02, 0.1),
+            Vec3::new(1.35, 0.12, 0.68),
+            Quat::IDENTITY,
+            false,
+        );
+        spawn_hut_prop(
+            commands,
+            meshes,
+            mats.aged_wood.clone(),
+            raised_origin,
+            rotation,
+            Vec3::new(1.22, 0.38, -1.10),
+            Vec3::new(0.74, 0.68, 0.68),
+            Quat::IDENTITY,
+            false,
+        );
+
         let panel_local = Vec3::new(2.18, 1.30, 0.0);
         let panel_rotation = rotation * Quat::from_rotation_y(FRAC_PI_2);
-        let panel_position = origin + rotation * panel_local;
+        let panel_position = raised_origin + rotation * panel_local;
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(0.48, 0.58, 0.12))),
             MeshMaterial3d(mats.dark_iron.clone()),
@@ -1910,50 +2584,35 @@ fn spawn_remote_huts(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &
             CabinPowerIndicator(hut.id),
         ));
         commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.035, 0.25))),
+            MeshMaterial3d(mats.aged_wood.clone()),
+            Transform::from_translation(
+                panel_position + panel_rotation * Vec3::new(0.0, -0.16, 0.11),
+            )
+            .with_rotation(panel_rotation * Quat::from_rotation_x(0.62)),
+        ));
+        commands.spawn((
             PointLight {
                 color: Color::srgb(1.0, 0.69, 0.39),
                 intensity: 0.0,
-                range: 6.0,
+                range: 9.0,
                 shadows_enabled: false,
                 ..default()
             },
-            Transform::from_translation(origin + rotation * Vec3::new(0.0, 2.05, 0.0)),
+            Transform::from_translation(raised_origin + rotation * Vec3::new(0.0, 2.48, 0.0)),
             CabinInteriorLight(hut.id),
             PowerSurge {
                 timer: 0.0,
-                base_intensity: 320.0,
+                base_intensity: 520.0,
             },
         ));
-
-        let shadow_x = hut.x + (rotation * Vec3::X).x * 8.0;
-        let shadow_z = hut.z + (rotation * Vec3::X).z * 8.0;
-        let shadow_pos = Vec3::new(shadow_x, terrain_height_at(shadow_x, shadow_z), shadow_z);
-        commands
-            .spawn((
-                Transform::from_translation(shadow_pos).with_rotation(rotation),
-                Visibility::Hidden,
-                CabinHorrorSilhouette(hut.id),
-            ))
-            .with_children(|shadow| {
-                shadow.spawn((
-                    Mesh3d(shadow_body.clone()),
-                    MeshMaterial3d(mats.dark_iron.clone()),
-                    Transform::from_xyz(0.0, 0.98, 0.0),
-                ));
-                shadow.spawn((
-                    Mesh3d(shadow_head.clone()),
-                    MeshMaterial3d(mats.dark_iron.clone()),
-                    Transform::from_xyz(0.0, 1.68, 0.0),
-                ));
-                for side in [-0.28, 0.28] {
-                    shadow.spawn((
-                        Mesh3d(shadow_arm.clone()),
-                        MeshMaterial3d(mats.dark_iron.clone()),
-                        Transform::from_xyz(side, 1.03, 0.0)
-                            .with_rotation(Quat::from_rotation_z(side.signum() * -0.10)),
-                    ));
-                }
-            });
+        commands.spawn((
+            Mesh3d(meshes.add(Sphere::new(0.11))),
+            MeshMaterial3d(bulb_material.clone()),
+            Transform::from_translation(raised_origin + rotation * Vec3::new(0.0, 2.48, 0.0)),
+            Visibility::Hidden,
+            CabinInteriorBulb(hut.id),
+        ));
     }
 }
 
@@ -2046,8 +2705,8 @@ fn spawn_hut_prop(
     }
 }
 
-fn is_on_front_road(x: f32, z: f32, half_width: f32) -> bool {
-    x.abs() < half_width && ((ROAD_START_Z - 1.0)..=(ROAD_END_Z + 1.0)).contains(&z)
+fn is_on_front_path(x: f32, z: f32, half_width: f32) -> bool {
+    x.abs() < half_width && ((FRONT_PATH_START_Z - 1.0)..=(FRONT_PATH_END_Z + 1.0)).contains(&z)
 }
 
 fn near_remote_hut(x: f32, z: f32, radius: f32) -> bool {
@@ -2055,60 +2714,51 @@ fn near_remote_hut(x: f32, z: f32, radius: f32) -> bool {
         .iter()
         .any(|hut| Vec2::new(x - hut.x, z - hut.z).length() < radius)
 }
+fn spawn_front_path_details(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &GameMaterials,
+) {
+    let leaf_mesh = meshes.add(Cuboid::new(0.22, 0.012, 0.09));
+    let pebble_mesh = meshes.add(Sphere::new(0.09));
+    let mut rng = StdRng::seed_from_u64(202609);
 
-
-fn build_front_road_mesh(half_width: f32, start_z: f32, end_z: f32, segments: u32) -> Mesh {
-    let columns = [-half_width, 0.0, half_width];
-    let mut positions = Vec::with_capacity((segments as usize + 1) * columns.len());
-    let mut normals = Vec::with_capacity(positions.capacity());
-    let mut uvs = Vec::with_capacity(positions.capacity());
-    let epsilon = 0.15;
-
-    for row in 0..=segments {
-        let fraction = row as f32 / segments as f32;
-        let z = start_z + (end_z - start_z) * fraction;
-        for &x in &columns {
-            let height = |sample_x: f32, sample_z: f32| {
-                let crown = 0.095 * (1.0 - (sample_x.abs() / half_width).clamp(0.0, 1.0));
-                terrain_height_at(sample_x, sample_z) + 0.035 + crown
-            };
-            let y = height(x, z);
-            let slope_x = (height(x + epsilon, z) - height(x - epsilon, z)) / (2.0 * epsilon);
-            let slope_z = (height(x, z + epsilon) - height(x, z - epsilon)) / (2.0 * epsilon);
-            let normal = Vec3::new(-slope_x, 1.0, -slope_z).normalize();
-            positions.push([x, y, z]);
-            normals.push(normal.to_array());
-            uvs.push([x * 0.8, z * 0.18]);
-        }
+    for _ in 0..42 {
+        let side = if rng.gen_range(0..2) == 0 { -1.0 } else { 1.0 };
+        let x = side * rng.gen_range(2.45..3.55);
+        let z = rng.gen_range(FRONT_PATH_START_Z..FRONT_PATH_END_Z);
+        let ground = terrain_height_at(x, z);
+        commands.spawn((
+            Mesh3d(leaf_mesh.clone()),
+            MeshMaterial3d(mats.forest_leaf.clone()),
+            Transform::from_xyz(x, ground + 0.018, z)
+                .with_rotation(Quat::from_euler(
+                    EulerRot::YXZ,
+                    rng.gen_range(0.0..TAU),
+                    rng.gen_range(-0.06..0.06),
+                    rng.gen_range(-0.06..0.06),
+                ))
+                .with_scale(Vec3::new(
+                    rng.gen_range(0.7..1.5),
+                    1.0,
+                    rng.gen_range(0.7..1.35),
+                )),
+        ));
     }
 
-    let mut indices = Vec::with_capacity(segments as usize * 12);
-    for row in 0..segments {
-        for column in 0..columns.len() as u32 - 1 {
-            let top_left = row * columns.len() as u32 + column;
-            let bottom_left = top_left + columns.len() as u32;
-            let top_right = top_left + 1;
-            let bottom_right = bottom_left + 1;
-            indices.extend_from_slice(&[
-                top_left,
-                bottom_left,
-                top_right,
-                top_right,
-                bottom_left,
-                bottom_right,
-            ]);
-        }
+    for _ in 0..32 {
+        let side = if rng.gen_range(0..2) == 0 { -1.0 } else { 1.0 };
+        let x = side * rng.gen_range(1.75..2.55);
+        let z = rng.gen_range(FRONT_PATH_START_Z..FRONT_PATH_END_Z);
+        let scale = rng.gen_range(0.35..0.8);
+        commands.spawn((
+            Mesh3d(pebble_mesh.clone()),
+            MeshMaterial3d(mats.rock_moss.clone()),
+            Transform::from_xyz(x, terrain_height_at(x, z) + 0.035, z)
+                .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
+                .with_scale(Vec3::new(scale, scale * 0.35, scale * 0.7)),
+        ));
     }
-
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
 }
 
 fn spawn_forest_foliage(
@@ -2143,7 +2793,7 @@ fn spawn_forest_foliage(
         if x.abs() < 2.3 && z > -13.0 && z < 15.0 {
             continue;
         }
-        if is_on_front_road(x, z, 7.6) || near_remote_hut(x, z, 8.5) {
+        if is_on_front_path(x, z, 7.6) || near_remote_hut(x, z, 8.5) {
             continue;
         }
         let p2 = Vec2::new(x, z);
@@ -2170,9 +2820,11 @@ fn spawn_forest_foliage(
                 WallCollider {
                     half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
                 },
+                Tree,
             ))
             .with_children(|parent| {
-                parent                    .spawn((
+                parent
+                    .spawn((
                         Transform::IDENTITY,
                         Visibility::Visible,
                         ProceduralModelVisual(OptionalModelKind::PineTree),
@@ -2279,7 +2931,7 @@ fn spawn_forest_foliage(
     for _ in 0..55 {
         let x: f32 = rng.gen_range(-75.0..75.0);
         let z: f32 = rng.gen_range(-85.0..85.0);
-        if is_on_front_road(x, z, 5.6) || near_remote_hut(x, z, 5.4) {
+        if is_on_front_path(x, z, 5.6) || near_remote_hut(x, z, 5.4) {
             continue;
         }
         if x.abs() < 7.5 && z.abs() < 9.5 {
@@ -2304,7 +2956,7 @@ fn spawn_forest_foliage(
     for _ in 0..900 {
         let x: f32 = rng.gen_range(-60.0..60.0);
         let z: f32 = rng.gen_range(-68.0..68.0);
-        if is_on_front_road(x, z, 5.4) || near_remote_hut(x, z, 5.0) {
+        if is_on_front_path(x, z, 5.4) || near_remote_hut(x, z, 5.0) {
             continue;
         }
         if x.abs() < 6.4 && z > -7.2 && z < 7.6 {
@@ -2369,10 +3021,10 @@ fn unlock_power_cables(
     mut network: ResMut<PowerCableNetwork>,
     mut pickups: Query<(&CablePickup, &mut Visibility)>,
 ) {
-    if mission.generator_reply_received && !network.unlocked {
+    if mission.generator_reply_received && mission.boundary_patrol_complete() && !network.unlocked {
         network.unlock();
         mission.status_hint =
-            "Pak Hendra memberi tugas baru. Ambil Kabel Daya di dekat genset.".to_string();
+            "Patroli selesai dan laporan terkirim. Ambil Kabel Daya di dekat genset.".to_string();
     }
 
     for (pickup, mut visibility) in &mut pickups {
@@ -2410,8 +3062,8 @@ fn update_power_cable_visuals(
 
         let start = generator_pos + POWER_CABLE_SOURCE_OFFSETS[cable_index];
         let end = match status {
-            CableStatus::Carried if network.carried_id == Some(segment.cable_id) => {
-                player.and_then(|(player_tf, player_root, carried)| {
+            CableStatus::Carried if network.carried_id == Some(segment.cable_id) => player
+                .and_then(|(player_tf, player_root, carried)| {
                     carried
                         .filter(|cable| cable.cable_id == segment.cable_id)
                         .map(|_| {
@@ -2419,8 +3071,7 @@ fn update_power_cable_visuals(
                                 + player_tf.rotation * Vec3::new(0.22, 1.05, -0.36)
                                 + Vec3::Y * (player_root.camera_bob.y * 0.4)
                         })
-                })
-            }
+                }),
             CableStatus::Connected { hut_id } => panel_q
                 .iter()
                 .find(|(panel, _)| panel.id == *hut_id)
@@ -2464,6 +3115,7 @@ fn cable_curve_point(start: Vec3, end: Vec3, progress: f32) -> Vec3 {
 fn animate_power_surge(
     time: Res<Time>,
     mut lights: Query<(&mut PointLight, &mut PowerSurge, &CabinInteriorLight)>,
+    mut bulbs: Query<(&CabinInteriorBulb, &mut Visibility)>,
     panels: Query<&CabinPowerPanel>,
 ) {
     let elapsed = time.elapsed_secs();
@@ -2485,22 +3137,12 @@ fn animate_power_surge(
         let pulse = (elapsed * 44.0).sin().abs();
         light.intensity = surge.base_intensity * (1.0 + envelope * (0.25 + pulse * 0.65));
     }
-}
 
-fn sync_cable_silhouettes(
-    focus: Res<HorrorCameraFocus>,
-    mut silhouettes: Query<(&CabinHorrorSilhouette, &Transform, &mut Visibility)>,
-) {
-    for (_, transform, mut visibility) in &mut silhouettes {
-        let target_pos = transform.translation + Vec3::Y * 1.15;
-        let focused_now = focus
-            .target_pos
-            .is_some_and(|target| target.distance_squared(target_pos) < 0.01);
-        let queued = focus
-            .queued_targets
+    for (bulb, mut visibility) in &mut bulbs {
+        *visibility = if panels
             .iter()
-            .any(|(target, _)| target.distance_squared(target_pos) < 0.01);
-        *visibility = if focused_now || queued {
+            .any(|panel| panel.id == bulb.0 && panel.powered)
+        {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -2536,31 +3178,52 @@ fn animate_hinged_doors(
 
 fn animate_intro_hendra_pickup(
     time: Res<Time>,
-    phase: Res<GamePhase>,
-    intro: Res<IntroJourney>,
-    mut pickup_q: Query<(&mut Transform, &mut HendraDeparture), With<IntroPickup>>,
-    mut hendra_q: Query<&mut Visibility, With<PakHendra>>,
+    mut intro: ResMut<IntroJourney>,
+    mut pickup_q: Query<
+        (&mut Transform, &mut Visibility, &mut HendraDeparture),
+        (With<IntroPickup>, Without<PakHendra>),
+    >,
+    mut hendra_q: Query<(&mut Transform, &mut Visibility), (With<PakHendra>, Without<IntroPickup>)>,
 ) {
     let dt = time.delta_secs();
+    if intro.briefing_complete && !intro.departure_finished {
+        intro.departure_elapsed = (intro.departure_elapsed + dt).min(INTRO_DEPARTURE_DURATION);
+    }
 
-    for (mut transform, mut departure) in &mut pickup_q {
-        if *phase == GamePhase::Playing
-            || (*phase == GamePhase::ChapterComplete)
-        {
-            departure.departing = true;
+    let elapsed = intro.departure_elapsed;
+    for (mut transform, mut visibility, mut departure) in &mut pickup_q {
+        if !intro.briefing_complete {
+            continue;
         }
-        if departure.departing {
-            departure.elapsed += dt;
-            transform.translation.z -= dt * 3.8;
-            transform.translation.x -= dt * 0.15;
-            if departure.elapsed > 18.0 {
-                *transform = Transform::from_xyz(8.0, -50.0, 120.0);
+
+        departure.departing = true;
+        departure.elapsed = elapsed;
+        if elapsed > HENDRA_BOARD_DURATION {
+            transform.translation.z += dt * 7.0;
+        }
+        if intro.departure_finished {
+            *visibility = Visibility::Hidden;
+        }
+    }
+
+    let hendra_start = Vec3::new(2.4, terrain_height_at(2.4, 10.6), 10.6);
+    let hendra_boarding_position = Vec3::new(-2.2, terrain_height_at(-2.2, 15.0), 15.0);
+    for (mut transform, mut visibility) in &mut hendra_q {
+        if intro.briefing_complete {
+            let boarding_progress = (elapsed / HENDRA_BOARD_DURATION).clamp(0.0, 1.0);
+            transform.translation = hendra_start.lerp(hendra_boarding_position, boarding_progress);
+            if boarding_progress >= 1.0 || intro.departure_finished {
+                *visibility = Visibility::Hidden;
             }
         }
     }
 
-    if *phase == GamePhase::Playing || intro.arrived {
-        for mut visibility in &mut hendra_q {
+    if elapsed >= INTRO_DEPARTURE_DURATION {
+        intro.departure_finished = true;
+        for (_, mut visibility, _) in &mut pickup_q {
+            *visibility = Visibility::Hidden;
+        }
+        for (_, mut visibility) in &mut hendra_q {
             *visibility = Visibility::Hidden;
         }
     }
@@ -2574,8 +3237,10 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn road_and_remote_huts_match_the_expanded_world_layout() {
-        assert!((60.0..=80.0).contains(&(ROAD_END_Z - ROAD_START_Z)));
+    fn dirt_path_and_remote_huts_match_the_expanded_world_layout() {
+        assert!((60.0..=80.0).contains(&(FRONT_PATH_END_Z - FRONT_PATH_START_Z)));
+        assert!(is_on_front_path(0.0, FRONT_PATH_START_Z + 1.0, 3.5));
+        assert!(!is_on_front_path(0.0, FRONT_PATH_START_Z - 2.0, 3.5));
         assert_eq!(REMOTE_HUTS.len(), 3);
         for hut in REMOTE_HUTS {
             let distance = Vec2::new(hut.x, hut.z).length();
@@ -2603,7 +3268,7 @@ mod tests {
     }
 
     #[test]
-    fn cable_pickups_unlock_only_after_hendras_photo_acknowledgement() {
+    fn cable_pickups_unlock_after_photo_acknowledgement_and_patrol_report() {
         let mut app = App::new();
         app.insert_resource(MissionState::default())
             .insert_resource(PowerCableNetwork::default())
@@ -2638,11 +3303,51 @@ mod tests {
             .resource_mut::<MissionState>()
             .generator_reply_received = true;
         app.update();
+        assert!(!app.world().resource::<PowerCableNetwork>().unlocked);
+
+        {
+            let mut mission = app.world_mut().resource_mut::<MissionState>();
+            mission.boundary_posts_inspected = [true; 4];
+            mission.logging_evidence_found = true;
+            mission.logging_evidence_reported = true;
+        }
+        app.update();
         assert!(app.world().resource::<PowerCableNetwork>().unlocked);
         assert_eq!(
             app.world().get::<Visibility>(pickup),
             Some(&Visibility::Visible)
         );
+    }
+
+    #[test]
+    fn archive_note_triggers_three_knocks_from_the_window() {
+        let mut app = App::new();
+        app.insert_resource(GameAssets::empty())
+            .insert_resource(Time::<()>::default())
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(MissionState {
+                kitchen_knocks_started: true,
+                ..default()
+            })
+            .insert_resource(WorldHorrorState::default())
+            .add_systems(Update, update_kitchen_knock_sequence);
+        let window_pos = Vec3::new(3.8, 1.6, -5.5);
+        app.world_mut().spawn((
+            Transform::from_translation(window_pos),
+            KitchenWindowInteractable,
+        ));
+
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(0.83));
+            app.update();
+        }
+
+        let mission = app.world().resource::<MissionState>();
+        assert_eq!(mission.kitchen_knock_count, 3);
+        assert!(mission.kitchen_knocks_completed);
+        assert!(mission.status_hint.contains("Periksa jendela dapur"));
     }
 
     #[test]
@@ -2657,11 +3362,64 @@ mod tests {
     }
 
     #[test]
-    fn second_cabin_flicker_and_return_scare_have_bounded_effects() {
+    fn pickup_and_hendra_depart_only_after_the_briefing() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(IntroJourney::default())
+            .add_systems(Update, animate_intro_hendra_pickup);
+
+        let pickup = app
+            .world_mut()
+            .spawn((
+                IntroPickup,
+                Transform::from_xyz(0.0, 0.0, 15.0),
+                Visibility::Visible,
+                HendraDeparture::default(),
+            ))
+            .id();
+        let hendra = app
+            .world_mut()
+            .spawn((
+                PakHendra,
+                Transform::from_xyz(2.4, 0.0, 10.6),
+                Visibility::Visible,
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(pickup),
+            Some(&Visibility::Visible)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(hendra),
+            Some(&Visibility::Visible)
+        );
+
+        app.world_mut()
+            .resource_mut::<IntroJourney>()
+            .briefing_complete = true;
+        for _ in 0..10 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f32(1.0));
+            app.update();
+        }
+
+        assert!(app.world().resource::<IntroJourney>().departure_finished);
+        assert_eq!(
+            app.world().get::<Visibility>(pickup),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(hendra),
+            Some(&Visibility::Hidden)
+        );
+    }
+
+    #[test]
+    fn second_cabin_flicker_has_a_bounded_intensity() {
         assert!(porch_flicker_factor(0.07) < 0.3);
-        assert!(!should_hide_return_scare(1.0, 0.5));
-        assert!(should_hide_return_scare(1.01, 0.5));
-        assert!(should_hide_return_scare(0.0, 7.51));
     }
 
     #[test]
@@ -2783,23 +3541,52 @@ mod tests {
     }
 
     #[test]
-    fn flashlight_must_be_pointed_at_anomaly_to_reveal_it() {
-        assert!(beam_covers_target(
-            Vec3::ZERO,
-            -Vec3::Z,
-            34.0,
-            0.56,
-            Vec3::new(0.0, 0.0, -8.0)
-        ));
-        assert!(!beam_covers_target(
-            Vec3::ZERO,
-            -Vec3::Z,
-            34.0,
-            0.56,
-            Vec3::new(6.0, 0.0, -8.0)
-        ));
-        assert!(should_hide_anomaly(1.5, 2.0));
-        assert!(!should_hide_anomaly(1.49, 2.0));
+    fn horror_appearance_uses_a_nearby_tree_and_recedes_after_focus() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(HorrorAppearanceQueue::default())
+            .insert_resource(HorrorCameraFocus::default())
+            .insert_resource(MissionState::default())
+            .add_systems(Update, update_horror_appearance);
+        let tree_position = Vec3::new(0.0, 0.0, -10.0);
+        let horror = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Visibility::Hidden,
+                HorrorEntity::default(),
+            ))
+            .id();
+        app.world_mut()
+            .spawn((Transform::from_translation(tree_position), Tree));
+        app.world_mut()
+            .resource_mut::<HorrorAppearanceQueue>()
+            .request(Vec3::ZERO, None, HorrorTrigger::BoundaryOffering);
+
+        app.update();
+
+        let horror_entity = app.world().get::<HorrorEntity>(horror);
+        assert!(horror_entity.is_some_and(|entity| entity.active));
+        assert_eq!(
+            app.world().get::<Visibility>(horror),
+            Some(&Visibility::Visible)
+        );
+        let focus = app.world().resource::<HorrorCameraFocus>();
+        assert!(focus.is_active());
+        assert!((1.8..=2.2).contains(&focus.duration));
+        let horror_transform = app.world().get::<Transform>(horror);
+        assert!(horror_transform
+            .is_some_and(|transform| { transform.translation.distance(tree_position) < 1.0 }));
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(2.3));
+        app.update();
+
+        assert_eq!(
+            app.world().get::<Visibility>(horror),
+            Some(&Visibility::Hidden)
+        );
     }
 
     #[test]

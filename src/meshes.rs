@@ -47,7 +47,12 @@ fn finalize_mesh(
 }
 
 /// Mesh medan hutan berbukit dengan vertex color jalur tanah vs lumut.
-pub fn build_terrain_mesh(half_extent: f32, subdivisions: u32) -> Mesh {
+pub fn build_terrain_mesh(
+    half_extent: f32,
+    subdivisions: u32,
+    path_start_z: f32,
+    path_end_z: f32,
+) -> Mesh {
     let verts_per_side = subdivisions + 1;
     let total = (verts_per_side * verts_per_side) as usize;
     let mut positions = Vec::with_capacity(total);
@@ -70,18 +75,24 @@ pub fn build_terrain_mesh(half_extent: f32, subdivisions: u32) -> Mesh {
             let hu = terrain_height_at(x, z + eps);
             let n = Vec3::new(hl - hr, 2.0 * eps, hd - hu).normalize();
 
-            let path_proximity =
-                (1.0 - (x.abs() / 2.6).clamp(0.0, 1.0)) * smoothstep(5.5, 8.5, z.abs());
-            let tint = if path_proximity > 0.2 {
-                [0.92, 0.80, 0.68, 1.0]
-            } else {
-                [0.72, 0.82, 0.70, 1.0]
-            };
+            let front_path = (1.0 - smoothstep(2.5, 3.6, x.abs()))
+                * smoothstep(path_start_z - 2.0, path_start_z + 0.5, z)
+                * (1.0 - smoothstep(path_end_z - 1.5, path_end_z + 1.5, z));
+            let rear_track =
+                (1.0 - smoothstep(1.95, 2.8, x.abs())) * (1.0 - smoothstep(5.5, 8.5, z.abs()));
+            let path_amount = front_path.max(rear_track);
+            let base_tint = Vec3::new(0.72, 0.82, 0.70);
+            let muddy_tint = Vec3::new(0.96, 0.82, 0.62);
+            let rut_distance = (x.abs() - 1.18).abs();
+            let rut_amount = (1.0 - smoothstep(0.18, 0.48, rut_distance)) * front_path;
+            let tint = base_tint
+                .lerp(muddy_tint, path_amount)
+                .lerp(Vec3::new(0.68, 0.54, 0.40), rut_amount);
 
             positions.push([x, y, z]);
             normals.push(n.to_array());
             uvs.push([x * 0.42, z * 0.42]);
-            colors.push(tint);
+            colors.push([tint.x, tint.y, tint.z, 1.0]);
         }
     }
 
@@ -122,7 +133,12 @@ pub fn push_beveled_box(
         ),
         (
             [0.0, 0.0, -1.0],
-            [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]],
+            [
+                [hx, -hy, -hz],
+                [-hx, -hy, -hz],
+                [-hx, hy, -hz],
+                [hx, hy, -hz],
+            ],
             (size.x, size.y),
         ),
         (
@@ -132,7 +148,12 @@ pub fn push_beveled_box(
         ),
         (
             [-1.0, 0.0, 0.0],
-            [[-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]],
+            [
+                [-hx, -hy, -hz],
+                [-hx, -hy, hz],
+                [-hx, hy, hz],
+                [-hx, hy, -hz],
+            ],
             (size.z, size.y),
         ),
         (
@@ -142,7 +163,12 @@ pub fn push_beveled_box(
         ),
         (
             [0.0, -1.0, 0.0],
-            [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]],
+            [
+                [-hx, -hy, -hz],
+                [hx, -hy, -hz],
+                [hx, -hy, hz],
+                [-hx, -hy, hz],
+            ],
             (size.x, size.z),
         ),
     ];
@@ -264,7 +290,10 @@ pub fn build_paneled_door_leaf_mesh(width: f32, height: f32, thickness: f32) -> 
         );
     }
 
-    for (py, ph) in [(height * 0.26, height * 0.28), (height * 0.70, height * 0.34)] {
+    for (py, ph) in [
+        (height * 0.26, height * 0.28),
+        (height * 0.70, height * 0.34),
+    ] {
         push_beveled_box(
             &mut pos,
             &mut norm,
@@ -424,8 +453,7 @@ pub fn build_organic_canopy_mesh(seed: u32) -> Mesh {
         for s in 0..=segs {
             let frac = s as f32 / segs as f32;
             let ang = frac * TAU;
-            let jitter =
-                0.78 + 0.32 * ((ang * 3.0 + seed as f32 + li as f32).sin() * 0.5 + 0.5);
+            let jitter = 0.78 + 0.32 * ((ang * 3.0 + seed as f32 + li as f32).sin() * 0.5 + 0.5);
             let r = rad * jitter;
             let droop = ((ang * 5.0 + li as f32).cos()) * 0.22;
             let vx = ang.cos() * r;
@@ -608,29 +636,11 @@ pub fn build_bima_hand_mesh(holding_phone: bool) -> Mesh {
             let p_mid = Vec3::new(-0.044, -0.026, z_off);
             let p_tip = Vec3::new(-0.020, -0.042, z_off);
             push_cylinder(
-                &mut pos,
-                &mut norm,
-                &mut uv,
-                &mut col,
-                &mut idx,
-                p_knuckle,
-                p_mid,
-                0.008,
-                0.007,
-                10,
-                knuckle,
+                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_knuckle, p_mid, 0.008, 0.007,
+                10, knuckle,
             );
             push_cylinder(
-                &mut pos,
-                &mut norm,
-                &mut uv,
-                &mut col,
-                &mut idx,
-                p_mid,
-                p_tip,
-                0.007,
-                0.0058,
-                10,
+                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_mid, p_tip, 0.007, 0.0058, 10,
                 skin,
             );
         }

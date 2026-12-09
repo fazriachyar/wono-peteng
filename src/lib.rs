@@ -211,22 +211,139 @@ pub struct MissionState {
     pub arrived_at_post: bool,
     pub entered_house: bool,
     pub inspected_logbook: bool,
+    pub archive_tape_played: bool,
+    pub warning_note_read: bool,
     pub reached_backyard: bool,
     pub generator_running: bool,
     pub house_lights_on: bool,
+    pub radio_instructions_received: bool,
     pub generator_photographed: bool,
     pub report_sent: bool,
     pub generator_reply_received: bool,
+    pub boundary_posts_inspected: [bool; 4],
+    pub logging_evidence_found: bool,
+    pub logging_evidence_reported: bool,
     pub powered_huts: [bool; 3],
     pub final_return_sms_received: bool,
     pub returned_to_post: bool,
+    pub kitchen_knocks_started: bool,
+    pub kitchen_knock_count: u8,
+    pub kitchen_knock_timer: f32,
+    pub kitchen_knocks_completed: bool,
+    pub kitchen_window_checked: bool,
+    pub kitchen_horror_finished: bool,
+    pub chapter_time_minutes: u16,
     pub status_hint: String,
     pub horror_tension: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChapterObjective {
+    RestorePower,
+    PatrolBoundaries,
+    ConnectCabins,
+    InvestigateArchive,
+    InspectKitchenWindow,
+    Complete,
+}
+
+impl ChapterObjective {
+    pub fn index(self) -> usize {
+        match self {
+            Self::RestorePower => 1,
+            Self::PatrolBoundaries => 2,
+            Self::ConnectCabins => 3,
+            Self::InvestigateArchive => 4,
+            Self::InspectKitchenWindow => 5,
+            Self::Complete => 5,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::RestorePower => "Pulihkan listrik pos",
+            Self::PatrolBoundaries => "Patroli empat patok batas",
+            Self::ConnectCabins => "Sambungkan kabel ke tiga gubuk",
+            Self::InvestigateArchive => "Periksa ruang arsip",
+            Self::InspectKitchenWindow => "Periksa jendela dapur",
+            Self::Complete => "Chapter 1 selesai",
+        }
+    }
 }
 
 impl MissionState {
     pub fn powered_hut_count(&self) -> usize {
         self.powered_huts.iter().filter(|powered| **powered).count()
+    }
+
+    pub fn boundary_posts_inspected_count(&self) -> usize {
+        self.boundary_posts_inspected
+            .iter()
+            .filter(|inspected| **inspected)
+            .count()
+    }
+
+    pub fn boundary_patrol_complete(&self) -> bool {
+        self.boundary_posts_inspected
+            .iter()
+            .all(|inspected| *inspected)
+            && self.logging_evidence_found
+            && self.logging_evidence_reported
+    }
+
+    pub fn archive_investigation_complete(&self) -> bool {
+        self.inspected_logbook && self.archive_tape_played && self.warning_note_read
+    }
+
+    pub fn objective(&self) -> ChapterObjective {
+        if !(self.generator_running
+            && self.house_lights_on
+            && self.radio_instructions_received
+            && self.generator_photographed
+            && self.report_sent
+            && self.generator_reply_received)
+        {
+            ChapterObjective::RestorePower
+        } else if !self.boundary_patrol_complete() {
+            ChapterObjective::PatrolBoundaries
+        } else if self.powered_hut_count() < 3 || !self.final_return_sms_received {
+            ChapterObjective::ConnectCabins
+        } else if !self.returned_to_post || !self.archive_investigation_complete() {
+            ChapterObjective::InvestigateArchive
+        } else if !self.kitchen_window_checked || !self.kitchen_horror_finished {
+            ChapterObjective::InspectKitchenWindow
+        } else {
+            ChapterObjective::Complete
+        }
+    }
+
+    pub fn next_boundary_direction(&self) -> &'static str {
+        const DIRECTIONS: [&str; 4] = ["Utara", "Timur", "Selatan", "Barat"];
+        self.boundary_posts_inspected
+            .iter()
+            .position(|inspected| !inspected)
+            .map_or_else(
+                || {
+                    if self.logging_evidence_found && !self.logging_evidence_reported {
+                        "Laporkan bukti via HP"
+                    } else {
+                        "Patroli selesai"
+                    }
+                },
+                |index| DIRECTIONS[index],
+            )
+    }
+
+    pub fn chapter_time_label(&self) -> String {
+        format!(
+            "{:02}:{:02} WIB",
+            self.chapter_time_minutes / 60,
+            self.chapter_time_minutes % 60
+        )
+    }
+
+    pub fn is_after_midnight(&self) -> bool {
+        self.chapter_time_minutes < 12 * 60
     }
 
     pub fn next_hut_direction(&self) -> &'static str {
@@ -248,15 +365,28 @@ impl Default for MissionState {
             arrived_at_post: false,
             entered_house: false,
             inspected_logbook: false,
+            archive_tape_played: false,
+            warning_note_read: false,
             reached_backyard: false,
             generator_running: false,
             house_lights_on: false,
+            radio_instructions_received: false,
             generator_photographed: false,
             report_sent: false,
             generator_reply_received: false,
+            boundary_posts_inspected: [false; 4],
+            logging_evidence_found: false,
+            logging_evidence_reported: false,
             powered_huts: [false; 3],
             final_return_sms_received: false,
             returned_to_post: false,
+            kitchen_knocks_started: false,
+            kitchen_knock_count: 0,
+            kitchen_knock_timer: 0.0,
+            kitchen_knocks_completed: false,
+            kitchen_window_checked: false,
+            kitchen_horror_finished: false,
+            chapter_time_minutes: 102,
             status_hint: "Baca pesan SMS dari Pak Hendra...".to_string(),
             horror_tension: 0.18,
         }
@@ -634,15 +764,31 @@ fn sync_graphics_labels(
 
 fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
+    intro_journey: Res<IntroJourney>,
     mut ambient: ResMut<AmbientLight>,
+    mut clear_color: ResMut<ClearColor>,
     mut camera_q: Query<&mut Exposure, With<player::PlayerCamera>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
+    let night_progress =
+        (intro_journey.departure_elapsed / player::INTRO_DEPARTURE_DURATION).clamp(0.0, 1.0);
+    let twilight = 1.0 - night_progress;
+    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + twilight * 0.6);
+    ambient.color = Color::srgb(
+        0.42 + twilight * 0.15,
+        0.50 - twilight * 0.04,
+        0.68 - twilight * 0.29,
+    );
+    clear_color.0 = Color::srgb(
+        0.04 + twilight * 0.07,
+        0.055 + twilight * 0.06,
+        0.08 + twilight * 0.055,
+    );
+
     if !settings.is_changed() {
         return;
     }
 
-    ambient.brightness = settings.brightness.ambient_brightness();
     for mut exposure in &mut camera_q {
         exposure.ev100 = settings.brightness.ev100();
     }
@@ -660,7 +806,7 @@ fn update_mission_progression(
     if intro_journey.arrived && !mission.arrived_at_post {
         mission.arrived_at_post = true;
         mission.status_hint =
-            "Bima tiba di Pos Sektor IV. Masuk ke pos untuk memulai pemeriksaan.".to_string();
+            "Bima tiba di Pos Sektor IV. Dengarkan serah terima tugas dari Pak Hendra.".to_string();
     }
 
     if *phase == GamePhase::Playing {
@@ -699,11 +845,20 @@ fn update_mission_progression(
             mission.returned_to_post = true;
             mission.horror_tension = 1.0;
             mission.status_hint =
-                "Bima kembali ke dalam Pos Sektor IV. Shift malam diamankan.".to_string();
+                "Bima kembali ke Pos Sektor IV. Periksa ruang arsip dan peninggalan Pak Darmo."
+                    .to_string();
         }
     }
 
-    if mission.returned_to_post && *phase == GamePhase::Playing {
+    if mission.kitchen_window_checked
+        && mission.kitchen_horror_finished
+        && mission.returned_to_post
+        && mission.powered_hut_count() == 3
+        && mission.final_return_sms_received
+        && mission.archive_investigation_complete()
+        && mission.kitchen_knocks_completed
+        && *phase == GamePhase::Playing
+    {
         *phase = GamePhase::ChapterComplete;
     }
 }
@@ -711,14 +866,20 @@ fn update_mission_progression(
 fn animate_horror_atmosphere(
     time: Res<Time>,
     mission: Res<MissionState>,
+    intro_journey: Res<IntroJourney>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
     mut fog_q: Query<&mut DistanceFog>,
-    mut flicker_q: Query<(&mut PointLight, &world_ch1::FlickeringLamp)>,
+    mut flicker_q: Query<(
+        &mut PointLight,
+        &world_ch1::FlickeringLamp,
+        Option<&world_ch1::HouseInteriorLight>,
+    )>,
     mut directional_q: Query<&mut DirectionalLight>,
-    mut house_lights: Query<&mut PointLight, With<world_ch1::HouseInteriorLight>>,
 ) {
     let t = time.elapsed_secs();
+    let night_progress =
+        (intro_journey.departure_elapsed / player::INTRO_DEPARTURE_DURATION).clamp(0.0, 1.0);
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
         let base_density = if mission.generator_running {
@@ -726,24 +887,28 @@ fn animate_horror_atmosphere(
         } else {
             settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
         };
+        let transitioned_density = 0.012 + (base_density - 0.012) * night_progress;
         fog.falloff = FogFalloff::Exponential {
-            density: base_density + (t * 0.28).sin() * 0.001,
+            density: transitioned_density + (t * 0.28).sin() * 0.001,
         };
     }
 
     for mut light in &mut directional_q {
         light.shadows_enabled = settings.quality.shadows_enabled();
+        let twilight = 1.0 - night_progress;
+        light.illuminance = 12.0 + twilight * 168.0;
+        light.color = Color::srgb(
+            0.48 + twilight * 0.22,
+            0.59 - twilight * 0.07,
+            0.82 - twilight * 0.35,
+        );
     }
 
-    for mut light in &mut house_lights {
-        light.intensity = if mission.house_lights_on && mission.generator_running {
-            1_800.0
-        } else {
-            0.0
-        };
-    }
-
-    for (mut light, lamp) in &mut flicker_q {
+    for (mut light, lamp, house_light) in &mut flicker_q {
+        if house_light.is_some() && !(mission.house_lights_on && mission.generator_running) {
+            light.intensity = 0.0;
+            continue;
+        }
         let wave = (t * lamp.speed + lamp.phase).sin() * 0.5 + 0.5;
         let irregular = (t * lamp.speed * 2.73 + lamp.phase * 5.31).sin() * 0.5 + 0.5;
         let pulse = ((t * lamp.speed * 4.7 + lamp.phase * 2.1).sin())
@@ -757,7 +922,12 @@ fn animate_horror_atmosphere(
         } else {
             1.0
         };
-        light.intensity = lamp.base_intensity * factor * event_flicker;
+        let base_intensity = if house_light.is_some() {
+            1_800.0
+        } else {
+            lamp.base_intensity
+        };
+        light.intensity = base_intensity * factor * event_flicker;
     }
 }
 
@@ -810,10 +980,12 @@ mod tests {
     fn brightness_and_vsync_settings_apply_to_camera_window_and_ambient_light() {
         let mut app = App::new();
         app.insert_resource(GraphicsSettings::default())
+            .insert_resource(IntroJourney::default())
             .insert_resource(AmbientLight {
                 color: Color::WHITE,
                 brightness: 400.0,
             })
+            .insert_resource(ClearColor(Color::BLACK))
             .add_systems(Update, apply_graphics_settings);
 
         let camera = app
@@ -822,6 +994,7 @@ mod tests {
                 Exposure { ev100: 0.0 },
                 player::PlayerCamera {
                     base_fov: std::f32::consts::FRAC_PI_4,
+                    focus_zoom: 0.0,
                 },
             ))
             .id();
@@ -842,7 +1015,14 @@ mod tests {
             app.world().get::<Window>(window).unwrap().present_mode,
             PresentMode::Fifo
         );
-        assert_eq!(app.world().resource::<AmbientLight>().brightness, 520.0);
+        assert_eq!(app.world().resource::<AmbientLight>().brightness, 35.2);
+
+        app.world_mut()
+            .resource_mut::<IntroJourney>()
+            .departure_elapsed = player::INTRO_DEPARTURE_DURATION;
+        app.update();
+
+        assert_eq!(app.world().resource::<AmbientLight>().brightness, 22.0);
     }
 
     fn mission_app(phase: GamePhase, position: Vec3) -> (App, Entity) {
@@ -923,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn chapter_completion_requires_all_cabins_final_sms_and_return_to_post() {
+    fn chapter_completion_requires_archive_investigation_and_window_check() {
         let (mut app, _) = mission_app(GamePhase::Playing, Vec3::ZERO);
         {
             let mut mission = app.world_mut().resource_mut::<MissionState>();
@@ -941,6 +1121,19 @@ mod tests {
         app.update();
 
         assert!(app.world().resource::<MissionState>().returned_to_post);
+        assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
+
+        {
+            let mut mission = app.world_mut().resource_mut::<MissionState>();
+            mission.inspected_logbook = true;
+            mission.archive_tape_played = true;
+            mission.warning_note_read = true;
+            mission.kitchen_knocks_completed = true;
+            mission.kitchen_window_checked = true;
+            mission.kitchen_horror_finished = true;
+        }
+        app.update();
+
         assert_eq!(
             *app.world().resource::<GamePhase>(),
             GamePhase::ChapterComplete
@@ -948,10 +1141,62 @@ mod tests {
     }
 
     #[test]
+    fn chapter_objectives_advance_only_after_each_required_gate() {
+        let mut mission = MissionState::default();
+        assert_eq!(mission.objective(), ChapterObjective::RestorePower);
+
+        mission.generator_running = true;
+        mission.house_lights_on = true;
+        mission.radio_instructions_received = true;
+        mission.generator_photographed = true;
+        mission.report_sent = true;
+        mission.generator_reply_received = true;
+        assert_eq!(mission.objective(), ChapterObjective::PatrolBoundaries);
+
+        mission.boundary_posts_inspected = [true; 4];
+        mission.logging_evidence_found = true;
+        assert_eq!(mission.objective(), ChapterObjective::PatrolBoundaries);
+        mission.logging_evidence_reported = true;
+        assert_eq!(mission.objective(), ChapterObjective::ConnectCabins);
+
+        mission.powered_huts = [true; 3];
+        mission.final_return_sms_received = true;
+        assert_eq!(mission.objective(), ChapterObjective::InvestigateArchive);
+        mission.returned_to_post = true;
+        mission.inspected_logbook = true;
+        mission.archive_tape_played = true;
+        mission.warning_note_read = true;
+        assert_eq!(mission.objective(), ChapterObjective::InspectKitchenWindow);
+
+        mission.kitchen_knocks_completed = true;
+        mission.kitchen_window_checked = true;
+        mission.kitchen_horror_finished = true;
+        assert_eq!(mission.objective(), ChapterObjective::Complete);
+    }
+
+    #[test]
+    fn boundary_patrol_reports_evidence_before_unlocking_cables() {
+        let mut mission = MissionState::default();
+        mission.boundary_posts_inspected = [true; 4];
+        mission.logging_evidence_found = true;
+        assert_eq!(mission.boundary_posts_inspected_count(), 4);
+        assert_eq!(mission.next_boundary_direction(), "Laporkan bukti via HP");
+        assert!(!mission.boundary_patrol_complete());
+
+        mission.logging_evidence_reported = true;
+        assert!(mission.boundary_patrol_complete());
+        assert_eq!(mission.next_boundary_direction(), "Patroli selesai");
+    }
+
+    #[test]
     fn horror_atmosphere_responds_to_generator_state() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
             .insert_resource(MissionState::default())
+            .insert_resource(IntroJourney {
+                departure_elapsed: player::INTRO_DEPARTURE_DURATION,
+                ..default()
+            })
             .insert_resource(GraphicsSettings::default())
             .insert_resource(world_ch1::WorldHorrorState::default())
             .add_systems(Update, animate_horror_atmosphere);
@@ -972,6 +1217,22 @@ mod tests {
                 },
             ))
             .id();
+        let house_lamp = app
+            .world_mut()
+            .spawn((
+                PointLight {
+                    intensity: 1_800.0,
+                    ..default()
+                },
+                world_ch1::FlickeringLamp {
+                    base_intensity: 180.0,
+                    speed: 1.0,
+                    phase: 0.0,
+                    variation: 0.05,
+                },
+                world_ch1::HouseInteriorLight,
+            ))
+            .id();
 
         app.update();
         let initial_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
@@ -979,7 +1240,11 @@ mod tests {
             _ => panic!("expected exponential fog"),
         };
         let initial_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
-        assert!((initial_density - 0.032).abs() < 0.0001);
+        assert_eq!(
+            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            0.0
+        );
+        assert!((initial_density - GraphicsQuality::Medium.fog_density() * 1.24).abs() < 0.0001);
         assert!((initial_intensity - 92.5).abs() < 0.01);
 
         app.world_mut()
@@ -992,8 +1257,27 @@ mod tests {
             _ => panic!("expected exponential fog"),
         };
         let running_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
-        assert!((running_density - 0.032).abs() < 0.0001);
+        assert!((running_density - GraphicsQuality::Medium.fog_density()).abs() < 0.0001);
         assert!(running_intensity < initial_intensity);
+        assert_eq!(
+            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            0.0
+        );
+
+        app.world_mut()
+            .resource_mut::<MissionState>()
+            .house_lights_on = true;
+        app.update();
+        assert!(app.world().get::<PointLight>(house_lamp).unwrap().intensity > 1_500.0);
+
+        app.world_mut()
+            .resource_mut::<MissionState>()
+            .house_lights_on = false;
+        app.update();
+        assert_eq!(
+            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            0.0
+        );
 
         app.world_mut().resource_mut::<MissionState>().powered_huts = [true; 3];
         app.update();

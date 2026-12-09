@@ -28,6 +28,7 @@ pub struct GameMaterials {
     pub genset_body: Handle<StandardMaterial>,
     pub glass_window: Handle<StandardMaterial>,
     pub forest_soil: Handle<StandardMaterial>,
+    pub forest_leaf: Handle<StandardMaterial>,
     pub tree_bark: Handle<StandardMaterial>,
     pub pine_foliage: Handle<StandardMaterial>,
     pub grass_foliage: Handle<StandardMaterial>,
@@ -89,7 +90,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(plaster.1),
                 metallic_roughness_texture: Some(plaster.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             wall_wainscot: materials.add(StandardMaterial {
@@ -97,7 +98,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(wainscot.1),
                 metallic_roughness_texture: Some(wainscot.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             ceramic_floor: materials.add(StandardMaterial {
@@ -105,7 +106,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(ceramic.1),
                 metallic_roughness_texture: Some(ceramic.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             porch_stone: materials.add(StandardMaterial {
@@ -113,7 +114,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(stone.1),
                 metallic_roughness_texture: Some(stone.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             aged_wood: materials.add(StandardMaterial {
@@ -121,7 +122,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(wood.1),
                 metallic_roughness_texture: Some(wood.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             dark_timber: materials.add(StandardMaterial {
@@ -129,7 +130,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(dark_wood.1),
                 metallic_roughness_texture: Some(dark_wood.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             brass_metal: materials.add(StandardMaterial {
@@ -168,7 +169,12 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(soil.1),
                 metallic_roughness_texture: Some(soil.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
+                ..default()
+            }),
+            forest_leaf: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.30, 0.17, 0.075),
+                perceptual_roughness: 0.96,
                 ..default()
             }),
             tree_bark: materials.add(StandardMaterial {
@@ -176,7 +182,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(bark.1),
                 metallic_roughness_texture: Some(bark.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             pine_foliage: materials.add(StandardMaterial {
@@ -184,7 +190,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(canopy.1),
                 metallic_roughness_texture: Some(canopy.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             grass_foliage: materials.add(StandardMaterial {
@@ -200,7 +206,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(rock.1),
                 metallic_roughness_texture: Some(rock.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             bima_skin: materials.add(StandardMaterial {
@@ -208,7 +214,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(skin.1),
                 metallic_roughness_texture: Some(skin.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             bima_uniform: materials.add(StandardMaterial {
@@ -216,7 +222,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(uniform.1),
                 metallic_roughness_texture: Some(uniform.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             bima_trousers: materials.add(StandardMaterial {
@@ -224,7 +230,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(trousers.1),
                 metallic_roughness_texture: Some(trousers.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             flashlight_body: materials.add(StandardMaterial {
@@ -266,7 +272,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(fabric.1),
                 metallic_roughness_texture: Some(fabric.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             paper_logbook: materials.add(StandardMaterial {
@@ -274,7 +280,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(paper.1),
                 metallic_roughness_texture: Some(paper.2),
                 perceptual_roughness: 1.0,
-                metallic: 1.0,
+                metallic: 0.0,
                 ..default()
             }),
             indicator_off: materials.add(StandardMaterial {
@@ -737,17 +743,19 @@ fn build_forest_soil_pbr(
             let clods = fbm_tileable(u, v, 12, 4, 1101);
             let pebbles = fbm_tileable(u, v, 32, 2, 1102);
             let moss = (fbm_tileable(u, v, 4, 3, 1103) - 0.52).max(0.0) * 2.1;
+            let wetness = (fbm_tileable(u * 1.8, v * 2.2, 6, 3, 1104) - 0.56).max(0.0) * 2.0;
 
             heights[idx] = clods * 0.65 + pebbles * 0.35;
-            let soil_r = 46.0 + clods * 34.0 + pebbles * 18.0;
-            let soil_g = 36.0 + clods * 28.0 + moss * 34.0;
-            let soil_b = 24.0 + clods * 18.0;
+            let damp = 1.0 - wetness * 0.20;
+            let soil_r = (46.0 + clods * 34.0 + pebbles * 18.0) * damp;
+            let soil_g = (36.0 + clods * 28.0 + moss * 34.0) * damp;
+            let soil_b = (24.0 + clods * 18.0) * damp;
 
             albedo[idx * 4] = soil_r.clamp(12.0, 160.0) as u8;
             albedo[idx * 4 + 1] = soil_g.clamp(12.0, 165.0) as u8;
             albedo[idx * 4 + 2] = soil_b.clamp(10.0, 130.0) as u8;
             albedo[idx * 4 + 3] = 255;
-            rough[idx] = (0.84 + pebbles * 0.12 - moss * 0.08).clamp(0.62, 0.98);
+            rough[idx] = (0.84 + pebbles * 0.12 - moss * 0.08 - wetness * 0.20).clamp(0.46, 0.98);
         }
     }
     pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 4.2)
