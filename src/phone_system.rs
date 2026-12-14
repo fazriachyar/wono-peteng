@@ -1001,7 +1001,8 @@ fn handle_phone_ui_buttons(
     genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
     stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
-    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<PhoneScrollContainer>>,
+    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), (With<PhoneScrollContainer>, Without<PhoneBodyText>)>,
+    body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
     interactions: Query<(&Interaction, &PhoneUiAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -1087,14 +1088,20 @@ fn handle_phone_ui_buttons(
             }
             PhoneUiAction::ScrollUp => {
                 if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
-                    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+                    let content_h = body_computed_q
+                        .get_single()
+                        .map_or(0.0, |c| c.size().y + 24.0);
+                    let max_y = (content_h - computed.size().y).max(0.0);
                     scroll.offset_y = (scroll.offset_y - 96.0).clamp(0.0, max_y);
                     phone.scroll_to_bottom = false;
                 }
             }
             PhoneUiAction::ScrollDown => {
                 if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
-                    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+                    let content_h = body_computed_q
+                        .get_single()
+                        .map_or(0.0, |c| c.size().y + 24.0);
+                    let max_y = (content_h - computed.size().y).max(0.0);
                     scroll.offset_y = (scroll.offset_y + 96.0).clamp(0.0, max_y);
                     phone.scroll_to_bottom = false;
                 }
@@ -1132,7 +1139,11 @@ fn handle_phone_chat_scroll(
     phase: Res<GamePhase>,
     mut phone: ResMut<PhoneState>,
     mut wheel_ev: EventReader<MouseWheel>,
-    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<PhoneScrollContainer>>,
+    mut scroll_q: Query<
+        (&mut ScrollPosition, &ComputedNode),
+        (With<PhoneScrollContainer>, Without<PhoneBodyText>),
+    >,
+    body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
     mut last_msg_key: Local<(usize, usize, bool)>,
 ) {
     let is_sms_visible = *phase != GamePhase::MainMenu
@@ -1149,7 +1160,10 @@ fn handle_phone_chat_scroll(
     let Ok((mut scroll, computed)) = scroll_q.get_single_mut() else {
         return;
     };
-    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+    let content_h = body_computed_q
+        .get_single()
+        .map_or(0.0, |c| c.size().y + 24.0);
+    let max_y = (content_h - computed.size().y).max(0.0);
 
     if is_sms_visible || phone.is_open {
         let mut delta = 0.0_f32;
