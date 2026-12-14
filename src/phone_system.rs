@@ -1,8 +1,8 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
-use crate::player::{IntroJourney, PlayerControls, PlayerInputSet};
+use crate::player::{IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot};
 use crate::textures::GameMaterials;
-use crate::world_ch1::GeneratorInteractable;
+use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{ChapterObjective, GamePhase, MissionState};
 use bevy::prelude::*;
 
@@ -17,6 +17,7 @@ impl Plugin for PhonePlugin {
             .add_systems(
                 Update,
                 (
+                    handle_phone_ui_buttons,
                     update_cutscene_and_phone_input,
                     render_3d_phone_screen_texture,
                     sync_hud_overlay,
@@ -35,6 +36,13 @@ pub enum PhoneTab {
     Camera,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraTargetKind {
+    Generator,
+    LoggingStump,
+    NightAnomaly,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PendingSms {
     GeneratorAcknowledgement,
@@ -47,7 +55,7 @@ impl PendingSms {
     fn message(self) -> &'static str {
         match self {
             Self::GeneratorAcknowledgement => {
-                "Foto genset diterima, Bim. Sebelum menarik kabel, ikuti instruksi Pos Pusat: periksa empat patok batas dan laporkan bukti pembalakan liar lewat HP."
+                "Foto genset diterima, Bim. Sebelum menarik kabel, ikuti instruksi Pos Pusat: periksa empat patok batas dan foto bukti pembalakan liar di Patok 3 lewat kamera HP."
             }
             Self::FirstCabin => {
                 "Bagus, Bim. Gubuk pertama sudah menyala. Tetap fokus dan lanjutkan ke dua gubuk lainnya."
@@ -64,7 +72,7 @@ impl PendingSms {
     fn status(self) -> &'static str {
         match self {
             Self::GeneratorAcknowledgement => {
-                "Pak Hendra: jalur listrik bawah tanah putus. Sambungkan kabel cadangan ke 3 gubuk."
+                "Pak Hendra: periksa 4 patok batas dan foto bukti pembalakan liar di Patok 3."
             }
             Self::FirstCabin => "Pak Hendra: gubuk pertama menyala. Teruskan dengan hati-hati.",
             Self::SecondCabinWarning => {
@@ -81,6 +89,7 @@ struct MissionUiSnapshot {
     boundary_posts: [bool; 4],
     logging_evidence_found: bool,
     logging_evidence_reported: bool,
+    night_anomaly_photographed: bool,
     powered_huts: [bool; 3],
     final_return_sms_received: bool,
     returned_to_post: bool,
@@ -100,6 +109,7 @@ impl From<&MissionState> for MissionUiSnapshot {
             boundary_posts: mission.boundary_posts_inspected,
             logging_evidence_found: mission.logging_evidence_found,
             logging_evidence_reported: mission.logging_evidence_reported,
+            night_anomaly_photographed: mission.night_anomaly_photographed,
             powered_huts: mission.powered_huts,
             final_return_sms_received: mission.final_return_sms_received,
             returned_to_post: mission.returned_to_post,
@@ -121,6 +131,8 @@ pub struct PhoneState {
     pub cutscene_step: usize,
     pub cutscene_timer: f32,
     pub camera_target_locked: bool,
+    pub camera_target_kind: Option<CameraTargetKind>,
+    pub unread_messages: u32,
     pub dirty_screen: bool,
     pub typing_active: bool,
     typing_elapsed: f32,
@@ -146,6 +158,8 @@ impl Default for PhoneState {
             cutscene_step: 0,
             cutscene_timer: 0.0,
             camera_target_locked: false,
+            camera_target_kind: None,
+            unread_messages: 0,
             dirty_screen: true,
             typing_active: false,
             typing_elapsed: 0.0,
@@ -169,17 +183,17 @@ const INTRO_DIALOGUE_LINES: [&str; 6] = [
     "Selamat datang di Pos Pengawasan Sektor 4, Bima. Saya Pak Hendra, koordinator wilayah Polhut.",
     "Mulai malam ini kamu menggantikan Pak Darmo. Dia menghilang tanpa kabar; sampai sekarang belum ada yang tahu ke mana dia pergi.",
     "Nyalakan genset utama dan saklar lampu rumah dinas. Setelah itu, periksa panggilan radio HT dari Pos Pusat.",
-    "Patroli patok batas hutan lindung dan pastikan tidak ada pembalakan liar.",
+    "Patroli patok batas hutan lindung dan dokumentasikan bukti pembalakan liar di Patok 3 memakai kamera HP.",
     "Jalur listrik ke tiga gubuk pantau putus. Sambungkan kabel cadangan dari genset ke masing-masing gubuk.",
-    "Sopir pikap tidak mau bermalam di pos terpencil ini. Saya harus kembali. Jaga diri, Bim—kalau ada suara memanggil dari hutan, jangan disahuti.",
+    "Jaga diri baik-baik, Bim. Kalau ada suara memanggil dari balik hutan, jangan pernah disahuti.",
 ];
 
 #[cfg(target_os = "android")]
 const CONTROL_HINT: &str =
-    "Kontrol: Joystick jalan | Geser untuk melihat | Tombol Lari/Pakai/HP/Senter/Kamera/Kirim";
+    "Kontrol: Joystick jalan | Geser layar lihat | Tombol HP / Kamera / Senter / Pakai";
 #[cfg(not(target_os = "android"))]
 const CONTROL_HINT: &str =
-    "Kontrol: [WASD] Jalan | [E] Interaksi | [F] Senter | [H] HP/Tugas | [C] Kamera HP";
+    "Kontrol: [WASD] Jalan | [E] Interaksi | [F] Senter | [H/Tab] HP | [C] Kamera HP";
 
 #[derive(Component)]
 struct HudTopBarText;
@@ -188,10 +202,10 @@ struct HudTopBarText;
 struct HudTopBarPanel;
 
 #[derive(Component)]
-struct HudPhoneReaderPanel;
+struct HudPhoneBadgeButton;
 
 #[derive(Component)]
-struct HudPhoneReaderText;
+struct HudPhoneBadgeText;
 
 #[derive(Component)]
 struct HudCrosshair;
@@ -199,18 +213,61 @@ struct HudCrosshair;
 #[derive(Component)]
 struct HudScreenFlash;
 
+#[derive(Component)]
+struct PhoneScreenRoot;
+
+#[derive(Component)]
+struct PhoneStatusText;
+
+#[derive(Component)]
+struct PhoneBodyText;
+
+#[derive(Component)]
+struct PhoneSmsTabText;
+
+#[derive(Component)]
+struct PhoneActionButton;
+
+#[derive(Component)]
+struct PhoneActionButtonText;
+
+#[derive(Component)]
+struct CameraViewfinderRoot;
+
+#[derive(Component)]
+struct ViewfinderBracket;
+
+#[derive(Component)]
+struct ViewfinderMetaText;
+
+#[derive(Component)]
+struct ViewfinderStatusText;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum PhoneUiAction {
+    OpenPhone,
+    OpenSms,
+    OpenObjective,
+    OpenCamera,
+    ClosePhone,
+    ContextAction,
+    SnapPhoto,
+}
+
 fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
     if *phase == GamePhase::MainMenu || *hud_spawned {
         return;
     }
     *hud_spawned = true;
 
+    // 1. Minimal Top-Left Mission & Control Bar
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(18.0),
                 top: Val::Px(16.0),
+                max_width: Val::Px(460.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
@@ -224,7 +281,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             p.spawn((
                 Text::new("WONO PETENG — CHAPTER 1"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: 13.0,
                     ..default()
                 },
                 TextColor(Color::srgb(0.84, 0.90, 0.85)),
@@ -232,6 +289,44 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ));
         });
 
+    // 2. Top-Right Compact Phone Notification Badge / Quick Open Button
+    #[cfg(target_os = "android")]
+    let badge_right = 104.0_f32;
+    #[cfg(not(target_os = "android"))]
+    let badge_right = 20.0_f32;
+
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(badge_right),
+                top: Val::Px(18.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.5)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.86)),
+            BorderColor(Color::srgba(0.32, 0.68, 0.45, 0.85)),
+            BorderRadius::all(Val::Px(10.0)),
+            HudPhoneBadgeButton,
+            PhoneUiAction::OpenPhone,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Text::new("HP BIMA [H]"),
+                TextFont {
+                    font_size: 13.5,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.86, 0.96, 0.88)),
+                HudPhoneBadgeText,
+            ));
+        });
+
+    // 3. Center Crosshair
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -251,34 +346,326 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
         HudCrosshair,
     ));
 
+    // 4. Full Smartphone Screen UI (Centered, Clear, Interactive)
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(24.0),
-                bottom: Val::Px(24.0),
-                width: Val::Px(430.0),
-                padding: UiRect::all(Val::Px(16.0)),
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.86)),
-            BorderColor(Color::srgba(0.32, 0.62, 0.44, 0.70)),
-            BorderRadius::all(Val::Px(10.0)),
-            HudPhoneReaderPanel,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: 15.0,
+                left: Val::Percent(50.0),
+                top: Val::Percent(50.0),
+                width: Val::Px(420.0),
+                max_width: Val::Percent(92.0),
+                height: Val::Px(520.0),
+                max_height: Val::Percent(88.0),
+                margin: UiRect {
+                    left: Val::Px(-210.0),
+                    top: Val::Px(-260.0),
                     ..default()
                 },
-                TextColor(Color::srgb(0.86, 0.96, 0.88)),
-                HudPhoneReaderText,
-            ));
+                padding: UiRect::all(Val::Px(14.0)),
+                border: UiRect::all(Val::Px(2.5)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.03, 0.05, 0.04, 0.95)),
+            BorderColor(Color::srgba(0.32, 0.70, 0.46, 0.88)),
+            BorderRadius::all(Val::Px(18.0)),
+            Visibility::Hidden,
+            PhoneScreenRoot,
+        ))
+        .with_children(|phone_ui| {
+            // Status Bar
+            phone_ui
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.07, 0.12, 0.09, 0.95)),
+                    BorderRadius::all(Val::Px(8.0)),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
+                        Text::new("SEKTOR IV | SINYAL 2/2 | BATERAI 100%"),
+                        TextFont {
+                            font_size: 12.5,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.75, 0.94, 0.80)),
+                        PhoneStatusText,
+                    ));
+                });
+
+            // App Tab Bar: Pesan | Tugas | Kamera | Tutup
+            phone_ui
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    column_gap: Val::Px(6.0),
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|tabs| {
+                    spawn_phone_tab_button(tabs, "Pesan", PhoneUiAction::OpenSms, true);
+                    spawn_phone_tab_button(tabs, "Tugas", PhoneUiAction::OpenObjective, false);
+                    spawn_phone_tab_button(tabs, "Kamera", PhoneUiAction::OpenCamera, false);
+                    spawn_phone_tab_button(tabs, "Tutup", PhoneUiAction::ClosePhone, false);
+                });
+
+            // Chat / App Content Area
+            phone_ui
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_grow: 1.0,
+                        padding: UiRect::all(Val::Px(12.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.09, 0.07, 0.92)),
+                    BorderColor(Color::srgba(0.22, 0.44, 0.30, 0.65)),
+                    BorderRadius::all(Val::Px(10.0)),
+                ))
+                .with_children(|body| {
+                    body.spawn((
+                        Text::new(""),
+                        TextFont {
+                            font_size: 14.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.88, 0.97, 0.90)),
+                        PhoneBodyText,
+                    ));
+                });
+
+            // Contextual Action Button (Lanjut Briefing / Kirim Konfirmasi Tugas)
+            phone_ui
+                .spawn((
+                    Button,
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(40.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.14, 0.44, 0.24, 0.95)),
+                    BorderColor(Color::srgba(0.45, 0.92, 0.60, 0.90)),
+                    BorderRadius::all(Val::Px(8.0)),
+                    Visibility::Hidden,
+                    PhoneActionButton,
+                    PhoneUiAction::ContextAction,
+                ))
+                .with_children(|btn| {
+                    btn.spawn((
+                        Text::new("Lanjut"),
+                        TextFont {
+                            font_size: 14.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.95, 1.0, 0.96)),
+                        PhoneActionButtonText,
+                    ));
+                });
         });
 
+    // 5. Full-Screen HUD Kamera Viewfinder (CAM-04)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                ..default()
+            },
+            Visibility::Hidden,
+            CameraViewfinderRoot,
+        ))
+        .with_children(|vf| {
+            // Top-Left REC Indicator
+            vf.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(32.0),
+                    top: Val::Px(96.0),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                    column_gap: Val::Px(8.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
+                BorderRadius::all(Val::Px(6.0)),
+            ))
+            .with_children(|rec| {
+                rec.spawn((
+                    Node {
+                        width: Val::Px(10.0),
+                        height: Val::Px(10.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.94, 0.20, 0.18)),
+                    BorderRadius::all(Val::Px(5.0)),
+                ));
+                rec.spawn((
+                    Text::new("REC  //  CAM-04 POLHUT"),
+                    TextFont {
+                        font_size: 14.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.96, 0.92, 0.90)),
+                ));
+            });
+
+            // Top-Right Timestamp & Coordinates
+            vf.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(32.0),
+                    top: Val::Px(96.0),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
+                BorderRadius::all(Val::Px(6.0)),
+            ))
+            .with_children(|meta| {
+                meta.spawn((
+                    Text::new("18:42 | X: 0.0 Z: 0.0 | FLASH: AUTO"),
+                    TextFont {
+                        font_size: 13.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.86, 0.96, 0.88)),
+                    ViewfinderMetaText,
+                ));
+            });
+
+            // 4 Center Focus Brackets
+            let bracket_color = BorderColor(Color::srgba(0.90, 0.96, 0.90, 0.85));
+            spawn_focus_bracket(vf, true, true, bracket_color);
+            spawn_focus_bracket(vf, false, true, bracket_color);
+            spawn_focus_bracket(vf, true, false, bracket_color);
+            spawn_focus_bracket(vf, false, false, bracket_color);
+
+            // Bottom-Center Viewfinder Status + Shutter / Back / Close Buttons
+            vf.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(50.0),
+                    bottom: Val::Px(26.0),
+                    width: Val::Px(480.0),
+                    max_width: Val::Percent(90.0),
+                    margin: UiRect {
+                        left: Val::Px(-240.0),
+                        ..default()
+                    },
+                    padding: UiRect::all(Val::Px(12.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(8.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.82)),
+                BorderColor(Color::srgba(0.35, 0.72, 0.48, 0.65)),
+                BorderRadius::all(Val::Px(12.0)),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Text::new("Arahkan bidikan ke Genset, Tunggul Patok 3, atau Anomali Malam."),
+                    TextFont {
+                        font_size: 13.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.92, 0.98, 0.93)),
+                    ViewfinderStatusText,
+                ));
+                bar.spawn(Node {
+                    column_gap: Val::Px(10.0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.16, 0.50, 0.28, 0.95)),
+                        BorderColor(Color::srgba(0.55, 0.96, 0.68, 0.95)),
+                        BorderRadius::all(Val::Px(8.0)),
+                        PhoneUiAction::SnapPhoto,
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("JEPRET FOTO [Klik/C]"),
+                            TextFont {
+                                font_size: 13.5,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.98, 1.0, 0.98)),
+                        ));
+                    });
+
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.09, 0.14, 0.12, 0.92)),
+                        BorderColor(Color::srgba(0.45, 0.65, 0.55, 0.75)),
+                        BorderRadius::all(Val::Px(8.0)),
+                        PhoneUiAction::OpenSms,
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("Chat HP"),
+                            TextFont {
+                                font_size: 13.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.88, 0.96, 0.90)),
+                        ));
+                    });
+
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.18, 0.08, 0.08, 0.92)),
+                        BorderColor(Color::srgba(0.70, 0.35, 0.35, 0.75)),
+                        BorderRadius::all(Val::Px(8.0)),
+                        PhoneUiAction::ClosePhone,
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("Tutup [H]"),
+                            TextFont {
+                                font_size: 13.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.98, 0.88, 0.88)),
+                        ));
+                    });
+                });
+            });
+        });
+
+    // 6. Full-Screen Camera Shutter / SMS Flash
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -294,10 +681,191 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     ));
 }
 
+fn spawn_phone_tab_button(
+    parent: &mut ChildBuilder,
+    label: &'static str,
+    action: PhoneUiAction,
+    is_sms_tab: bool,
+) {
+    let mut entity_cmds = parent.spawn((
+        Button,
+        Node {
+            flex_grow: 1.0,
+            height: Val::Px(34.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.08, 0.14, 0.11, 0.95)),
+        BorderColor(Color::srgba(0.32, 0.58, 0.42, 0.75)),
+        BorderRadius::all(Val::Px(8.0)),
+        action,
+    ));
+    entity_cmds.with_children(|btn| {
+        let mut text_cmds = btn.spawn((
+            Text::new(label),
+            TextFont {
+                font_size: 13.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.90, 0.98, 0.92)),
+        ));
+        if is_sms_tab {
+            text_cmds.insert(PhoneSmsTabText);
+        }
+    });
+}
+
+fn spawn_focus_bracket(
+    parent: &mut ChildBuilder,
+    is_left: bool,
+    is_top: bool,
+    border_color: BorderColor,
+) {
+    let border = UiRect {
+        left: if is_left { Val::Px(3.0) } else { Val::Px(0.0) },
+        right: if !is_left { Val::Px(3.0) } else { Val::Px(0.0) },
+        top: if is_top { Val::Px(3.0) } else { Val::Px(0.0) },
+        bottom: if !is_top { Val::Px(3.0) } else { Val::Px(0.0) },
+    };
+    parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: if is_left {
+                Val::Percent(32.0)
+            } else {
+                Val::Auto
+            },
+            right: if !is_left {
+                Val::Percent(32.0)
+            } else {
+                Val::Auto
+            },
+            top: if is_top {
+                Val::Percent(26.0)
+            } else {
+                Val::Auto
+            },
+            bottom: if !is_top {
+                Val::Percent(28.0)
+            } else {
+                Val::Auto
+            },
+            width: Val::Px(34.0),
+            height: Val::Px(34.0),
+            border,
+            ..default()
+        },
+        border_color,
+        ViewfinderBracket,
+    ));
+}
+
 fn play_phone_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static str) {
     spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn handle_phone_ui_buttons(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
+    mut phase: ResMut<GamePhase>,
+    mut intro_journey: ResMut<IntroJourney>,
+    mut phone: ResMut<PhoneState>,
+    mut mission: ResMut<MissionState>,
+    cam_q: Query<&GlobalTransform, With<crate::player::PlayerCamera>>,
+    genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
+    stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
+    anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
+    interactions: Query<(&Interaction, &PhoneUiAction), Changed<Interaction>>,
+) {
+    for (interaction, action) in &interactions {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        match action {
+            PhoneUiAction::OpenPhone => {
+                if *phase == GamePhase::Playing {
+                    phone.is_open = !phone.is_open;
+                    if phone.is_open && phone.active_tab == PhoneTab::Sms {
+                        phone.unread_messages = 0;
+                    }
+                    phone.dirty_screen = true;
+                }
+            }
+            PhoneUiAction::OpenSms => {
+                phone.is_open = true;
+                phone.active_tab = PhoneTab::Sms;
+                phone.unread_messages = 0;
+                phone.dirty_screen = true;
+            }
+            PhoneUiAction::OpenObjective => {
+                phone.is_open = true;
+                phone.active_tab = PhoneTab::Objective;
+                phone.dirty_screen = true;
+            }
+            PhoneUiAction::OpenCamera => {
+                if *phase == GamePhase::Playing {
+                    phone.is_open = true;
+                    phone.active_tab = PhoneTab::Camera;
+                    phone.dirty_screen = true;
+                }
+            }
+            PhoneUiAction::ClosePhone => {
+                if *phase == GamePhase::IntroSmsCutscene && intro_journey.arrived {
+                    intro_journey.briefing_complete = true;
+                    intro_journey.departure_finished = true;
+                    *phase = GamePhase::Playing;
+                }
+                phone.is_open = false;
+                phone.dirty_screen = true;
+            }
+            PhoneUiAction::ContextAction => {
+                if *phase == GamePhase::IntroSmsCutscene && intro_journey.arrived {
+                    phone.cutscene_timer = 0.0;
+                    if phone.cutscene_step < INTRO_DIALOGUE_LINES.len() {
+                        phone.cutscene_step += 1;
+                        phone.dirty_screen = true;
+                    } else {
+                        intro_journey.briefing_complete = true;
+                        intro_journey.departure_finished = true;
+                        *phase = GamePhase::Playing;
+                        phone.is_open = false;
+                        phone.unread_messages = 0;
+                        phone.dirty_screen = true;
+                        mission.status_hint =
+                            "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
+                                .to_string();
+                    }
+                } else if *phase == GamePhase::Playing {
+                    submit_pending_phone_report(
+                        &mut commands,
+                        &assets,
+                        &mut phone,
+                        &mut mission,
+                    );
+                }
+            }
+            PhoneUiAction::SnapPhoto => {
+                if *phase == GamePhase::Playing && phone.active_tab == PhoneTab::Camera {
+                    try_snap_evidence_photo(
+                        &mut commands,
+                        &assets,
+                        &mut phone,
+                        &mut mission,
+                        &cam_q,
+                        &genset_q,
+                        &stump_q,
+                        &anomaly_q,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update_cutscene_and_phone_input(
     mut commands: Commands,
     assets: Res<GameAssets>,
@@ -309,6 +877,8 @@ fn update_cutscene_and_phone_input(
     mut mission: ResMut<MissionState>,
     cam_q: Query<&GlobalTransform, With<crate::player::PlayerCamera>>,
     genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
+    stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
+    anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
 ) {
     let dt = time.delta_secs();
     let mission_snapshot = MissionUiSnapshot::from(&*mission);
@@ -347,9 +917,10 @@ fn update_cutscene_and_phone_input(
         if phone.typing_elapsed >= phone.typing_duration {
             phone.pending_sms = None;
             phone.typing_active = false;
-            phone.is_open = true;
-            phone.active_tab = PhoneTab::Sms;
             phone.incoming_messages.push(pending_sms.message());
+            if !phone.is_open || phone.active_tab != PhoneTab::Sms {
+                phone.unread_messages = phone.unread_messages.saturating_add(1);
+            }
             phone.dirty_screen = true;
             mission.status_hint = pending_sms.status().to_string();
             match pending_sms {
@@ -376,6 +947,7 @@ fn update_cutscene_and_phone_input(
             intro_journey.departure_finished = true;
             *phase = GamePhase::Playing;
             phone.is_open = false;
+            phone.unread_messages = 0;
             phone.dirty_screen = true;
             mission.status_hint =
                 "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
@@ -388,6 +960,7 @@ fn update_cutscene_and_phone_input(
             phone.cutscene_timer = 0.0;
             phone.active_tab = PhoneTab::Sms;
             phone.is_open = true;
+            phone.unread_messages = 0;
             trigger_incoming_sms(&mut phone);
             play_phone_sfx(&mut commands, &assets, "sms_ringtone");
             mission.status_hint =
@@ -412,6 +985,7 @@ fn update_cutscene_and_phone_input(
                 intro_journey.departure_finished = true;
                 *phase = GamePhase::Playing;
                 phone.is_open = false;
+                phone.unread_messages = 0;
                 phone.dirty_screen = true;
                 mission.status_hint =
                     "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
@@ -450,28 +1024,24 @@ fn update_cutscene_and_phone_input(
     }
 
     if phone.is_open && phone.active_tab == PhoneTab::Camera {
-        let locked = match (cam_q.get_single(), genset_q.get_single()) {
-            (Ok(cam_gt), Ok(gen_gt)) => is_target_framed(
-                cam_gt.translation(),
-                cam_gt.forward().as_vec3(),
-                gen_gt.translation() + Vec3::Y * 0.45,
-            ),
-            _ => false,
-        };
-        if locked != phone.camera_target_locked {
+        let detected = detect_framed_target(&cam_q, &genset_q, &stump_q, &anomaly_q);
+        let locked = detected.is_some();
+        if locked != phone.camera_target_locked || detected != phone.camera_target_kind {
             phone.camera_target_locked = locked;
+            phone.camera_target_kind = detected;
             phone.dirty_screen = true;
         }
     }
 
     if controls.phone_just_pressed {
-        if phone.is_open && phone.active_tab != PhoneTab::Camera {
+        if phone.is_open {
             phone.is_open = false;
         } else {
             phone.is_open = true;
             phone.active_tab = if mission.generator_running && !mission.generator_photographed {
                 PhoneTab::Objective
             } else {
+                phone.unread_messages = 0;
                 PhoneTab::Sms
             };
         }
@@ -487,6 +1057,8 @@ fn update_cutscene_and_phone_input(
                 &mut mission,
                 &cam_q,
                 &genset_q,
+                &stump_q,
+                &anomaly_q,
             );
         } else {
             phone.is_open = true;
@@ -495,25 +1067,34 @@ fn update_cutscene_and_phone_input(
         }
     }
 
-    if phone.is_open && phone.active_tab == PhoneTab::Camera {
-        if controls.mouse_left_just_pressed {
-            try_snap_evidence_photo(
-                &mut commands,
-                &assets,
-                &mut phone,
-                &mut mission,
-                &cam_q,
-                &genset_q,
-            );
-        }
+    if phone.is_open
+        && phone.active_tab == PhoneTab::Camera
+        && (controls.mouse_left_just_pressed || controls.submit_just_pressed)
+    {
+        try_snap_evidence_photo(
+            &mut commands,
+            &assets,
+            &mut phone,
+            &mut mission,
+            &cam_q,
+            &genset_q,
+            &stump_q,
+            &anomaly_q,
+        );
     }
 
-    if phone.is_open
-        && phone.active_tab != PhoneTab::Camera
-        && mission.logging_evidence_found
-        && !mission.logging_evidence_reported
-        && controls.submit_just_pressed
-    {
+    if phone.is_open && phone.active_tab != PhoneTab::Camera && controls.submit_just_pressed {
+        submit_pending_phone_report(&mut commands, &assets, &mut phone, &mut mission);
+    }
+}
+
+fn submit_pending_phone_report(
+    commands: &mut Commands,
+    assets: &GameAssets,
+    phone: &mut PhoneState,
+    mission: &mut MissionState,
+) {
+    if mission.logging_evidence_found && !mission.logging_evidence_reported {
         mission.logging_evidence_reported = true;
         mission.status_hint =
             "Bukti pembalakan liar terkirim ke Pos Pusat. Jalur kabel ke tiga gubuk kini menjadi tugas berikutnya."
@@ -522,23 +1103,52 @@ fn update_cutscene_and_phone_input(
             "Laporan pembalakan liar dan foto tunggul diterima, Bim. Pos Pusat mencatat temuan di Patok Selatan.",
         );
         phone.active_tab = PhoneTab::Sms;
-        phone.dirty_screen = true;
-        trigger_incoming_sms(&mut phone);
-        play_phone_sfx(&mut commands, &assets, "sms_ringtone");
-    } else if phone.is_open
-        && mission.generator_photographed
-        && !mission.report_sent
-        && controls.submit_just_pressed
-    {
+        phone.unread_messages = 0;
+        trigger_incoming_sms(phone);
+        play_phone_sfx(commands, assets, "sms_ringtone");
+    } else if mission.generator_photographed && !mission.report_sent {
         mission.report_sent = true;
         mission.status_hint = "Laporan terkirim. Menunggu balasan Pak Hendra...".to_string();
         phone.active_tab = PhoneTab::Sms;
+        phone.unread_messages = 0;
         phone.typing_active = true;
         phone.typing_elapsed = 0.0;
-        phone.typing_duration = 2.35;
+        phone.typing_duration = 1.8;
         phone.pending_sms = Some(PendingSms::GeneratorAcknowledgement);
         phone.dirty_screen = true;
     }
+}
+
+fn detect_framed_target(
+    cam_q: &Query<&GlobalTransform, With<crate::player::PlayerCamera>>,
+    genset_q: &Query<&GlobalTransform, With<GeneratorInteractable>>,
+    stump_q: &Query<&GlobalTransform, With<LoggingStumpInteractable>>,
+    anomaly_q: &Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
+) -> Option<CameraTargetKind> {
+    let Ok(cam_gt) = cam_q.get_single() else {
+        return None;
+    };
+    let cam_pos = cam_gt.translation();
+    let cam_fwd = cam_gt.forward().as_vec3();
+
+    if let Ok(gen_gt) = genset_q.get_single() {
+        if is_target_framed(cam_pos, cam_fwd, gen_gt.translation() + Vec3::Y * 0.45) {
+            return Some(CameraTargetKind::Generator);
+        }
+    }
+    if let Ok(stump_gt) = stump_q.get_single() {
+        if is_target_framed_range(cam_pos, cam_fwd, stump_gt.translation() + Vec3::Y * 0.25, 6.0) {
+            return Some(CameraTargetKind::LoggingStump);
+        }
+    }
+    for (anom_gt, vis) in anomaly_q {
+        if *vis == Visibility::Visible
+            && is_target_framed_range(cam_pos, cam_fwd, anom_gt.translation() + Vec3::Y * 1.1, 22.0)
+        {
+            return Some(CameraTargetKind::NightAnomaly);
+        }
+    }
+    None
 }
 
 fn drain_battery(battery: &mut f32, elapsed: f32, screen_active: bool, active_tab: PhoneTab) {
@@ -565,6 +1175,7 @@ fn typing_dots(elapsed: f32) -> &'static str {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_snap_evidence_photo(
     commands: &mut Commands,
     assets: &GameAssets,
@@ -572,42 +1183,102 @@ fn try_snap_evidence_photo(
     mission: &mut MissionState,
     cam_q: &Query<&GlobalTransform, With<crate::player::PlayerCamera>>,
     genset_q: &Query<&GlobalTransform, With<GeneratorInteractable>>,
+    stump_q: &Query<&GlobalTransform, With<LoggingStumpInteractable>>,
+    anomaly_q: &Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
 ) {
-    let locked = match (cam_q.get_single(), genset_q.get_single()) {
-        (Ok(cam_gt), Ok(gen_gt)) => is_target_framed(
-            cam_gt.translation(),
-            cam_gt.forward().as_vec3(),
-            gen_gt.translation() + Vec3::Y * 0.45,
-        ),
-        _ => false,
-    };
-    if !locked {
+    let Some(target) = detect_framed_target(cam_q, genset_q, stump_q, anomaly_q) else {
         phone.camera_target_locked = false;
+        phone.camera_target_kind = None;
         phone.dirty_screen = true;
         mission.status_hint =
-            "Arahkan kamera HP tepat ke arah genset di halaman belakang.".to_string();
+            "Arahkan kamera HP ke Genset, Tunggul Patok 3, atau Anomali Malam.".to_string();
         return;
-    }
+    };
+
     phone.camera_target_locked = true;
-    if !mission.generator_running {
-        mission.status_hint =
-            "Genset masih mati! Tekan [E] pada genset untuk menyalakannya dulu sebelum difoto."
-                .to_string();
-        return;
+    phone.camera_target_kind = Some(target);
+
+    match target {
+        CameraTargetKind::Generator => {
+            if !mission.generator_running {
+                mission.status_hint =
+                    "Genset masih mati! Tekan [E] pada genset untuk menyalakannya dulu."
+                        .to_string();
+                return;
+            }
+            play_phone_sfx(commands, assets, "camera_shutter");
+            phone.camera_flash_timer = 0.14;
+            mission.generator_photographed = true;
+            if !mission.report_sent {
+                mission.report_sent = true;
+                phone.active_tab = PhoneTab::Sms;
+                phone.unread_messages = 0;
+                phone.typing_active = true;
+                phone.typing_elapsed = 0.0;
+                phone.typing_duration = 1.8;
+                phone.pending_sms = Some(PendingSms::GeneratorAcknowledgement);
+                mission.status_hint =
+                    "Foto genset menyala terkirim otomatis ke chat Pak Hendra!".to_string();
+            } else {
+                mission.status_hint = "Foto genset berhasil disimpan.".to_string();
+            }
+        }
+        CameraTargetKind::LoggingStump => {
+            play_phone_sfx(commands, assets, "camera_shutter");
+            phone.camera_flash_timer = 0.14;
+            mission.logging_evidence_found = true;
+            if !mission.logging_evidence_reported {
+                mission.logging_evidence_reported = true;
+                phone.incoming_messages.push(
+                    "Foto bukti tunggul Patok 3 diterima, Bim. Pos Pusat mencatat temuan pembalakan liar.",
+                );
+                phone.active_tab = PhoneTab::Sms;
+                phone.unread_messages = 0;
+                trigger_incoming_sms(phone);
+                play_phone_sfx(commands, assets, "sms_ringtone");
+                mission.status_hint =
+                    "Foto tunggul Patok 3 terkirim otomatis ke chat Pak Hendra!".to_string();
+            } else {
+                mission.status_hint = "Foto tunggul Patok 3 tersimpan.".to_string();
+            }
+        }
+        CameraTargetKind::NightAnomaly => {
+            play_phone_sfx(commands, assets, "camera_shutter");
+            phone.camera_flash_timer = 0.14;
+            if !mission.night_anomaly_photographed {
+                mission.night_anomaly_photographed = true;
+                phone.incoming_messages.push(
+                    "Foto anomali malam diterima, Bim. Jangan dekati sosok itu dan tetap waspada!",
+                );
+                phone.active_tab = PhoneTab::Sms;
+                phone.unread_messages = 0;
+                trigger_incoming_sms(phone);
+                play_phone_sfx(commands, assets, "sms_ringtone");
+                mission.status_hint =
+                    "Foto anomali malam terkirim otomatis ke chat Pak Hendra!".to_string();
+            } else {
+                mission.status_hint = "Foto anomali malam tersimpan.".to_string();
+            }
+        }
     }
-    play_phone_sfx(commands, assets, "camera_shutter");
-    phone.camera_flash_timer = 0.14;
-    mission.generator_photographed = true;
-    mission.status_hint =
-        "Foto bukti genset menyala tersimpan! Tekan [Enter] untuk kirim laporan ke Pak Hendra."
-            .to_string();
     phone.dirty_screen = true;
 }
 
 fn is_target_framed(camera_position: Vec3, camera_forward: Vec3, target_position: Vec3) -> bool {
+    is_target_framed_range(camera_position, camera_forward, target_position, 4.5)
+}
+
+fn is_target_framed_range(
+    camera_position: Vec3,
+    camera_forward: Vec3,
+    target_position: Vec3,
+    max_distance: f32,
+) -> bool {
     let to_target = target_position - camera_position;
     let distance = to_target.length();
-    distance > 0.1 && distance < 4.5 && to_target.normalize().dot(camera_forward.normalize()) > 0.88
+    distance > 0.1
+        && distance < max_distance
+        && to_target.normalize_or_zero().dot(camera_forward.normalize_or_zero()) > 0.86
 }
 
 fn render_3d_phone_screen_texture(
@@ -633,13 +1304,16 @@ fn render_3d_phone_screen_texture(
     for y in 0..h {
         for x in 0..w {
             let idx = (y * w + x) * 4;
-            let is_status_bar = y < 34;
-            let (r, g, b) = if is_status_bar {
-                (14, 34, 24)
-            } else if phone.active_tab == PhoneTab::Camera {
-                (18, 24, 22)
+            let (r, g, b) = if y < 34 {
+                (14, 24, 18)
+            } else if y > h - 50 {
+                (12, 20, 15)
             } else {
-                (10, 18, 15)
+                match phone.active_tab {
+                    PhoneTab::Sms => (10, 22, 16),
+                    PhoneTab::Objective => (14, 24, 20),
+                    PhoneTab::Camera => (6, 12, 10),
+                }
             };
             data[idx] = r;
             data[idx + 1] = g;
@@ -707,53 +1381,22 @@ fn render_3d_phone_screen_texture(
                 fill_rect(data, w, h, 20, y0, 20, 20, box_col);
                 fill_rect(data, w, h, 50, y0 + 5, 176, 8, [160, 210, 175]);
             }
-            for index in 0..3 {
-                let powered = mission.powered_huts[index];
-                fill_rect(
-                    data,
-                    w,
-                    h,
-                    24 + index * 36,
-                    402,
-                    24,
-                    12,
-                    if powered {
-                        [65, 225, 115]
-                    } else {
-                        [65, 82, 70]
-                    },
-                );
-            }
         }
         PhoneTab::Camera => {
-            let frame_col = if phone.camera_flash_timer > 0.0 {
-                [235, 255, 238]
-            } else if phone.camera_target_locked && mission.generator_running {
-                [70, 245, 120]
-            } else if phone.camera_target_locked {
-                [240, 195, 65]
+            let bracket = if phone.camera_target_locked {
+                [85, 245, 130]
             } else {
-                [180, 195, 185]
+                [215, 230, 215]
             };
-            for corner_x in [22, 218] {
-                let edge_x = if corner_x == 22 {
-                    corner_x
-                } else {
-                    corner_x + 12
-                };
-                fill_rect(data, w, h, edge_x, 56, 18, 3, frame_col);
-                fill_rect(data, w, h, edge_x, 337, 18, 3, frame_col);
-            }
-            for corner_y in [56, 322] {
-                fill_rect(data, w, h, 22, corner_y, 3, 18, frame_col);
-                fill_rect(data, w, h, 227, corner_y, 3, 18, frame_col);
-            }
-            fill_rect(data, w, h, 122, 184, 12, 2, frame_col);
-            fill_rect(data, w, h, 127, 179, 2, 12, frame_col);
-            fill_rect(data, w, h, 27, 38, 6, 6, [235, 65, 58]);
-            fill_rect(data, w, h, 37, 39, 34, 4, [215, 225, 215]);
-            fill_rect(data, w, h, 191, 38, 28, 4, [195, 220, 205]);
-            fill_rect(data, w, h, 108, 366, 40, 40, [225, 235, 228]);
+            fill_rect(data, w, h, 26, 70, 24, 4, bracket);
+            fill_rect(data, w, h, 26, 70, 4, 24, bracket);
+            fill_rect(data, w, h, 206, 70, 24, 4, bracket);
+            fill_rect(data, w, h, 226, 70, 4, 24, bracket);
+            fill_rect(data, w, h, 26, 326, 24, 4, bracket);
+            fill_rect(data, w, h, 26, 306, 4, 24, bracket);
+            fill_rect(data, w, h, 206, 326, 24, 4, bracket);
+            fill_rect(data, w, h, 226, 306, 4, 24, bracket);
+            fill_rect(data, w, h, 24, 44, 10, 10, [235, 55, 55]);
         }
     }
 
@@ -768,29 +1411,37 @@ fn fill_rect(
     y0: usize,
     rw: usize,
     rh: usize,
-    rgb: [u8; 3],
+    color: [u8; 3],
 ) {
     for y in y0..(y0 + rh).min(h) {
         for x in x0..(x0 + rw).min(w) {
             let idx = (y * w + x) * 4;
-            data[idx] = rgb[0];
-            data[idx + 1] = rgb[1];
-            data[idx + 2] = rgb[2];
+            data[idx] = color[0];
+            data[idx + 1] = color[1];
+            data[idx + 2] = color[2];
             data[idx + 3] = 255;
         }
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_hud_overlay(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
     mut top_q: Query<
         &mut Text,
         (
             With<HudTopBarText>,
-            Without<HudPhoneReaderText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -798,29 +1449,168 @@ fn sync_hud_overlay(
         (&mut Node, &mut Visibility),
         (
             With<HudTopBarPanel>,
-            Without<HudPhoneReaderPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut panel_q: Query<
-        (&mut Visibility, &mut Node),
+    mut badge_btn_q: Query<
+        (&mut Visibility, &mut BackgroundColor, &mut BorderColor),
         (
-            With<HudPhoneReaderPanel>,
+            With<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut reader_q: Query<
+    mut badge_text_q: Query<
         &mut Text,
         (
-            With<HudPhoneReaderText>,
+            With<HudPhoneBadgeText>,
             Without<HudTopBarText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut phone_root_q: Query<
+        &mut Visibility,
+        (
+            With<PhoneScreenRoot>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    mut phone_status_q: Query<
+        &mut Text,
+        (
+            With<PhoneStatusText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut phone_body_q: Query<
+        &mut Text,
+        (
+            With<PhoneBodyText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut sms_tab_q: Query<
+        &mut Text,
+        (
+            With<PhoneSmsTabText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut action_btn_q: Query<
+        &mut Visibility,
+        (
+            With<PhoneActionButton>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    mut action_text_q: Query<
+        &mut Text,
+        (
+            With<PhoneActionButtonText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut viewfinder_root_q: Query<
+        &mut Visibility,
+        (
+            With<CameraViewfinderRoot>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    mut bracket_q: Query<&mut BorderColor, (With<ViewfinderBracket>, Without<HudPhoneBadgeButton>)>,
+    mut vf_meta_q: Query<
+        &mut Text,
+        (
+            With<ViewfinderMetaText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut vf_status_q: Query<
+        &mut Text,
+        (
+            With<ViewfinderStatusText>,
+            Without<HudTopBarText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -829,7 +1619,10 @@ fn sync_hud_overlay(
         (
             With<HudCrosshair>,
             Without<HudTopBarPanel>,
-            Without<HudPhoneReaderPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
@@ -839,8 +1632,11 @@ fn sync_hud_overlay(
         (&mut BackgroundColor, &mut Visibility),
         (
             With<HudScreenFlash>,
-            Without<HudPhoneReaderPanel>,
+            Without<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
             Without<HudCrosshair>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
@@ -866,53 +1662,25 @@ fn sync_hud_overlay(
         let phase_tag = match *phase {
             GamePhase::MainMenu => "MENU UTAMA",
             GamePhase::IntroSmsCutscene => "SERAH TERIMA",
-            GamePhase::Playing => "PATROLI MALAM",
+            GamePhase::Playing => {
+                if mission.is_daytime {
+                    "SHIFT SIANG"
+                } else {
+                    "PATROLI MALAM"
+                }
+            }
             GamePhase::ChapterComplete => "CHAPTER 1 SELESAI",
         };
-        let cable_progress = if mission.generator_reply_received
-            || mission.powered_hut_count() > 0
-            || mission.final_return_sms_received
-        {
-            format!(
-                "\nGubuk menyala: {}/3 | Arah: {}",
-                mission.powered_hut_count(),
-                mission.next_hut_direction()
-            )
-        } else {
-            String::new()
-        };
         let objective = mission.objective();
-        let boundary_progress = if objective == ChapterObjective::PatrolBoundaries
-            || mission.boundary_posts_inspected_count() > 0
-        {
-            format!(
-                "\nPatok batas: {}/4 | Arah berikutnya: {}",
-                mission.boundary_posts_inspected_count(),
-                mission.next_boundary_direction()
-            )
-        } else {
-            String::new()
-        };
         top_text.0 = format!(
-            "[{}] {}\nObjektif {}/5: {}{}{}\nSinyal: {}/2 | Baterai: {}%{}{}",
+            "[{}] {}\nObjektif {}/5: {}\n{}",
             phase_tag,
             mission.status_hint,
             objective.index(),
             objective.title(),
-            cable_progress,
-            boundary_progress,
-            phone.signal_bars,
-            battery_percent,
-            battery_warning,
-            typing_notice
+            CONTROL_HINT
         );
-        top_text.0.push_str(&format!("\n{}", CONTROL_HINT));
     }
-
-    let show_reader = *phase != GamePhase::MainMenu
-        && (*phase == GamePhase::IntroSmsCutscene
-            || *phase == GamePhase::ChapterComplete
-            || phone.is_open);
 
     let elapsed = (0.32 - phone.sms_effect_timer).max(0.0);
     let shake_strength = if phone.sms_effect_timer > 0.0 {
@@ -933,22 +1701,241 @@ fn sync_hud_overlay(
         };
     }
 
-    if let Ok(mut visibility) = crosshair_q.get_single_mut() {
-        *visibility = if *phase == GamePhase::MainMenu {
-            Visibility::Hidden
-        } else {
+    // Badge notification pill
+    if let Ok((mut vis, mut bg, mut border)) = badge_btn_q.get_single_mut() {
+        *vis = if *phase == GamePhase::Playing && !phone.is_open {
             Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if phone.unread_messages > 0 {
+            *bg = BackgroundColor(Color::srgba(0.14, 0.42, 0.24, 0.94));
+            *border = BorderColor(Color::srgba(0.45, 0.96, 0.62, 0.95));
+        } else {
+            *bg = BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.84));
+            *border = BorderColor(Color::srgba(0.32, 0.68, 0.45, 0.80));
+        }
+    }
+    if let Ok(mut badge_txt) = badge_text_q.get_single_mut() {
+        badge_txt.0 = if phone.unread_messages > 0 {
+            format!("PESAN BARU ({}) [H]", phone.unread_messages)
+        } else {
+            "HP BIMA [H]".to_string()
         };
     }
 
-    if let Ok((mut vis, mut node)) = panel_q.get_single_mut() {
-        *vis = if show_reader {
+    let show_camera_vf =
+        *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
+    let show_phone_screen = *phase != GamePhase::MainMenu
+        && !show_camera_vf
+        && ((*phase == GamePhase::IntroSmsCutscene && intro_journey.arrived)
+            || *phase == GamePhase::ChapterComplete
+            || phone.is_open);
+
+    if let Ok(mut vis) = crosshair_q.get_single_mut() {
+        *vis = if *phase == GamePhase::Playing && !show_phone_screen {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
-        node.right = Val::Px(24.0 - shake_x);
-        node.bottom = Val::Px(24.0 + shake_y);
+    }
+
+    if let Ok(mut vis) = phone_root_q.get_single_mut() {
+        *vis = if show_phone_screen {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    if let Ok(mut vis) = viewfinder_root_q.get_single_mut() {
+        *vis = if show_camera_vf {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    if show_camera_vf {
+        let bracket_col = if phone.camera_target_locked {
+            Color::srgba(0.25, 0.95, 0.45, 0.95)
+        } else {
+            Color::srgba(0.92, 0.96, 0.92, 0.85)
+        };
+        for mut b_col in &mut bracket_q {
+            *b_col = BorderColor(bracket_col);
+        }
+        if let Ok(mut meta_txt) = vf_meta_q.get_single_mut() {
+            let pos = player_q
+                .get_single()
+                .map_or(Vec3::ZERO, |tf| tf.translation);
+            let flash_str = if phone.camera_flash_timer > 0.0 {
+                "AKTIF"
+            } else {
+                "AUTO"
+            };
+            meta_txt.0 = format!(
+                "{} | X: {:.1}  Z: {:.1} | FLASH: {}",
+                mission.chapter_time_label(),
+                pos.x,
+                pos.z,
+                flash_str
+            );
+        }
+        if let Ok(mut status_txt) = vf_status_q.get_single_mut() {
+            status_txt.0 = match phone.camera_target_kind {
+                Some(CameraTargetKind::Generator) => {
+                    if !mission.generator_running {
+                        "TERKUNCI: GENSET (Mati — nyalakan dulu dengan [E])".to_string()
+                    } else {
+                        "TERKUNCI: GENSET MENYALA — Tekan Jepret Foto!".to_string()
+                    }
+                }
+                Some(CameraTargetKind::LoggingStump) => {
+                    "TERKUNCI: TUNGGUL PEMBALAKAN PATOK 3 — Tekan Jepret Foto!".to_string()
+                }
+                Some(CameraTargetKind::NightAnomaly) => {
+                    "TERKUNCI: ANOMALI MALAM — Tekan Jepret Foto!".to_string()
+                }
+                None => {
+                    "Arahkan bidikan ke Genset, Tunggul Patok 3, atau Anomali Malam.".to_string()
+                }
+            };
+        }
+    }
+
+    if show_phone_screen {
+        if let Ok(mut status_txt) = phone_status_q.get_single_mut() {
+            status_txt.0 = format!(
+                "{} | SEKTOR IV | Sinyal {}/2 | Baterai {}%",
+                mission.chapter_time_label(),
+                phone.signal_bars,
+                battery_percent
+            );
+        }
+        if let Ok(mut sms_tab_txt) = sms_tab_q.get_single_mut() {
+            sms_tab_txt.0 = if phone.unread_messages > 0 {
+                format!("Pesan ({})", phone.unread_messages)
+            } else {
+                "Pesan".to_string()
+            };
+        }
+
+        let mut show_action = false;
+        let mut action_label = String::new();
+
+        if let Ok(mut body_txt) = phone_body_q.get_single_mut() {
+            if *phase == GamePhase::IntroSmsCutscene {
+                let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
+                let mut msg = String::from(
+                    "CHAT PAK HENDRA — SERAH TERIMA POS\n----------------------------------------\n",
+                );
+                for (i, line) in INTRO_DIALOGUE_LINES.iter().take(count).enumerate() {
+                    if i > 0 {
+                        msg.push('\n');
+                    }
+                    msg.push_str("Pak Hendra: \"");
+                    msg.push_str(line);
+                    msg.push_str("\"\n");
+                }
+                show_action = true;
+                action_label = if count < INTRO_DIALOGUE_LINES.len() {
+                    "Lanjut Pesan [Enter]".to_string()
+                } else {
+                    "Mulai Tugas Jaga [Enter]".to_string()
+                };
+                body_txt.0 = msg;
+            } else if *phase == GamePhase::ChapterComplete {
+                body_txt.0 = "CHAT PAK HENDRA — SHIFT MALAM SELESAI\n----------------------------------------\n[3/3 GUBUK MENYALA | ARSIP DIPERIKSA | JENDELA DAPUR DIPERIKSA]\n\nPak Hendra: \"Terima kasih, Bima. Tetap di dalam pos sampai regu pagi tiba.\"\n\n=== CHAPTER 1 SELESAI ===".to_string();
+            } else {
+                body_txt.0 = match phone.active_tab {
+                    PhoneTab::Sms => {
+                        let mut msg = String::from(
+                            "CHAT PAK HENDRA\n----------------------------------------\n",
+                        );
+                        for line in &INTRO_DIALOGUE_LINES {
+                            msg.push_str("Pak Hendra: ");
+                            msg.push_str(line);
+                            msg.push('\n');
+                        }
+                        if mission.generator_photographed || mission.report_sent {
+                            msg.push_str("\nBima: [Foto] Genset menyala sudah dikirim, Pak.\n");
+                        }
+                        if mission.logging_evidence_reported {
+                            msg.push_str(
+                                "\nBima: [Foto] Bukti tunggul pembalakan Patok 3 sudah dikirim, Pak.\n",
+                            );
+                        }
+                        if mission.night_anomaly_photographed {
+                            msg.push_str(
+                                "\nBima: [Foto] Sosok anomali malam di sekitar pos tertangkap kamera!\n",
+                            );
+                        }
+                        for reply in &phone.incoming_messages {
+                            msg.push_str("\nPak Hendra: \"");
+                            msg.push_str(reply);
+                            msg.push_str("\"\n");
+                        }
+                        if phone.typing_active {
+                            msg.push_str(&typing_notice);
+                        }
+                        if !battery_warning.is_empty() {
+                            msg.push_str(battery_warning);
+                        }
+                        if (mission.logging_evidence_found && !mission.logging_evidence_reported)
+                            || (mission.generator_photographed && !mission.report_sent)
+                        {
+                            show_action = true;
+                            action_label = "Kirim Konfirmasi Tugas [Enter]".to_string();
+                        }
+                        msg
+                    }
+                    PhoneTab::Objective => format!(
+                        "TUGAS SHIFT MALAM — SEKTOR IV\n----------------------------------------\n[{}] 1. Pulihkan listrik pos (Genset, Saklar, HT, Foto)\n\n[{}] 2. Patroli batas hutan (Patok {}/4 | Arah: {})\n    Foto tunggul Patok 3 lewat tab Kamera\n\n[{}] 3. Sambungkan kabel cadangan (Gubuk {}/3 | Arah: {})\n\n[{}] 4. Investigasi ruang arsip ({} Log | {} Kaset | {} Catatan)\n\n[{}] 5. Periksa jendela dapur setelah tiga ketukan",
+                        if mission.objective() != ChapterObjective::RestorePower {
+                            "x"
+                        } else {
+                            " "
+                        },
+                        if mission.boundary_patrol_complete() {
+                            "x"
+                        } else {
+                            " "
+                        },
+                        mission.boundary_posts_inspected_count(),
+                        mission.next_boundary_direction(),
+                        if mission.powered_hut_count() == 3 && mission.final_return_sms_received {
+                            "x"
+                        } else {
+                            " "
+                        },
+                        mission.powered_hut_count(),
+                        mission.next_hut_direction(),
+                        if mission.returned_to_post && mission.archive_investigation_complete() {
+                            "x"
+                        } else {
+                            " "
+                        },
+                        if mission.inspected_logbook { "x" } else { " " },
+                        if mission.archive_tape_played { "x" } else { " " },
+                        if mission.warning_note_read { "x" } else { " " },
+                        if mission.kitchen_window_checked { "x" } else { " " },
+                    ),
+                    PhoneTab::Camera => String::new(),
+                };
+            }
+        }
+
+        if let Ok(mut btn_vis) = action_btn_q.get_single_mut() {
+            *btn_vis = if show_action {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if let Ok(mut btn_txt) = action_text_q.get_single_mut() {
+            btn_txt.0 = action_label;
+        }
     }
 
     let sms_flash = (phone.sms_effect_timer / 0.32).clamp(0.0, 1.0) * 0.09;
@@ -961,213 +1948,6 @@ fn sync_hud_overlay(
         } else {
             Visibility::Hidden
         };
-    }
-
-    if !show_reader {
-        return;
-    }
-
-    if let Ok(mut body_text) = reader_q.get_single_mut() {
-        if *phase == GamePhase::IntroSmsCutscene {
-            let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
-            let mut msg = String::from(
-                "NOTIFIKASI PESAN MASUK — PAK HENDRA (SERAH TERIMA POS)
-----------------------------------------
-",
-            );
-            if !intro_journey.arrived {
-                msg.push_str("[Bima sedang berjalan menyusuri jalan tanah menuju teras Pos Sektor IV...]");
-            } else if intro_journey.briefing_complete {
-                msg.push_str("[Serah terima pos selesai. Memulai tugas jaga malam...]");
-            } else if let Some(line) = count
-                .checked_sub(1)
-                .and_then(|index| INTRO_DIALOGUE_LINES.get(index))
-            {
-                msg.push_str("SMS Masuk — Pak Hendra:\n\"");
-                msg.push_str(line);
-                msg.push_str("\"\n\n[ENTER / SPASI / tombol interaksi: lanjut]");
-            } else {
-                msg.push_str("[Membuka pesan masuk dari Pak Hendra...]");
-            }
-            append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
-            body_text.0 = msg;
-            return;
-        }
-
-        if *phase == GamePhase::ChapterComplete {
-            let mut msg = "HP BIMA — SHIFT MALAM SELESAI
-----------------------------------------
-[3/3 GUBUK MENYALA | ARSIP DIPERIKSA | JENDELA DAPUR DIPERIKSA]
-
-Pak Hendra: \"Terima kasih, Bima. Tetap di dalam pos sampai regu pagi tiba.\"
-
-=== CHAPTER 1 SELESAI ==="
-                .to_string();
-            append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
-            body_text.0 = msg;
-            return;
-        }
-
-        body_text.0 = match phone.active_tab {
-            PhoneTab::Sms => {
-                let mut msg = String::from(
-                    "HP BIMA — SMS PAK HENDRA  ([H] Tutup | [C] Kamera)
-----------------------------------------
-",
-                );
-                for line in &INTRO_DIALOGUE_LINES {
-                    msg.push_str(line);
-                    msg.push('\n');
-                }
-                if mission.report_sent {
-                    msg.push_str("\nBima: Foto genset sudah saya kirim, Pak.\n");
-                }
-                for reply in &phone.incoming_messages {
-                    msg.push_str("\nPak Hendra: \"");
-                    msg.push_str(reply);
-                    msg.push_str("\"\n");
-                }
-                if phone.typing_active {
-                    msg.push_str("\nPak Hendra sedang mengetik");
-                    msg.push_str(typing_dots(phone.typing_elapsed));
-                    msg.push('\n');
-                }
-                append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
-                msg
-            }
-            PhoneTab::Objective => {
-                let mut msg = format!(
-                    "HP BIMA — CHAPTER 1: SERAH TERIMA
-----------------------------------------
-[{}] 1. Pulihkan listrik pos
-Genset, saklar, Radio HT, foto dan laporan.
-
-[{}] 2. Patroli batas hutan
-Patok: {}/4 | Arah: {}
-Laporkan bukti Patok Selatan lewat HP.
-
-[{}] 3. Sambungkan kabel cadangan
-Gubuk: {}/3 | Arah: {}
-
-[{}] 4. Investigasi arsip
-{} Buku Log | {} Kaset | {} Catatan
-
-[{}] 5. Periksa jendela dapur
-Lakukan setelah tiga ketukan.
-
-[H] Tutup HP | [C] Buka Kamera",
-                    if mission.objective() != ChapterObjective::RestorePower {
-                        "x"
-                    } else {
-                        " "
-                    },
-                    if mission.boundary_patrol_complete() {
-                        "x"
-                    } else {
-                        " "
-                    },
-                    mission.boundary_posts_inspected_count(),
-                    mission.next_boundary_direction(),
-                    if mission.powered_hut_count() == 3 && mission.final_return_sms_received {
-                        "x"
-                    } else {
-                        " "
-                    },
-                    mission.powered_hut_count(),
-                    mission.next_hut_direction(),
-                    if mission.returned_to_post && mission.archive_investigation_complete() {
-                        "x"
-                    } else {
-                        " "
-                    },
-                    if mission.inspected_logbook { "x" } else { " " },
-                    if mission.archive_tape_played {
-                        "x"
-                    } else {
-                        " "
-                    },
-                    if mission.warning_note_read { "x" } else { " " },
-                    if mission.kitchen_window_checked {
-                        "x"
-                    } else {
-                        " "
-                    },
-                );
-                append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
-                msg
-            }
-            PhoneTab::Camera => {
-                let target_status = if !phone.camera_target_locked {
-                    "Mencari objek... Arahkan ke GENSET."
-                } else if !mission.generator_running {
-                    "GENSET TERDETEKSI — Status: MATI (Nyalakan dulu pakai [E]!)"
-                } else if !mission.generator_photographed {
-                    "GENSET TERDETEKSI — Status: MENYALA (Tekan [C] / Klik untuk Foto!)"
-                } else {
-                    "FOTO TERSIMPAN — Tekan [Enter] untuk kirim ke Pak Hendra!"
-                };
-                let flash_status = if phone.camera_flash_timer > 0.0 {
-                    "FLASH: DISPARANDO"
-                } else {
-                    "FLASH: AUTO"
-                };
-                format!(
-                    "HP BIMA — KAMERA BUKTI LAPANGAN
-----------------------------------------
-{} | REC [ON] | {}
-Status Bidikan: {}
-
-[C] / Klik Kiri: Jepret Foto | [Enter]: Kirim | [H]: Tutup
-{}{}",
-                    mission.chapter_time_label(),
-                    flash_status,
-                    target_status,
-                    battery_warning,
-                    typing_notice
-                )
-            }
-        };
-    }
-}
-
-fn append_phone_status(
-    msg: &mut String,
-    phone: &PhoneState,
-    mission: &MissionState,
-    battery_percent: u8,
-    warning: &str,
-) {
-    msg.push_str(&format!(
-        "\n\n{} | Sinyal: {}/2 bar | Baterai: {}%{}",
-        mission.chapter_time_label(),
-        phone.signal_bars,
-        battery_percent,
-        warning
-    ));
-    if phone.active_tab != PhoneTab::Objective {
-        msg.push_str(&format!(
-            "\nObjektif {}/5: {}",
-            mission.objective().index(),
-            mission.objective().title()
-        ));
-        if mission.objective() == ChapterObjective::PatrolBoundaries
-            || mission.boundary_posts_inspected_count() > 0
-        {
-            msg.push_str(&format!(
-                "\nPatok: {}/4 | Arah: {}",
-                mission.boundary_posts_inspected_count(),
-                mission.next_boundary_direction()
-            ));
-        }
-    }
-    if phone.active_tab != PhoneTab::Objective
-        && (mission.generator_reply_received || mission.powered_hut_count() > 0)
-    {
-        msg.push_str(&format!(
-            "\nGubuk menyala: {}/3 | Arah: {}",
-            mission.powered_hut_count(),
-            mission.next_hut_direction()
-        ));
     }
 }
 
@@ -1389,11 +2169,6 @@ mod tests {
             origin,
             Vec3::Z,
             Vec3::new(0.0, 0.0, -3.0)
-        ));
-        assert!(!is_target_framed(
-            origin,
-            -Vec3::Z,
-            Vec3::new(0.0, 0.0, -5.0)
         ));
     }
 

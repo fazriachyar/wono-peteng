@@ -3,7 +3,7 @@ use crate::audio::spawn_audio;
 use crate::meshes::{
     build_bima_hand_mesh, build_bima_sleeve_mesh, build_flashlight_body_mesh, terrain_height_at,
 };
-use crate::phone_system::PhoneState;
+use crate::phone_system::{PhoneState, PhoneTab};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
     ArchiveTapeInteractable, BedInteractable, BoundaryPost, CabinInteriorLight,
@@ -545,7 +545,8 @@ fn sync_mobile_controls(
         (With<MobileJoystickVisual>, Without<MobileActionButton>),
     >,
 ) {
-    let active = *phase == GamePhase::Playing && !phone.is_open;
+    let in_camera_mode = *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
+    let active = *phase == GamePhase::Playing && (!phone.is_open || in_camera_mode);
     for (button, mut visibility) in &mut action_q {
         *visibility = if matches!(button.0, MobileAction::Phone) {
             if *phase == GamePhase::Playing {
@@ -553,7 +554,9 @@ fn sync_mobile_controls(
             } else {
                 Visibility::Hidden
             }
-        } else if active {
+        } else if matches!(button.0, MobileAction::Camera) && in_camera_mode {
+            Visibility::Visible
+        } else if active && !in_camera_mode {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -774,7 +777,8 @@ fn manage_cursor_lock(
         return;
     };
 
-    let should_unlock = *phase != GamePhase::Playing || phone.is_open;
+    let should_unlock =
+        *phase != GamePhase::Playing || (phone.is_open && phone.active_tab != PhoneTab::Camera);
     if should_unlock {
         window.cursor_options.grab_mode = CursorGrabMode::None;
         window.cursor_options.visible = true;
@@ -809,9 +813,16 @@ fn player_look_and_move(
         return;
     };
 
-    let can_control = *phase == GamePhase::Playing && !phone.is_open;
+    let can_control =
+        *phase == GamePhase::Playing && (!phone.is_open || phone.active_tab == PhoneTab::Camera);
     let focus_active = horror_focus.is_active();
-    let focus_zoom_target = if focus_active { 1.0 } else { 0.0 };
+    let focus_zoom_target = if focus_active {
+        1.0
+    } else if phone.is_open && phone.active_tab != PhoneTab::Camera {
+        0.72
+    } else {
+        0.0
+    };
     let zoom_blend = (1.0 - (-4.2 * dt).exp()).clamp(0.0, 1.0);
     camera.focus_zoom += (focus_zoom_target - camera.focus_zoom) * zoom_blend;
     let intro_walk_active = *phase == GamePhase::IntroSmsCutscene && !intro_journey.arrived;
@@ -1243,18 +1254,27 @@ fn animate_bima_body_and_hands(
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.get_single_mut() {
         let want_raised = *phase != GamePhase::MainMenu && phone.is_open;
+        let in_camera_mode = phone.is_open && phone.active_tab == PhoneTab::Camera;
         let target_alpha = if want_raised { 1.0 } else { 0.0 };
-        l_arm.raise_alpha += (target_alpha - l_arm.raise_alpha) * (dt * 8.5).min(1.0);
+        l_arm.raise_alpha += (target_alpha - l_arm.raise_alpha) * (dt * 9.5).min(1.0);
 
         let lowered_pos = Vec3::new(-0.28 + bob_x, -0.46 + bob_y, -0.22);
         let lowered_rot = Quat::from_euler(EulerRot::YXZ, 0.25, -0.45, 0.15);
 
-        let raised_pos = Vec3::new(
-            -0.11 + bob_x * 0.4 + player.sway_offset.x * 0.6,
-            -0.085 + bob_y * 0.4 + player.sway_offset.y * 0.6,
-            -0.265,
-        );
-        let raised_rot = Quat::from_euler(EulerRot::YXZ, -0.14, 1.24, 0.06);
+        let raised_pos = if in_camera_mode {
+            Vec3::new(-0.18 + bob_x * 0.3, -0.22 + bob_y * 0.3, -0.28)
+        } else {
+            Vec3::new(
+                -0.08 + bob_x * 0.3 + player.sway_offset.x * 0.4,
+                -0.055 + bob_y * 0.3 + player.sway_offset.y * 0.4,
+                -0.22,
+            )
+        };
+        let raised_rot = if in_camera_mode {
+            Quat::from_euler(EulerRot::YXZ, 0.0, 0.85, 0.04)
+        } else {
+            Quat::from_euler(EulerRot::YXZ, -0.10, 1.28, 0.04)
+        };
 
         l_tf.translation = lowered_pos.lerp(raised_pos, l_arm.raise_alpha);
         l_tf.rotation = lowered_rot.slerp(raised_rot, l_arm.raise_alpha);

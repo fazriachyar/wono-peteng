@@ -148,6 +148,12 @@ pub struct BedInteractable;
 pub struct SavePointInteractable;
 
 #[derive(Component)]
+pub struct LoggingStumpInteractable;
+
+#[derive(Component)]
+pub struct NightAnomalyTarget;
+
+#[derive(Component)]
 pub struct Tree;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1464,6 +1470,7 @@ fn spawn_boundary_posts(
         Mesh3d(meshes.add(Cylinder::new(0.48, 0.62))),
         MeshMaterial3d(mats.tree_bark.clone()),
         Transform::from_xyz(logging_x, logging_ground + 0.31, logging_z),
+        LoggingStumpInteractable,
     ));
     commands.spawn((
         Mesh3d(meshes.add(Cylinder::new(0.39, 0.035))),
@@ -1552,6 +1559,7 @@ fn spawn_horror_entity(
             Transform::default(),
             Visibility::Hidden,
             HorrorEntity::default(),
+            NightAnomalyTarget,
         ))
         .with_children(|shadow| {
             shadow.spawn((
