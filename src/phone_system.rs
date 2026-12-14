@@ -23,6 +23,7 @@ impl Plugin for PhonePlugin {
                     update_cutscene_and_phone_input,
                     render_3d_phone_screen_texture,
                     sync_hud_overlay,
+                    sync_quest_panel_collapse,
                     handle_phone_chat_scroll,
                 )
                     .chain()
@@ -1105,6 +1106,28 @@ fn handle_phone_ui_buttons(
     }
 }
 
+fn sync_quest_panel_collapse(
+    phone: Res<PhoneState>,
+    mut top_q: Query<(&mut Node, &mut Visibility), With<HudTopBarText>>,
+    mut toggle_q: Query<&mut Text, With<QuestToggleBtnText>>,
+) {
+    if let Ok(mut toggle_txt) = toggle_q.get_single_mut() {
+        toggle_txt.0 = if phone.quest_collapsed { "+" } else { "-" }.to_string();
+    }
+    if let Ok((mut top_node, mut top_vis)) = top_q.get_single_mut() {
+        top_node.display = if phone.quest_collapsed {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        *top_vis = if phone.quest_collapsed {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+    }
+}
+
 fn handle_phone_chat_scroll(
     phase: Res<GamePhase>,
     mut phone: ResMut<PhoneState>,
@@ -1717,7 +1740,7 @@ struct HudCoreQueries<'w, 's> {
     top_q: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut Node, &'static mut Visibility),
+        &'static mut Text,
         (
             With<HudTopBarText>,
             Without<HudHealthText>,
@@ -1729,38 +1752,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
-            Without<crate::GraphicsLabelText>,
-            Without<HudHealthBarFill>,
-            Without<HudStaminaBarFill>,
-            Without<HudTopBarPanel>,
-            Without<HudPhoneBadgeButton>,
-            Without<PhoneScreenRoot>,
-            Without<PhoneActionButton>,
-            Without<CameraViewfinderRoot>,
-            Without<HudScreenFlash>,
-            Without<HudCrosshair>,
-            Without<crate::MainMenuRoot>,
-            Without<crate::MainMenuPanel>,
-        ),
-    >,
-    quest_toggle_text_q: Query<
-        'w,
-        's,
-        &'static mut Text,
-        (
-            With<QuestToggleBtnText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneBodyText>,
-            Without<PhoneSmsTabText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderMetaText>,
-            Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1779,7 +1770,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1798,7 +1788,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1816,7 +1805,6 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1835,7 +1823,6 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1854,7 +1841,6 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1877,7 +1863,6 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1897,7 +1882,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1919,7 +1903,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1938,7 +1921,6 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1961,7 +1943,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1981,7 +1962,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2000,7 +1980,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2019,7 +1998,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2037,7 +2015,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -2057,7 +2034,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2075,7 +2051,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
-            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -2101,7 +2076,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<PhoneActionButtonText>,
             Without<ViewfinderStatusText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2120,7 +2094,6 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
-            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -2192,21 +2165,7 @@ fn sync_hud_overlay(
         .as_ref()
         .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
 
-    if let Ok(mut toggle_txt) = hud.quest_toggle_text_q.get_single_mut() {
-        toggle_txt.0 = if phone.quest_collapsed { "+" } else { "-" }.to_string();
-    }
-
-    if let Ok((mut top_text, mut top_node, mut top_vis)) = hud.top_q.get_single_mut() {
-        top_node.display = if phone.quest_collapsed {
-            Display::None
-        } else {
-            Display::Flex
-        };
-        *top_vis = if phone.quest_collapsed {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
+    if let Ok(mut top_text) = hud.top_q.get_single_mut() {
         let quest_lines = match *phase {
             GamePhase::MainMenu => "MENU UTAMA".to_string(),
             GamePhase::IntroSmsCutscene => {
