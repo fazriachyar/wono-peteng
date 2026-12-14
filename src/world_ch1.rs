@@ -78,23 +78,29 @@ impl Plugin for WorldCh1Plugin {
             .init_resource::<PowerCableNetwork>()
             .init_resource::<HorrorCameraFocus>()
             .init_resource::<GameAssets>()
-            .add_systems(Update, spawn_world_ch1.run_if(crate::game_has_started))
+            .add_systems(
+                Update,
+                (
+                    spawn_world_ch1,
+                    animate_night_particles,
+                    animate_tree_sway,
+                    sync_optional_model_visibility,
+                    update_spatial_audio_volumes,
+                    resolve_failed_audio_players,
+                ),
+            )
             .add_systems(
                 Update,
                 (
                     animate_hinged_doors,
-                    animate_night_particles,
-                    sync_optional_model_visibility,
                     unlock_power_cables,
                     update_power_cable_visuals,
                     animate_power_surge,
-                    update_spatial_audio_volumes,
                     play_forest_calls,
                     update_chapter_horror_events,
                     update_kitchen_knock_sequence,
                     update_world_anomaly,
                     update_horror_appearance,
-                    resolve_failed_audio_players,
                 )
                     .run_if(crate::game_has_started),
             );
@@ -453,6 +459,13 @@ pub struct FlickeringLamp {
 }
 
 #[derive(Component)]
+struct TreeSway {
+    base_rotation: Quat,
+    phase: f32,
+    speed: f32,
+}
+
+#[derive(Component)]
 struct NightParticle {
     index: usize,
     origin: Vec3,
@@ -470,10 +483,9 @@ fn spawn_world_ch1(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
     game_assets: Res<GameAssets>,
-    phase: Res<GamePhase>,
     mut world_spawned: Local<bool>,
 ) {
-    if *phase == GamePhase::MainMenu || *world_spawned {
+    if *world_spawned {
         return;
     }
     *world_spawned = true;
@@ -2756,9 +2768,12 @@ fn spawn_forest_foliage(
         let scale_xz = rng.gen_range(0.82..1.35);
         let scale_y = rng.gen_range(0.85..1.30);
 
+        let base_rotation = Quat::from_euler(EulerRot::YXZ, yaw, tilt_x, tilt_z);
         let tf = Transform::from_xyz(x, y, z)
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, tilt_x, tilt_z))
+            .with_rotation(base_rotation)
             .with_scale(Vec3::new(scale_xz, scale_y, scale_xz));
+        let sway_phase = rng.gen_range(0.0..TAU);
+        let sway_speed = rng.gen_range(0.55..0.95);
 
         commands
             .spawn((
@@ -2767,6 +2782,11 @@ fn spawn_forest_foliage(
                     half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
                 },
                 Tree,
+                TreeSway {
+                    base_rotation,
+                    phase: sway_phase,
+                    speed: sway_speed,
+                },
             ))
             .with_children(|parent| {
                 parent
@@ -2920,6 +2940,18 @@ fn spawn_forest_foliage(
                 .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
                 .with_scale(Vec3::new(s, s * rng.gen_range(0.8..1.35), s)),
         ));
+    }
+}
+
+fn animate_tree_sway(
+    time: Res<Time>,
+    mut trees: Query<(&mut Transform, &TreeSway)>,
+) {
+    let t = time.elapsed_secs();
+    for (mut tf, sway) in &mut trees {
+        let angle_x = (t * sway.speed + sway.phase).sin() * 0.014;
+        let angle_z = (t * sway.speed * 0.83 + sway.phase * 1.4).cos() * 0.016;
+        tf.rotation = sway.base_rotation * Quat::from_euler(EulerRot::XYZ, angle_x, 0.0, angle_z);
     }
 }
 

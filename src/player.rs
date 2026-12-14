@@ -43,6 +43,7 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerControls>()
             .init_resource::<StaminaState>()
+            .init_resource::<ContextualTarget>()
             .init_resource::<IntroJourney>()
             .init_resource::<HorrorCameraFocus>()
             .init_resource::<PowerCableNetwork>()
@@ -52,6 +53,7 @@ impl Plugin for PlayerPlugin {
                 Update,
                 (
                     player_look_and_move,
+                    update_contextual_target,
                     animate_bima_body_and_hands,
                     handle_world_interactions,
                 )
@@ -178,6 +180,11 @@ impl Default for StaminaState {
             breath_phase: 0.0,
         }
     }
+}
+
+#[derive(Resource, Default, Debug, Clone)]
+pub struct ContextualTarget {
+    pub label: Option<&'static str>,
 }
 
 #[derive(Component)]
@@ -375,6 +382,10 @@ fn collect_desktop_controls(
 }
 
 #[cfg(target_os = "android")]
+#[derive(Component)]
+struct MobileInteractLabelText;
+
+#[cfg(target_os = "android")]
 fn setup_mobile_controls(
     mut commands: Commands,
     phase: Res<GamePhase>,
@@ -385,6 +396,7 @@ fn setup_mobile_controls(
     }
     *controls_spawned = true;
 
+    // 1. Virtual Analog Stick (Bottom-Left)
     commands
         .spawn((
             Node {
@@ -418,18 +430,20 @@ fn setup_mobile_controls(
             ));
         });
 
-    spawn_mobile_action_button(&mut commands, "LARI", MobileAction::Sprint, 176.0, 24.0);
-    spawn_mobile_action_button(&mut commands, "PAKAI", MobileAction::Interact, 100.0, 24.0);
-    spawn_mobile_action_button(&mut commands, "HP", MobileAction::Phone, 24.0, 24.0);
+    // 2. Hold Sprint Button (Bottom-Right)
+    spawn_mobile_action_button(&mut commands, "LARI", MobileAction::Sprint, 24.0, 24.0, 74.0, 74.0);
+    // 3. Contextual Interact Button (Above Lari, hidden by default)
     spawn_mobile_action_button(
         &mut commands,
-        "SENTER",
-        MobileAction::Flashlight,
-        176.0,
-        100.0,
+        "INTERAKSI",
+        MobileAction::Interact,
+        24.0,
+        108.0,
+        136.0,
+        52.0,
     );
-    spawn_mobile_action_button(&mut commands, "KAMERA", MobileAction::Camera, 100.0, 100.0);
-    spawn_mobile_action_button(&mut commands, "KIRIM", MobileAction::Submit, 24.0, 100.0);
+    // 4. Compact HP Button (Top-Right)
+    spawn_mobile_action_button(&mut commands, "HP", MobileAction::Phone, 20.0, 18.0, 62.0, 44.0);
 }
 
 #[cfg(target_os = "android")]
@@ -438,12 +452,19 @@ fn spawn_mobile_action_button(
     label: &'static str,
     action: MobileAction,
     right: f32,
-    bottom: f32,
+    y_offset: f32,
+    width: f32,
+    height: f32,
 ) {
     let (top, bottom) = if matches!(action, MobileAction::Phone) {
-        (Val::Px(24.0), Val::Auto)
+        (Val::Px(y_offset), Val::Auto)
     } else {
-        (Val::Auto, Val::Px(bottom))
+        (Val::Auto, Val::Px(y_offset))
+    };
+    let visibility = if matches!(action, MobileAction::Interact) {
+        Visibility::Hidden
+    } else {
+        Visibility::Visible
     };
     commands
         .spawn((
@@ -453,26 +474,32 @@ fn spawn_mobile_action_button(
                 right: Val::Px(right),
                 top,
                 bottom,
-                width: Val::Px(68.0),
-                height: Val::Px(68.0),
+                width: Val::Px(width),
+                height: Val::Px(height),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
+                padding: UiRect::horizontal(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.5)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.06, 0.09, 0.10, 0.78)),
-            BorderColor(Color::srgba(0.70, 0.80, 0.76, 0.70)),
+            BackgroundColor(Color::srgba(0.05, 0.08, 0.09, 0.82)),
+            BorderColor(Color::srgba(0.58, 0.78, 0.66, 0.78)),
             BorderRadius::all(Val::Px(12.0)),
+            visibility,
             MobileActionButton(action),
         ))
         .with_children(|button| {
-            button.spawn((
+            let mut text_cmd = button.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: 13.0,
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.93)),
             ));
+            if matches!(action, MobileAction::Interact) {
+                text_cmd.insert(MobileInteractLabelText);
+            }
         });
 }
 
@@ -539,28 +566,49 @@ fn collect_mobile_controls(
 fn sync_mobile_controls(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
+    contextual: Res<ContextualTarget>,
     mut action_q: Query<(&MobileActionButton, &mut Visibility), Without<MobileJoystickVisual>>,
+    mut interact_label_q: Query<&mut Text, With<MobileInteractLabelText>>,
     mut joystick_q: Query<
         &mut Visibility,
         (With<MobileJoystickVisual>, Without<MobileActionButton>),
     >,
 ) {
-    let in_camera_mode = *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
+    let in_camera_mode =
+        *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
     let active = *phase == GamePhase::Playing && (!phone.is_open || in_camera_mode);
     for (button, mut visibility) in &mut action_q {
-        *visibility = if matches!(button.0, MobileAction::Phone) {
-            if *phase == GamePhase::Playing {
-                Visibility::Visible
-            } else {
+        *visibility = match button.0 {
+            MobileAction::Phone => {
+                if *phase == GamePhase::Playing && !phone.is_open {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                }
+            }
+            MobileAction::Sprint => {
+                if active && !in_camera_mode {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                }
+            }
+            MobileAction::Interact => {
+                if active && !in_camera_mode && contextual.label.is_some() {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                }
+            }
+            MobileAction::Flashlight | MobileAction::Camera | MobileAction::Submit => {
                 Visibility::Hidden
             }
-        } else if matches!(button.0, MobileAction::Camera) && in_camera_mode {
-            Visibility::Visible
-        } else if active && !in_camera_mode {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
         };
+    }
+    if let Some(label) = contextual.label {
+        if let Ok(mut txt) = interact_label_q.get_single_mut() {
+            txt.0 = label.to_string();
+        }
     }
     for mut visibility in &mut joystick_q {
         *visibility = if active {
@@ -796,6 +844,7 @@ fn player_look_and_move(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     controls: Res<PlayerControls>,
+    settings: Option<Res<GraphicsSettings>>,
     mut horror_focus: ResMut<HorrorCameraFocus>,
     mut stamina: ResMut<StaminaState>,
     mut intro_journey: ResMut<IntroJourney>,
@@ -827,8 +876,9 @@ fn player_look_and_move(
     camera.focus_zoom += (focus_zoom_target - camera.focus_zoom) * zoom_blend;
     let intro_walk_active = *phase == GamePhase::IntroSmsCutscene && !intro_journey.arrived;
     if can_control && !focus_active {
-        player.yaw -= controls.look_delta.x * 0.0022;
-        player.pitch = (player.pitch - controls.look_delta.y * 0.0020).clamp(-1.32, 1.32);
+        let sens = settings.as_ref().map_or(1.0, |s| s.camera_sensitivity.multiplier());
+        player.yaw -= controls.look_delta.x * 0.0022 * sens;
+        player.pitch = (player.pitch - controls.look_delta.y * 0.0020 * sens).clamp(-1.32, 1.32);
         player.sway_offset = player.sway_offset.lerp(
             Vec2::new(
                 -controls.look_delta.x * 0.0008,
@@ -1308,6 +1358,95 @@ fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, po
     }
 }
 
+fn update_contextual_target(
+    phase: Res<GamePhase>,
+    phone: Res<PhoneState>,
+    mission: Res<MissionState>,
+    cable_network: Res<PowerCableNetwork>,
+    mut contextual: ResMut<ContextualTarget>,
+    queries: WorldInteractionQueries,
+) {
+    contextual.label = None;
+    if *phase != GamePhase::Playing || phone.is_open {
+        return;
+    }
+    let Ok((_, p_tf, player, carried_cable)) = queries.player.get_single() else {
+        return;
+    };
+    let forward = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * -Vec3::Z;
+    let eye = p_tf.translation + Vec3::Y * 1.48;
+    let max_dist = 2.5_f32;
+    let min_dot = 0.88_f32;
+    let mut best: Option<(&'static str, f32)> = None;
+
+    let mut consider = |pos: Vec3, label: &'static str, radius_bonus: f32| {
+        let to_obj = pos - eye;
+        let dist = to_obj.length();
+        if dist <= max_dist + radius_bonus && to_obj.normalize_or_zero().dot(forward) >= min_dot {
+            if best.map_or(true, |(_, best_d)| dist < best_d) {
+                best = Some((label, dist));
+            }
+        }
+    };
+
+    if let Ok(tf) = queries.save_point.get_single() {
+        consider(tf.translation, "Save", 0.0);
+    }
+    if let Ok(tf) = queries.bed.get_single() {
+        consider(tf.translation, "Tidur", 0.2);
+    }
+    for (_sw, tf) in &queries.house_switches {
+        consider(tf.translation, "Saklar Lampu", 0.0);
+    }
+    for (_post, tf) in &queries.boundary_posts {
+        consider(tf.translation + Vec3::Y * 0.4, "Periksa Patok", 0.3);
+    }
+    for (tf, radio, logbook, tape, note) in &queries.archive_items {
+        let lbl = if radio.is_some() {
+            "Radio HT"
+        } else if logbook.is_some() {
+            "Buku Log"
+        } else if tape.is_some() {
+            "Putar Kaset"
+        } else if note.is_some() {
+            "Baca Catatan"
+        } else {
+            "Interaksi"
+        };
+        consider(tf.translation, lbl, 0.0);
+    }
+    if let Ok(tf) = queries.kitchen_window.get_single() {
+        consider(tf.translation, "Periksa Jendela", 0.1);
+    }
+    for (door, tf) in &queries.doors {
+        let center = tf.translation + Vec3::Y * 1.1 + (tf.rotation * Vec3::X) * 0.6;
+        let lbl = if door.is_open { "Tutup Pintu" } else { "Buka Pintu" };
+        consider(center, lbl, 0.1);
+    }
+    for (_panel, tf) in &queries.cabin_panels {
+        consider(tf.translation + Vec3::Y * 0.1, "Pasang Kabel", 0.2);
+    }
+    if carried_cable.is_none() && cable_network.unlocked {
+        for (pickup, tf) in &queries.cable_pickups {
+            if cable_network.cables.get(pickup.0 as usize) == Some(&CableStatus::Available) {
+                consider(tf.translation + Vec3::Y * 0.18, "Ambil Kabel", 0.2);
+            }
+        }
+    }
+    if let Ok(tf) = queries.generator.get_single() {
+        let lbl = if mission.is_daytime {
+            "Cek Genset"
+        } else if !mission.generator_running {
+            "Nyalakan"
+        } else {
+            "Genset"
+        };
+        consider(tf.translation + Vec3::Y * 0.5, lbl, 0.3);
+    }
+
+    contextual.label = best.map(|(lbl, _)| lbl);
+}
+
 fn handle_world_interactions(
     mut commands: Commands,
     game_assets: Res<GameAssets>,
@@ -1364,6 +1503,9 @@ fn handle_world_interactions(
         let to_save = save_tf.translation - eye;
         if to_save.length() < 2.4 && to_save.normalize_or_zero().dot(forward) > 0.35 {
             mission.save_count = mission.save_count.saturating_add(1);
+            let default_cycle = DayNightCycle::default();
+            let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
+            crate::save_game_state(&mission, active_cycle);
             play_sfx(&mut commands, &game_assets, "door_creak");
             mission.status_hint = format!(
                 "Progres permainan tersimpan (#{}) di Buku Catatan Pos Sektor IV.",

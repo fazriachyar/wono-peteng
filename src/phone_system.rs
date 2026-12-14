@@ -1,6 +1,6 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
-use crate::player::{IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState};
+use crate::player::{ContextualTarget, IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{ChapterObjective, DayNightCycle, GamePhase, MissionState};
@@ -1544,6 +1544,7 @@ fn sync_hud_overlay(
     mission: Res<MissionState>,
     cycle: Option<Res<DayNightCycle>>,
     stamina: Option<Res<StaminaState>>,
+    contextual: Option<Res<ContextualTarget>>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut top_q: Query<
         &mut Text,
@@ -1819,7 +1820,7 @@ fn sync_hud_overlay(
         ),
     >,
     mut crosshair_q: Query<
-        &mut Visibility,
+        (&mut Visibility, &mut Node, &mut BackgroundColor),
         (
             With<HudCrosshair>,
             Without<HudTopBarPanel>,
@@ -1984,7 +1985,7 @@ fn sync_hud_overlay(
 
     // Badge notification pill
     if let Ok((mut vis, mut bg, mut border)) = badge_btn_q.get_single_mut() {
-        *vis = if *phase == GamePhase::Playing && !phone.is_open {
+        *vis = if cfg!(not(target_os = "android")) && *phase == GamePhase::Playing && !phone.is_open {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -2013,12 +2014,32 @@ fn sync_hud_overlay(
             || *phase == GamePhase::ChapterComplete
             || phone.is_open);
 
-    if let Ok(mut vis) = crosshair_q.get_single_mut() {
+    if let Ok((mut vis, mut ch_node, mut ch_bg)) = crosshair_q.get_single_mut() {
         *vis = if *phase == GamePhase::Playing && !show_phone_screen {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        let has_target = contextual.as_ref().is_some_and(|c| c.label.is_some());
+        if has_target {
+            ch_node.width = Val::Px(10.0);
+            ch_node.height = Val::Px(10.0);
+            ch_node.margin = UiRect {
+                left: Val::Px(-5.0),
+                top: Val::Px(-5.0),
+                ..default()
+            };
+            ch_bg.0 = Color::srgba(0.95, 1.0, 0.80, 0.96);
+        } else {
+            ch_node.width = Val::Px(5.0);
+            ch_node.height = Val::Px(5.0);
+            ch_node.margin = UiRect {
+                left: Val::Px(-2.5),
+                top: Val::Px(-2.5),
+                ..default()
+            };
+            ch_bg.0 = Color::srgba(0.9, 0.95, 0.9, 0.65);
+        }
     }
 
     if let Ok(mut vis) = phone_root_q.get_single_mut() {

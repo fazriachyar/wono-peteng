@@ -1,4 +1,7 @@
+#[cfg(not(target_os = "android"))]
+use bevy::app::AppExit;
 use bevy::asset::AssetPlugin;
+use bevy::audio::SpatialListener;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::camera::Exposure;
@@ -146,11 +149,46 @@ impl DisplayMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CameraSensitivity {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl CameraSensitivity {
+    fn next(self) -> Self {
+        match self {
+            Self::Low => Self::Normal,
+            Self::Normal => Self::High,
+            Self::High => Self::Low,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Rendah",
+            Self::Normal => "Normal",
+            Self::High => "Tinggi",
+        }
+    }
+
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Low => 0.65,
+            Self::Normal => 1.0,
+            Self::High => 1.45,
+        }
+    }
+}
+
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphicsSettings {
     pub quality: GraphicsQuality,
     pub brightness: ScreenBrightness,
     pub display_mode: DisplayMode,
+    pub camera_sensitivity: CameraSensitivity,
 }
 
 impl Default for GraphicsSettings {
@@ -164,6 +202,7 @@ impl Default for GraphicsSettings {
             quality,
             brightness: ScreenBrightness::Normal,
             display_mode: DisplayMode::AutoVsync,
+            camera_sensitivity: CameraSensitivity::Normal,
         }
     }
 }
@@ -188,12 +227,15 @@ pub(crate) struct MainMenuPanel(MenuPage);
 #[derive(Component, Clone, Copy)]
 enum MenuAction {
     StartGame,
+    ContinueSave,
     OpenGraphics,
-    OpenAbout,
+    #[cfg(not(target_os = "android"))]
+    QuitGame,
     BackToMain,
     CycleQuality,
     CycleBrightness,
     CycleDisplayMode,
+    CycleSensitivity,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -201,6 +243,7 @@ enum GraphicsLabel {
     Quality,
     Brightness,
     DisplayMode,
+    Sensitivity,
 }
 
 #[derive(Component)]
@@ -502,6 +545,94 @@ impl Default for MissionState {
     }
 }
 
+pub fn save_file_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("wono_peteng_save.txt")
+}
+
+pub fn has_save_file() -> bool {
+    save_file_path().is_file()
+}
+
+pub fn save_game_state(mission: &MissionState, cycle: &DayNightCycle) -> bool {
+    let payload = format!(
+        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\ngenerator_fuel_checked={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
+        cycle.day_number,
+        cycle.hour_of_day,
+        mission.save_count,
+        mission.health,
+        mission.generator_fuel_checked,
+        mission.generator_running,
+        mission.house_lights_on,
+        mission.radio_instructions_received,
+        mission.logging_evidence_found,
+        mission.logging_evidence_reported,
+        mission.boundary_posts_inspected[0],
+        mission.boundary_posts_inspected[1],
+        mission.boundary_posts_inspected[2],
+        mission.boundary_posts_inspected[3],
+        mission.powered_huts[0],
+        mission.powered_huts[1],
+        mission.powered_huts[2],
+    );
+    std::fs::write(save_file_path(), payload).is_ok()
+}
+
+pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) -> bool {
+    let Ok(content) = std::fs::read_to_string(save_file_path()) else {
+        return false;
+    };
+    for line in content.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match k {
+            "day_number" => {
+                if let Ok(val) = v.parse::<u32>() {
+                    cycle.day_number = val.max(1);
+                }
+            }
+            "hour_of_day" => {
+                if let Ok(val) = v.parse::<f32>() {
+                    cycle.hour_of_day = val.rem_euclid(24.0);
+                }
+            }
+            "save_count" => {
+                if let Ok(val) = v.parse::<u32>() {
+                    mission.save_count = val;
+                }
+            }
+            "health" => {
+                if let Ok(val) = v.parse::<f32>() {
+                    mission.health = val.clamp(0.0, 100.0);
+                }
+            }
+            "generator_fuel_checked" => mission.generator_fuel_checked = v == "true",
+            "generator_running" => mission.generator_running = v == "true",
+            "house_lights_on" => mission.house_lights_on = v == "true",
+            "radio_instructions_received" => mission.radio_instructions_received = v == "true",
+            "logging_evidence_found" => mission.logging_evidence_found = v == "true",
+            "logging_evidence_reported" => mission.logging_evidence_reported = v == "true",
+            "boundary_0" => mission.boundary_posts_inspected[0] = v == "true",
+            "boundary_1" => mission.boundary_posts_inspected[1] = v == "true",
+            "boundary_2" => mission.boundary_posts_inspected[2] = v == "true",
+            "boundary_3" => mission.boundary_posts_inspected[3] = v == "true",
+            "hut_0" => mission.powered_huts[0] = v == "true",
+            "hut_1" => mission.powered_huts[1] = v == "true",
+            "hut_2" => mission.powered_huts[2] = v == "true",
+            _ => {}
+        }
+    }
+    mission.is_daytime = cycle.is_daytime();
+    mission.chapter_time_minutes = ((cycle.hour_of_day * 60.0).round() as u16) % 1440;
+    mission.arrived_at_post = true;
+    mission.status_hint = format!(
+        "Save dimuat ({}, {}). Lanjutkan tugas jaga Pos Sektor IV.",
+        cycle.phase_banner(),
+        cycle.clock_label()
+    );
+    true
+}
+
 #[bevy_main]
 pub fn main() {
     App::new()
@@ -540,6 +671,7 @@ pub fn main() {
         .add_systems(
             Update,
             (
+                animate_main_menu_camera,
                 handle_main_menu_interactions,
                 sync_main_menu_panels,
                 sync_graphics_labels,
@@ -553,164 +685,241 @@ pub fn main() {
 }
 
 fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
-    commands.spawn((Camera2d::default(), Msaa::Off, MainMenuCamera));
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Off,
+        Exposure {
+            ev100: settings.brightness.ev100(),
+        },
+        DistanceFog {
+            color: Color::srgb(0.025, 0.035, 0.05),
+            falloff: FogFalloff::Exponential {
+                density: settings.quality.fog_density(),
+            },
+            ..default()
+        },
+        SpatialListener::new(0.22),
+        Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
+        MainMenuCamera,
+    ));
+
+    let save_exists = has_save_file();
+
     commands
         .spawn((
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Stretch,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.008, 0.012, 0.018, 0.82)),
+            BackgroundColor(Color::NONE),
             GlobalZIndex(100),
             MainMenuRoot,
         ))
         .with_children(|root| {
+            // Left dark scrim for crisp readability without blocking the 3D scene on the right
             root.spawn((
                 Node {
-                    width: Val::Percent(90.0),
-                    max_width: Val::Px(500.0),
-                    padding: UiRect::all(Val::Px(24.0)),
+                    width: Val::Percent(44.0),
+                    min_width: Val::Px(300.0),
+                    max_width: Val::Px(460.0),
+                    height: Val::Percent(100.0),
+                    padding: UiRect {
+                        left: Val::Px(36.0),
+                        right: Val::Px(24.0),
+                        top: Val::Px(34.0),
+                        bottom: Val::Px(24.0),
+                    },
                     flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(14.0),
+                    justify_content: JustifyContent::SpaceBetween,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.015, 0.025, 0.032, 0.78)),
-                BorderColor(Color::srgba(0.31, 0.42, 0.39, 0.68)),
-                BorderRadius::all(Val::Px(12.0)),
+                BackgroundColor(Color::srgba(0.008, 0.014, 0.018, 0.84)),
             ))
-            .with_children(|card| {
-                card.spawn((
-                    Text::new("WONO PETENG"),
+            .with_children(|left| {
+                // Header: Title & Subtitle
+                left.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|hdr| {
+                    hdr.spawn((
+                        Text::new("WONO PETENG"),
+                        TextFont {
+                            font_size: 44.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.90, 0.95, 0.89)),
+                    ));
+                    hdr.spawn((
+                        Text::new("Catatan Jaga Pos Sektor IV"),
+                        TextFont {
+                            font_size: 17.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.68, 0.78, 0.70)),
+                    ));
+                });
+
+                // Menu Panels (Main & Pengaturan)
+                left.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                })
+                .with_children(|panels_host| {
+                    panels_host
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::FlexStart,
+                                row_gap: Val::Px(12.0),
+                                ..default()
+                            },
+                            MainMenuPanel(MenuPage::Main),
+                        ))
+                        .with_children(|panel| {
+                            spawn_menu_button(
+                                panel,
+                                "Mulai Tugas Baru",
+                                MenuAction::StartGame,
+                                true,
+                            );
+                            spawn_menu_button(
+                                panel,
+                                if save_exists {
+                                    "Lanjutkan Save"
+                                } else {
+                                    "Lanjutkan Save (Kosong)"
+                                },
+                                MenuAction::ContinueSave,
+                                save_exists,
+                            );
+                            spawn_menu_button(
+                                panel,
+                                "Pengaturan",
+                                MenuAction::OpenGraphics,
+                                true,
+                            );
+                            #[cfg(not(target_os = "android"))]
+                            spawn_menu_button(panel, "Keluar", MenuAction::QuitGame, true);
+                        });
+
+                    panels_host
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::FlexStart,
+                                row_gap: Val::Px(10.0),
+                                ..default()
+                            },
+                            MainMenuPanel(MenuPage::Graphics),
+                            Visibility::Hidden,
+                        ))
+                        .with_children(|panel| {
+                            panel.spawn((
+                                Text::new("PENGATURAN"),
+                                TextFont {
+                                    font_size: 20.0,
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.84, 0.91, 0.85)),
+                            ));
+                            spawn_graphics_button(
+                                panel,
+                                &format!(
+                                    "Sensitivitas Kamera: {}",
+                                    settings.camera_sensitivity.label()
+                                ),
+                                MenuAction::CycleSensitivity,
+                                GraphicsLabel::Sensitivity,
+                            );
+                            spawn_graphics_button(
+                                panel,
+                                &format!("Kualitas Grafis: {}", settings.quality.label()),
+                                MenuAction::CycleQuality,
+                                GraphicsLabel::Quality,
+                            );
+                            spawn_graphics_button(
+                                panel,
+                                &format!("Kecerahan Layar: {}", settings.brightness.label()),
+                                MenuAction::CycleBrightness,
+                                GraphicsLabel::Brightness,
+                            );
+                            spawn_graphics_button(
+                                panel,
+                                &format!("Mode Layar: {}", settings.display_mode.label()),
+                                MenuAction::CycleDisplayMode,
+                                GraphicsLabel::DisplayMode,
+                            );
+                            spawn_menu_button(panel, "Kembali", MenuAction::BackToMain, true);
+                        });
+                });
+
+                // Creator Watermark
+                left.spawn((
+                    Text::new("@fazriachyar"),
                     TextFont {
-                        font_size: 46.0,
+                        font_size: 13.0,
                         ..default()
                     },
-                    TextColor(Color::srgb(0.84, 0.91, 0.84)),
+                    TextColor(Color::srgba(0.62, 0.72, 0.66, 0.78)),
                 ));
-                card.spawn((
-                    Text::new("Chapter 1: Pos Sektor IV"),
-                    TextFont {
-                        font_size: 22.0,
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.63, 0.72, 0.67)),
-                ));
-
-                card.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(16.0),
-                        margin: UiRect::top(Val::Px(14.0)),
-                        ..default()
-                    },
-                    MainMenuPanel(MenuPage::Main),
-                ))
-                .with_children(|panel| {
-                    spawn_menu_button(panel, "Mulai Game", MenuAction::StartGame);
-                    spawn_menu_button(panel, "Pengaturan Grafis", MenuAction::OpenGraphics);
-                    spawn_menu_button(panel, "Tentang", MenuAction::OpenAbout);
-                });
-
-                card.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(16.0),
-                        margin: UiRect::top(Val::Px(14.0)),
-                        ..default()
-                    },
-                    MainMenuPanel(MenuPage::Graphics),
-                    Visibility::Hidden,
-                ))
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new("PENGATURAN GRAFIS"),
-                        TextFont {
-                            font_size: 23.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.82, 0.89, 0.83)),
-                    ));
-                    spawn_graphics_button(
-                        panel,
-                        &format!("Kualitas Grafis: {}", settings.quality.label()),
-                        MenuAction::CycleQuality,
-                        GraphicsLabel::Quality,
-                    );
-                    spawn_graphics_button(
-                        panel,
-                        &format!("Kecerahan Layar: {}", settings.brightness.label()),
-                        MenuAction::CycleBrightness,
-                        GraphicsLabel::Brightness,
-                    );
-                    spawn_graphics_button(
-                        panel,
-                        &format!("Mode Layar: {}", settings.display_mode.label()),
-                        MenuAction::CycleDisplayMode,
-                        GraphicsLabel::DisplayMode,
-                    );
-                    spawn_menu_button(panel, "Kembali", MenuAction::BackToMain);
-                });
-
-                card.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: Val::Px(18.0),
-                        margin: UiRect::top(Val::Px(14.0)),
-                        ..default()
-                    },
-                    MainMenuPanel(MenuPage::About),
-                    Visibility::Hidden,
-                ))
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new("TENTANG"),
-                        TextFont {
-                            font_size: 24.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.82, 0.89, 0.83)),
-                    ));
-                    panel.spawn((
-                        Text::new("dibuat oleh @fazriachyar"),
-                        TextFont {
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.76, 0.84, 0.78)),
-                    ));
-                    spawn_menu_button(panel, "Kembali", MenuAction::BackToMain);
-                });
             });
+
+            // Soft gradient-like transition strip into the live 3D forest scene
+            root.spawn((
+                Node {
+                    width: Val::Px(110.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.008, 0.014, 0.018, 0.38)),
+            ));
         });
 }
 
-fn spawn_menu_button(parent: &mut ChildBuilder, label: &str, action: MenuAction) {
+fn spawn_menu_button(
+    parent: &mut ChildBuilder,
+    label: &str,
+    action: MenuAction,
+    enabled: bool,
+) {
+    let bg = if enabled {
+        Color::srgba(0.07, 0.11, 0.10, 0.88)
+    } else {
+        Color::srgba(0.05, 0.07, 0.07, 0.48)
+    };
+    let border = if enabled {
+        Color::srgba(0.34, 0.48, 0.40, 0.78)
+    } else {
+        Color::srgba(0.22, 0.28, 0.26, 0.35)
+    };
+    let text_col = if enabled {
+        Color::srgb(0.90, 0.95, 0.90)
+    } else {
+        Color::srgba(0.55, 0.62, 0.58, 0.55)
+    };
     parent
         .spawn((
             Button,
             Node {
-                width: Val::Percent(70.0),
-                max_width: Val::Px(340.0),
-                min_width: Val::Px(240.0),
-                height: Val::Px(64.0),
-                justify_content: JustifyContent::Center,
+                width: Val::Percent(100.0),
+                max_width: Val::Px(320.0),
+                height: Val::Px(50.0),
+                justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
-                padding: UiRect::horizontal(Val::Px(12.0)),
+                padding: UiRect::horizontal(Val::Px(18.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.08, 0.12, 0.11, 0.94)),
-            BorderColor(Color::srgba(0.32, 0.43, 0.37, 0.8)),
+            BackgroundColor(bg),
+            BorderColor(border),
             BorderRadius::all(Val::Px(8.0)),
             action,
         ))
@@ -718,10 +927,10 @@ fn spawn_menu_button(parent: &mut ChildBuilder, label: &str, action: MenuAction)
             button.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 19.0,
+                    font_size: 17.5,
                     ..default()
                 },
-                TextColor(Color::srgb(0.88, 0.93, 0.88)),
+                TextColor(text_col),
             ));
         });
 }
@@ -736,18 +945,17 @@ fn spawn_graphics_button(
         .spawn((
             Button,
             Node {
-                width: Val::Percent(70.0),
-                max_width: Val::Px(340.0),
-                min_width: Val::Px(240.0),
-                height: Val::Px(64.0),
-                justify_content: JustifyContent::Center,
+                width: Val::Percent(100.0),
+                max_width: Val::Px(320.0),
+                height: Val::Px(46.0),
+                justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
-                padding: UiRect::horizontal(Val::Px(12.0)),
+                padding: UiRect::horizontal(Val::Px(16.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.08, 0.12, 0.11, 0.94)),
-            BorderColor(Color::srgba(0.32, 0.43, 0.37, 0.8)),
+            BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88)),
+            BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78)),
             BorderRadius::all(Val::Px(8.0)),
             action,
         ))
@@ -755,7 +963,7 @@ fn spawn_graphics_button(
             button.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 17.0,
+                    font_size: 15.5,
                     ..default()
                 },
                 TextColor(Color::srgb(0.88, 0.93, 0.88)),
@@ -764,11 +972,38 @@ fn spawn_graphics_button(
         });
 }
 
+fn animate_main_menu_camera(
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    mut cam_q: Query<&mut Transform, With<MainMenuCamera>>,
+) {
+    if *phase != GamePhase::MainMenu {
+        return;
+    }
+    let t = time.elapsed_secs();
+    let orbit_angle = (t * 0.085).sin() * 0.32 + 0.36;
+    let radius = 11.4 + (t * 0.055).sin() * 1.4;
+    let target = Vec3::new(0.0, 2.05, 3.3);
+    let cam_pos = Vec3::new(
+        orbit_angle.sin() * radius,
+        2.15 + (t * 0.13).sin() * 0.24,
+        3.3 + orbit_angle.cos() * radius,
+    );
+    for mut tf in &mut cam_q {
+        *tf = Transform::from_translation(cam_pos).looking_at(target, Vec3::Y);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_main_menu_interactions(
     mut commands: Commands,
     mut phase: ResMut<GamePhase>,
     mut page: ResMut<MenuPage>,
     mut settings: ResMut<GraphicsSettings>,
+    mut mission: Option<ResMut<MissionState>>,
+    mut cycle: Option<ResMut<DayNightCycle>>,
+    mut intro: Option<ResMut<IntroJourney>>,
+    #[cfg(not(target_os = "android"))] mut exit_writer: EventWriter<AppExit>,
     mut buttons: Query<
         (
             &Interaction,
@@ -785,10 +1020,23 @@ fn handle_main_menu_interactions(
         if *phase != GamePhase::MainMenu {
             continue;
         }
+        let is_disabled_continue = matches!(action, MenuAction::ContinueSave) && !has_save_file();
+        if is_disabled_continue {
+            continue;
+        }
         match *interaction {
             Interaction::Pressed => {
                 match action {
                     MenuAction::StartGame => {
+                        if let Some(ref mut m) = mission {
+                            **m = MissionState::default();
+                        }
+                        if let Some(ref mut c) = cycle {
+                            **c = DayNightCycle::default();
+                        }
+                        if let Some(ref mut i) = intro {
+                            **i = IntroJourney::default();
+                        }
                         *phase = GamePhase::IntroSmsCutscene;
                         if let Ok(root) = menu_root_q.get_single() {
                             commands.entity(root).despawn_recursive();
@@ -797,25 +1045,50 @@ fn handle_main_menu_interactions(
                             commands.entity(camera).despawn();
                         }
                     }
+                    MenuAction::ContinueSave => {
+                        if let (Some(ref mut m), Some(ref mut c)) = (mission.as_mut(), cycle.as_mut()) {
+                            if load_game_state(m, c) {
+                                if let Some(ref mut i) = intro {
+                                    i.elapsed = 24.0;
+                                    i.arrived = true;
+                                    i.briefing_complete = true;
+                                    i.departure_finished = true;
+                                }
+                                *phase = GamePhase::Playing;
+                                if let Ok(root) = menu_root_q.get_single() {
+                                    commands.entity(root).despawn_recursive();
+                                }
+                                for camera in &menu_camera_q {
+                                    commands.entity(camera).despawn();
+                                }
+                            }
+                        }
+                    }
                     MenuAction::OpenGraphics => *page = MenuPage::Graphics,
-                    MenuAction::OpenAbout => *page = MenuPage::About,
+                    #[cfg(not(target_os = "android"))]
+                    MenuAction::QuitGame => {
+                        exit_writer.send(AppExit::Success);
+                    }
                     MenuAction::BackToMain => *page = MenuPage::Main,
                     MenuAction::CycleQuality => settings.quality = settings.quality.next(),
                     MenuAction::CycleBrightness => settings.brightness = settings.brightness.next(),
                     MenuAction::CycleDisplayMode => {
                         settings.display_mode = settings.display_mode.next()
                     }
+                    MenuAction::CycleSensitivity => {
+                        settings.camera_sensitivity = settings.camera_sensitivity.next()
+                    }
                 }
-                *background = BackgroundColor(Color::srgb(0.18, 0.27, 0.21));
-                *border = BorderColor(Color::srgb(0.63, 0.76, 0.60));
+                *background = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
+                *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
             }
             Interaction::Hovered => {
                 *background = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                *border = BorderColor(Color::srgb(0.48, 0.62, 0.50));
+                *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
             }
             Interaction::None => {
-                *background = BackgroundColor(Color::srgba(0.08, 0.12, 0.11, 0.94));
-                *border = BorderColor(Color::srgba(0.32, 0.43, 0.37, 0.8));
+                *background = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88));
+                *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78));
             }
         }
     }
@@ -863,11 +1136,13 @@ fn sync_graphics_labels(
             GraphicsLabel::Quality => settings.quality.label(),
             GraphicsLabel::Brightness => settings.brightness.label(),
             GraphicsLabel::DisplayMode => settings.display_mode.label(),
+            GraphicsLabel::Sensitivity => settings.camera_sensitivity.label(),
         };
         let heading = match label.0 {
             GraphicsLabel::Quality => "Kualitas Grafis",
             GraphicsLabel::Brightness => "Kecerahan Layar",
             GraphicsLabel::DisplayMode => "Mode Layar",
+            GraphicsLabel::Sensitivity => "Sensitivitas Kamera",
         };
         text.0 = format!("{heading}: {value}");
     }
@@ -889,13 +1164,19 @@ fn update_day_night_cycle(
 
 fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
-    cycle: Res<DayNightCycle>,
+    phase: Option<Res<GamePhase>>,
+    cycle: Option<Res<DayNightCycle>>,
     mut ambient: ResMut<AmbientLight>,
     mut clear_color: ResMut<ClearColor>,
-    mut camera_q: Query<&mut Exposure, With<player::PlayerCamera>>,
+    mut camera_q: Query<&mut Exposure, Or<(With<player::PlayerCamera>, With<MainMenuCamera>)>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let night = cycle.night_factor();
+    let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
+    let night = if in_main_menu {
+        1.0
+    } else {
+        cycle.as_ref().map_or(1.0, |c| c.night_factor())
+    };
     let day = 1.0 - night;
     ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + day * 3.2);
     ambient.color = Color::srgb(
@@ -989,8 +1270,9 @@ fn update_mission_progression(
 
 fn animate_horror_atmosphere(
     time: Res<Time>,
+    phase: Option<Res<GamePhase>>,
     mission: Res<MissionState>,
-    cycle: Res<DayNightCycle>,
+    cycle: Option<Res<DayNightCycle>>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
     mut fog_q: Query<&mut DistanceFog>,
@@ -1002,7 +1284,12 @@ fn animate_horror_atmosphere(
     mut directional_q: Query<&mut DirectionalLight>,
 ) {
     let t = time.elapsed_secs();
-    let night_progress = cycle.night_factor();
+    let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
+    let night_progress = if in_main_menu {
+        1.0
+    } else {
+        cycle.as_ref().map_or(1.0, |c| c.night_factor())
+    };
     let day = 1.0 - night_progress;
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
