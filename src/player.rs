@@ -15,7 +15,7 @@ use crate::world_ch1::{
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{ChapterObjective, GamePhase, GraphicsSettings, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -162,11 +162,11 @@ impl Default for IntroJourney {
 }
 
 #[derive(Resource)]
-struct StaminaState {
-    current: f32,
-    recovery_delay: f32,
-    exhausted: bool,
-    breath_phase: f32,
+pub struct StaminaState {
+    pub current: f32,
+    pub recovery_delay: f32,
+    pub exhausted: bool,
+    pub breath_phase: f32,
 }
 
 impl Default for StaminaState {
@@ -1028,6 +1028,12 @@ fn player_look_and_move(
         })
     .rem_euclid(TAU);
     let fatigue = 1.0 - stamina.current;
+    let exhaust_sway = if stamina.exhausted {
+        stamina.breath_phase.sin() * 0.012
+    } else {
+        0.0
+    };
+    cam_tf.translation.y += exhaust_sway;
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
     if let Projection::Perspective(perspective) = &mut *projection {
         let zoomed_fov =
@@ -1310,6 +1316,7 @@ fn handle_world_interactions(
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
+    mut cycle: Option<ResMut<DayNightCycle>>,
     mut cable_network: ResMut<PowerCableNetwork>,
     mut horror_appearances: ResMut<HorrorAppearanceQueue>,
     mut queries: WorldInteractionQueries,
@@ -1369,14 +1376,37 @@ fn handle_world_interactions(
     if let Ok(bed_tf) = queries.bed.get_single() {
         let to_bed = bed_tf.translation - eye;
         if to_bed.length() < 2.6 && to_bed.normalize_or_zero().dot(forward) > 0.30 {
-            mission.is_daytime = !mission.is_daytime;
-            mission.chapter_time_minutes = if mission.is_daytime { 420 } else { 1380 };
-            play_sfx(&mut commands, &game_assets, "door_creak");
-            mission.status_hint = if mission.is_daytime {
-                "Bima beristirahat sejenak. Siklus waktu berganti ke Siang (07:00).".to_string()
+            if mission.is_daytime && !mission.day_quests_complete() {
+                mission.status_hint =
+                    "Selesaikan tugas siang dulu (patroli 4 patok, foto Patok 3, cek solar genset) sebelum tidur."
+                        .to_string();
+                return;
+            }
+            if !mission.is_daytime && !mission.night_quests_complete() {
+                mission.status_hint =
+                    "Tugas jaga malam belum selesai. Selesaikan patroli & investigasi pos sebelum beristirahat."
+                        .to_string();
+                return;
+            }
+            if let Some(ref mut day_cycle) = cycle {
+                day_cycle.sleep_to_next_phase();
+                mission.is_daytime = day_cycle.is_daytime();
+                mission.chapter_time_minutes = (day_cycle.hour_of_day * 60.0) as u32;
+                mission.status_hint = format!(
+                    "Bima beristirahat. Waktu berganti ke {} ({}).",
+                    day_cycle.phase_banner(),
+                    day_cycle.clock_label()
+                );
             } else {
-                "Bima beristirahat sejenak. Siklus waktu berganti ke Malam (23:00).".to_string()
-            };
+                mission.is_daytime = !mission.is_daytime;
+                mission.chapter_time_minutes = if mission.is_daytime { 420 } else { 1110 };
+                mission.status_hint = if mission.is_daytime {
+                    "Bima beristirahat. Siklus waktu berganti ke Siang (07:00).".to_string()
+                } else {
+                    "Bima beristirahat. Siklus waktu berganti ke Malam (18:30).".to_string()
+                };
+            }
+            play_sfx(&mut commands, &game_assets, "door_creak");
             return;
         }
     }
@@ -1432,7 +1462,7 @@ fn handle_world_interactions(
     }
     if let Some((query_index, _)) = closest_boundary {
         if let Some((post, _)) = queries.boundary_posts.iter().nth(query_index) {
-            if mission.objective() != ChapterObjective::PatrolBoundaries {
+            if !mission.is_daytime && mission.objective() != ChapterObjective::PatrolBoundaries {
                 mission.status_hint = if mission.radio_instructions_received {
                     "Selesaikan laporan foto genset sebelum memulai patroli patok batas."
                         .to_string()
@@ -1470,7 +1500,7 @@ fn handle_world_interactions(
                     .to_string(),
                 _ => "Patok batas diperiksa.".to_string(),
             };
-            if post.0 == 3 {
+            if post.0 == 3 && !mission.is_daytime {
                 horror_appearances.request(p_tf.translation, None, HorrorTrigger::BoundaryOffering);
             }
             return;
@@ -1717,6 +1747,17 @@ fn handle_world_interactions(
     if let Ok(g_tf) = queries.generator.get_single() {
         let to_g = (g_tf.translation + Vec3::Y * 0.5) - eye;
         if to_g.length() < 2.8 && to_g.normalize().dot(forward) > 0.35 {
+            if mission.is_daytime {
+                mission.generator_fuel_checked = true;
+                mission.status_hint = if mission.day_quests_complete() {
+                    "Stok solar genset terisi 85% — cukup untuk malam ini. Semua tugas siang selesai, istirahatlah di kasur kamar belakang."
+                        .to_string()
+                } else {
+                    "Stok solar genset terisi 85% — siap dipakai malam hari. Lanjutkan patroli patok batas."
+                        .to_string()
+                };
+                return;
+            }
             if !mission.generator_running {
                 mission.generator_running = true;
                 mission.horror_tension = 0.85;

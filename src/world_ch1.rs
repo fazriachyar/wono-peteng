@@ -8,7 +8,7 @@ use crate::meshes::{
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
-use crate::{GamePhase, GraphicsSettings, MissionState};
+use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
@@ -1750,7 +1750,7 @@ fn update_chapter_horror_events(
 ) {
     let dt = time.delta_secs();
     events.porch_flicker_remaining = (events.porch_flicker_remaining - dt).max(0.0);
-    if *phase != GamePhase::Playing {
+    if *phase != GamePhase::Playing || mission.is_daytime {
         return;
     }
 
@@ -1797,6 +1797,7 @@ fn update_chapter_horror_events(
 
 fn update_horror_appearance(
     time: Res<Time>,
+    cycle: Option<Res<DayNightCycle>>,
     mut appearances: ResMut<HorrorAppearanceQueue>,
     mut camera_focus: ResMut<HorrorCameraFocus>,
     trees: Query<&Transform, (With<Tree>, Without<HorrorEntity>)>,
@@ -1806,6 +1807,15 @@ fn update_horror_appearance(
     let Ok((mut transform, mut visibility, mut horror)) = entity_q.get_single_mut() else {
         return;
     };
+
+    if cycle.as_ref().is_some_and(|c| c.is_daytime()) {
+        appearances.pending.clear();
+        if horror.active {
+            horror.active = false;
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    }
 
     if horror.active {
         horror.elapsed += time.delta_secs();
@@ -1863,7 +1873,7 @@ fn update_kitchen_knock_sequence(
     mut events: ResMut<WorldHorrorState>,
     window_q: Query<&Transform, With<KitchenWindowInteractable>>,
 ) {
-    if *phase != GamePhase::Playing
+    if *phase != GamePhase::Playing || mission.is_daytime
         || !mission.kitchen_knocks_started
         || mission.kitchen_knocks_completed
     {
@@ -1910,7 +1920,7 @@ fn update_world_anomaly(
     player_q: Query<&GlobalTransform, With<PlayerRoot>>,
     generator_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
 ) {
-    if *phase != GamePhase::Playing {
+    if *phase != GamePhase::Playing || mission.is_daytime {
         return;
     }
 

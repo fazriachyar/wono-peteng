@@ -1,9 +1,9 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
-use crate::player::{IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot};
+use crate::player::{IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
-use crate::{ChapterObjective, GamePhase, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePhase, MissionState};
 use bevy::prelude::*;
 
 pub struct PhonePlugin;
@@ -202,6 +202,18 @@ struct HudTopBarText;
 struct HudTopBarPanel;
 
 #[derive(Component)]
+struct HudHealthText;
+
+#[derive(Component)]
+struct HudHealthBarFill;
+
+#[derive(Component)]
+struct HudStaminaText;
+
+#[derive(Component)]
+struct HudStaminaBarFill;
+
+#[derive(Component)]
 struct HudPhoneBadgeButton;
 
 #[derive(Component)]
@@ -260,28 +272,128 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     }
     *hud_spawned = true;
 
-    // 1. Minimal Top-Left Mission & Control Bar
+    // 1. Top-Left Vertical HUD: Bar Nyawa, Bar Napas, & Daftar Quest Aktif
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(18.0),
                 top: Val::Px(16.0),
-                max_width: Val::Px(460.0),
+                width: Val::Px(390.0),
+                max_width: Val::Percent(48.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.72)),
+            BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.78)),
             BorderColor(Color::srgba(0.28, 0.36, 0.32, 0.55)),
-            BorderRadius::all(Val::Px(6.0)),
+            BorderRadius::all(Val::Px(8.0)),
             HudTopBarPanel,
         ))
         .with_children(|p| {
+            // Bar Nyawa
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|hdr| {
+                    hdr.spawn((
+                        Text::new("Nyawa: 100/100"),
+                        TextFont {
+                            font_size: 12.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.95, 0.72, 0.72)),
+                        HudHealthText,
+                    ));
+                });
+                row.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(8.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.20, 0.05, 0.05, 0.90)),
+                    BorderRadius::all(Val::Px(4.0)),
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.68, 0.14, 0.14)),
+                        BorderRadius::all(Val::Px(4.0)),
+                        HudHealthBarFill,
+                    ));
+                });
+            });
+
+            // Bar Napas / Stamina
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|hdr| {
+                    hdr.spawn((
+                        Text::new("Napas: 100%"),
+                        TextFont {
+                            font_size: 12.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.76, 0.94, 0.88)),
+                        HudStaminaText,
+                    ));
+                });
+                row.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(7.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.12, 0.13, 0.90)),
+                    BorderRadius::all(Val::Px(4.0)),
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.24, 0.78, 0.66)),
+                        BorderRadius::all(Val::Px(4.0)),
+                        HudStaminaBarFill,
+                    ));
+                });
+            });
+
+            // Daftar Quest Aktif
             p.spawn((
                 Text::new("WONO PETENG — CHAPTER 1"),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: 12.5,
                     ..default()
                 },
                 TextColor(Color::srgb(0.84, 0.90, 0.85)),
@@ -1430,11 +1542,15 @@ fn sync_hud_overlay(
     phone: Res<PhoneState>,
     intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
+    stamina: Option<Res<StaminaState>>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut top_q: Query<
         &mut Text,
         (
             With<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
@@ -1445,10 +1561,76 @@ fn sync_hud_overlay(
             Without<crate::GraphicsLabelText>,
         ),
     >,
+    mut health_text_q: Query<
+        &mut Text,
+        (
+            With<HudHealthText>,
+            Without<HudTopBarText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut stamina_text_q: Query<
+        &mut Text,
+        (
+            With<HudStaminaText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    mut health_bar_q: Query<
+        &mut Node,
+        (
+            With<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    mut stamina_bar_q: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<HudStaminaBarFill>,
+            Without<HudHealthBarFill>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
     mut top_panel_q: Query<
         (&mut Node, &mut Visibility),
         (
             With<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
             Without<PhoneScreenRoot>,
             Without<PhoneActionButton>,
@@ -1464,6 +1646,8 @@ fn sync_hud_overlay(
         (
             With<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<PhoneScreenRoot>,
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
@@ -1478,6 +1662,8 @@ fn sync_hud_overlay(
         (
             With<HudPhoneBadgeText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
             Without<PhoneSmsTabText>,
@@ -1492,6 +1678,8 @@ fn sync_hud_overlay(
         (
             With<PhoneScreenRoot>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
@@ -1506,6 +1694,8 @@ fn sync_hud_overlay(
         (
             With<PhoneStatusText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneBodyText>,
             Without<PhoneSmsTabText>,
@@ -1520,6 +1710,8 @@ fn sync_hud_overlay(
         (
             With<PhoneBodyText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneSmsTabText>,
@@ -1534,6 +1726,8 @@ fn sync_hud_overlay(
         (
             With<PhoneSmsTabText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
@@ -1548,6 +1742,8 @@ fn sync_hud_overlay(
         (
             With<PhoneActionButton>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
             Without<PhoneScreenRoot>,
             Without<CameraViewfinderRoot>,
@@ -1562,6 +1758,8 @@ fn sync_hud_overlay(
         (
             With<PhoneActionButtonText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
@@ -1576,6 +1774,8 @@ fn sync_hud_overlay(
         (
             With<CameraViewfinderRoot>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
             Without<PhoneScreenRoot>,
             Without<PhoneActionButton>,
@@ -1591,6 +1791,8 @@ fn sync_hud_overlay(
         (
             With<ViewfinderMetaText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
@@ -1605,6 +1807,8 @@ fn sync_hud_overlay(
         (
             With<ViewfinderStatusText>,
             Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
             Without<HudPhoneBadgeText>,
             Without<PhoneStatusText>,
             Without<PhoneBodyText>,
@@ -1619,6 +1823,8 @@ fn sync_hud_overlay(
         (
             With<HudCrosshair>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
             Without<PhoneScreenRoot>,
             Without<PhoneActionButton>,
@@ -1634,6 +1840,8 @@ fn sync_hud_overlay(
             With<HudScreenFlash>,
             Without<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
             Without<PhoneScreenRoot>,
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
@@ -1658,28 +1866,101 @@ fn sync_hud_overlay(
         String::new()
     };
 
-    if let Ok(mut top_text) = top_q.get_single_mut() {
-        let phase_tag = match *phase {
-            GamePhase::MainMenu => "MENU UTAMA",
-            GamePhase::IntroSmsCutscene => "SERAH TERIMA",
-            GamePhase::Playing => {
+    let health_pct = mission.health.clamp(0.0, 100.0);
+    if let Ok(mut hp_txt) = health_text_q.get_single_mut() {
+        hp_txt.0 = format!("Nyawa: {}/100", health_pct.round() as u32);
+    }
+    if let Ok(mut hp_bar) = health_bar_q.get_single_mut() {
+        hp_bar.width = Val::Percent(health_pct);
+    }
+
+    let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
+    let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted);
+    if let Ok(mut st_txt) = stamina_text_q.get_single_mut() {
+        let state_suffix = if stamina_exhausted { " (TERENGAH)" } else { "" };
+        st_txt.0 = format!("Napas: {}%{}", (stamina_frac * 100.0).round() as u32, state_suffix);
+    }
+    if let Ok((mut st_bar, mut st_col)) = stamina_bar_q.get_single_mut() {
+        st_bar.width = Val::Percent(stamina_frac * 100.0);
+        st_col.0 = if stamina_exhausted {
+            Color::srgb(0.88, 0.34, 0.22)
+        } else {
+            Color::srgb(0.24, 0.78, 0.66)
+        };
+    }
+
+    let phase_banner = cycle
+        .as_ref()
+        .map_or_else(
+            || {
                 if mission.is_daytime {
-                    "SHIFT SIANG"
+                    "HARI 1 - SIANG".to_string()
                 } else {
-                    "PATROLI MALAM"
+                    "HARI 1 - MALAM".to_string()
+                }
+            },
+            |c| c.phase_banner(),
+        );
+    let clock_label = cycle
+        .as_ref()
+        .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
+
+    if let Ok(mut top_text) = top_q.get_single_mut() {
+        let quest_lines = match *phase {
+            GamePhase::MainMenu => "MENU UTAMA".to_string(),
+            GamePhase::IntroSmsCutscene => {
+                "SERAH TERIMA POS\n[ ] Buka pesan Pak Hendra di HP".to_string()
+            }
+            GamePhase::ChapterComplete => "CHAPTER 1 SELESAI".to_string(),
+            GamePhase::Playing => {
+                let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
+                if is_day {
+                    let q_sms = if intro_journey.briefing_complete { "x" } else { " " };
+                    let q_patok = if mission.boundary_patrol_complete() { "x" } else { " " };
+                    let q_foto = if mission.logging_evidence_reported { "x" } else { " " };
+                    let q_solar = if mission.generator_fuel_checked { "x" } else { " " };
+                    format!(
+                        "{} ({})\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3 (Kamera HP)\n[{}] Cek solar genset & tidur di kasur\nInfo: {}",
+                        phase_banner,
+                        clock_label,
+                        q_sms,
+                        q_patok,
+                        mission.boundary_posts_inspected_count(),
+                        q_foto,
+                        q_solar,
+                        mission.status_hint
+                    )
+                } else {
+                    let q_power = if mission.generator_running
+                        && mission.house_lights_on
+                        && mission.radio_instructions_received
+                    {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    let q_cables = if mission.powered_hut_count() == 3 { "x" } else { " " };
+                    let q_archive = if mission.archive_investigation_complete()
+                        && mission.kitchen_window_checked
+                    {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    format!(
+                        "{} ({})\n[{}] Nyalakan genset, lampu pos & Radio HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur\nInfo: {}",
+                        phase_banner,
+                        clock_label,
+                        q_power,
+                        q_cables,
+                        mission.powered_hut_count(),
+                        q_archive,
+                        mission.status_hint
+                    )
                 }
             }
-            GamePhase::ChapterComplete => "CHAPTER 1 SELESAI",
         };
-        let objective = mission.objective();
-        top_text.0 = format!(
-            "[{}] {}\nObjektif {}/5: {}\n{}",
-            phase_tag,
-            mission.status_hint,
-            objective.index(),
-            objective.title(),
-            CONTROL_HINT
-        );
+        top_text.0 = format!("{}\n{}", quest_lines, CONTROL_HINT);
     }
 
     let elapsed = (0.32 - phone.sms_effect_timer).max(0.0);
@@ -1776,7 +2057,7 @@ fn sync_hud_overlay(
             };
             meta_txt.0 = format!(
                 "{} | X: {:.1}  Z: {:.1} | FLASH: {}",
-                mission.chapter_time_label(),
+                clock_label,
                 pos.x,
                 pos.z,
                 flash_str
@@ -1807,8 +2088,9 @@ fn sync_hud_overlay(
     if show_phone_screen {
         if let Ok(mut status_txt) = phone_status_q.get_single_mut() {
             status_txt.0 = format!(
-                "{} | SEKTOR IV | Sinyal {}/2 | Baterai {}%",
-                mission.chapter_time_label(),
+                "{} | {} | Sinyal {}/2 | Baterai {}%",
+                phase_banner,
+                clock_label,
                 phone.signal_bars,
                 battery_percent
             );
@@ -1891,19 +2173,19 @@ fn sync_hud_overlay(
                         msg
                     }
                     PhoneTab::Objective => format!(
-                        "TUGAS SHIFT MALAM — SEKTOR IV\n----------------------------------------\n[{}] 1. Pulihkan listrik pos (Genset, Saklar, HT, Foto)\n\n[{}] 2. Patroli batas hutan (Patok {}/4 | Arah: {})\n    Foto tunggul Patok 3 lewat tab Kamera\n\n[{}] 3. Sambungkan kabel cadangan (Gubuk {}/3 | Arah: {})\n\n[{}] 4. Investigasi ruang arsip ({} Log | {} Kaset | {} Catatan)\n\n[{}] 5. Periksa jendela dapur setelah tiga ketukan",
-                        if mission.objective() != ChapterObjective::RestorePower {
-                            "x"
-                        } else {
-                            " "
-                        },
-                        if mission.boundary_patrol_complete() {
-                            "x"
-                        } else {
-                            " "
-                        },
+                        "DAFTAR TUGAS — {}\n----------------------------------------\n[TUGAS SIANG — RUTINITAS POLHUT]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Cek stok solar genset & tidur di kasur kamar belakang\n\n[TUGAS MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan",
+                        phase_banner,
+                        if intro_journey.briefing_complete { "x" } else { " " },
+                        if mission.boundary_patrol_complete() { "x" } else { " " },
                         mission.boundary_posts_inspected_count(),
                         mission.next_boundary_direction(),
+                        if mission.logging_evidence_reported { "x" } else { " " },
+                        if mission.generator_fuel_checked { "x" } else { " " },
+                        if mission.generator_running && mission.house_lights_on && mission.radio_instructions_received {
+                            "x"
+                        } else {
+                            " "
+                        },
                         if mission.powered_hut_count() == 3 && mission.final_return_sms_received {
                             "x"
                         } else {

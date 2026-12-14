@@ -206,6 +206,90 @@ enum GraphicsLabel {
 #[derive(Component)]
 pub(crate) struct GraphicsLabelText(GraphicsLabel);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimePhase {
+    Day,
+    Night,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct DayNightCycle {
+    pub day_number: u32,
+    pub hour_of_day: f32,
+    pub time_speed: f32,
+}
+
+impl Default for DayNightCycle {
+    fn default() -> Self {
+        Self {
+            day_number: 1,
+            hour_of_day: 15.5, // 15:30 Siang hari saat tiba di Pos Sektor 4
+            time_speed: 0.012,
+        }
+    }
+}
+
+impl DayNightCycle {
+    pub fn phase(&self) -> TimePhase {
+        if (6.0..18.0).contains(&self.hour_of_day) {
+            TimePhase::Day
+        } else {
+            TimePhase::Night
+        }
+    }
+
+    pub fn is_daytime(&self) -> bool {
+        self.phase() == TimePhase::Day
+    }
+
+    pub fn night_factor(&self) -> f32 {
+        let h = self.hour_of_day.rem_euclid(24.0);
+        if (7.5..16.5).contains(&h) {
+            0.0
+        } else if (6.0..7.5).contains(&h) {
+            1.0 - ((h - 6.0) / 1.5).clamp(0.0, 1.0)
+        } else if (16.5..18.5).contains(&h) {
+            ((h - 16.5) / 2.0).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    pub fn clock_label(&self) -> String {
+        let h_wrapped = self.hour_of_day.rem_euclid(24.0);
+        let hour = (h_wrapped.floor() as u32) % 24;
+        let minute = ((h_wrapped.fract() * 60.0).floor() as u32) % 60;
+        format!("{hour:02}:{minute:02}")
+    }
+
+    pub fn phase_banner(&self) -> String {
+        format!(
+            "HARI {} - {}",
+            self.day_number,
+            if self.is_daytime() { "SIANG" } else { "MALAM" }
+        )
+    }
+
+    pub fn advance(&mut self, dt_secs: f32) {
+        self.hour_of_day += dt_secs * self.time_speed;
+        while self.hour_of_day >= 24.0 {
+            self.hour_of_day -= 24.0;
+            self.day_number = self.day_number.saturating_add(1);
+        }
+    }
+
+    pub fn sleep_to_next_phase(&mut self) {
+        if self.is_daytime() {
+            self.hour_of_day = 18.25;
+        } else {
+            if self.hour_of_day >= 18.0 {
+                self.day_number = self.day_number.saturating_add(1);
+            }
+            self.hour_of_day = 6.5;
+        }
+    }
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct MissionState {
     pub arrived_at_post: bool,
@@ -234,6 +318,8 @@ pub struct MissionState {
     pub kitchen_window_checked: bool,
     pub kitchen_horror_finished: bool,
     pub chapter_time_minutes: u16,
+    pub health: f32,
+    pub generator_fuel_checked: bool,
     pub is_daytime: bool,
     pub save_count: u32,
     pub status_hint: String,
@@ -296,6 +382,21 @@ impl MissionState {
 
     pub fn archive_investigation_complete(&self) -> bool {
         self.inspected_logbook && self.archive_tape_played && self.warning_note_read
+    }
+
+    pub fn day_quests_complete(&self) -> bool {
+        self.arrived_at_post
+            && self.boundary_posts_inspected.iter().all(|inspected| *inspected)
+            && self.logging_evidence_reported
+            && self.generator_fuel_checked
+    }
+
+    pub fn night_quests_complete(&self) -> bool {
+        self.generator_running
+            && self.house_lights_on
+            && self.powered_hut_count() == 3
+            && self.archive_investigation_complete()
+            && self.kitchen_window_checked
     }
 
     pub fn objective(&self) -> ChapterObjective {
@@ -391,7 +492,9 @@ impl Default for MissionState {
             kitchen_window_checked: false,
             kitchen_horror_finished: false,
             chapter_time_minutes: 102,
-            is_daytime: false,
+            health: 100.0,
+            generator_fuel_checked: false,
+            is_daytime: true,
             save_count: 0,
             status_hint: "Berjalan menuju teras Pos Pengawasan Sektor 4...".to_string(),
             horror_tension: 0.18,
@@ -425,6 +528,7 @@ pub fn main() {
         .init_resource::<GamePhase>()
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
+        .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
         .add_plugins((
             ProceduralTexturesPlugin,
@@ -439,6 +543,7 @@ pub fn main() {
                 handle_main_menu_interactions,
                 sync_main_menu_panels,
                 sync_graphics_labels,
+                update_day_night_cycle,
                 apply_graphics_settings,
                 update_mission_progression,
                 animate_horror_atmosphere,
@@ -768,43 +873,41 @@ fn sync_graphics_labels(
     }
 }
 
+fn update_day_night_cycle(
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    mut cycle: ResMut<DayNightCycle>,
+    mut mission: ResMut<MissionState>,
+) {
+    if *phase == GamePhase::Playing {
+        cycle.advance(time.delta_secs());
+    }
+    mission.is_daytime = cycle.is_daytime();
+    let wrapped = cycle.hour_of_day.rem_euclid(24.0);
+    mission.chapter_time_minutes = ((wrapped * 60.0).round() as u16) % 1440;
+}
+
 fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
-    mission: Res<MissionState>,
-    intro_journey: Res<IntroJourney>,
+    cycle: Res<DayNightCycle>,
     mut ambient: ResMut<AmbientLight>,
     mut clear_color: ResMut<ClearColor>,
     mut camera_q: Query<&mut Exposure, With<player::PlayerCamera>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let night_progress = if mission.is_daytime {
-        0.0
-    } else if intro_journey.briefing_complete {
-        1.0
-    } else {
-        (intro_journey.elapsed / 24.0).clamp(0.0, 1.0)
-    };
-    let twilight = 1.0 - night_progress;
-    let day_boost = if mission.is_daytime { 2.4 } else { 0.6 };
-    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + twilight * day_boost);
-    ambient.color = if mission.is_daytime {
-        Color::srgb(0.92, 0.94, 0.98)
-    } else {
-        Color::srgb(
-            0.42 + twilight * 0.15,
-            0.50 - twilight * 0.04,
-            0.68 - twilight * 0.29,
-        )
-    };
-    clear_color.0 = if mission.is_daytime {
-        Color::srgb(0.48, 0.64, 0.78)
-    } else {
-        Color::srgb(
-            0.04 + twilight * 0.07,
-            0.055 + twilight * 0.06,
-            0.08 + twilight * 0.055,
-        )
-    };
+    let night = cycle.night_factor();
+    let day = 1.0 - night;
+    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + day * 3.2);
+    ambient.color = Color::srgb(
+        0.42 + day * 0.50,
+        0.50 + day * 0.44,
+        0.68 + day * 0.28,
+    );
+    clear_color.0 = Color::srgb(
+        0.03 + day * 0.43,
+        0.045 + day * 0.61,
+        0.07 + day * 0.77,
+    );
 
     if !settings.is_changed() {
         return;
@@ -887,7 +990,7 @@ fn update_mission_progression(
 fn animate_horror_atmosphere(
     time: Res<Time>,
     mission: Res<MissionState>,
-    intro_journey: Res<IntroJourney>,
+    cycle: Res<DayNightCycle>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
     mut fog_q: Query<&mut DistanceFog>,
@@ -899,41 +1002,30 @@ fn animate_horror_atmosphere(
     mut directional_q: Query<&mut DirectionalLight>,
 ) {
     let t = time.elapsed_secs();
-    let night_progress = if mission.is_daytime {
-        0.0
-    } else if intro_journey.briefing_complete {
-        1.0
-    } else {
-        (intro_journey.elapsed / 24.0).clamp(0.0, 1.0)
-    };
+    let night_progress = cycle.night_factor();
+    let day = 1.0 - night_progress;
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
-        let base_density = if mission.generator_running {
+        let night_density = if mission.generator_running {
             settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.0015
         } else {
             settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
         };
-        let min_density = if mission.is_daytime { 0.005 } else { 0.012 };
-        let transitioned_density = min_density + (base_density - min_density) * night_progress;
+        let day_density = 0.0045;
+        let transitioned_density = day_density + (night_density - day_density) * night_progress;
         fog.falloff = FogFalloff::Exponential {
-            density: transitioned_density + (t * 0.28).sin() * 0.0008,
+            density: transitioned_density + (t * 0.28).sin() * 0.0006,
         };
     }
 
     for mut light in &mut directional_q {
         light.shadows_enabled = settings.quality.shadows_enabled();
-        if mission.is_daytime {
-            light.illuminance = 2_400.0;
-            light.color = Color::srgb(1.0, 0.95, 0.86);
-        } else {
-            let twilight = 1.0 - night_progress;
-            light.illuminance = 12.0 + twilight * 168.0;
-            light.color = Color::srgb(
-                0.48 + twilight * 0.22,
-                0.59 - twilight * 0.07,
-                0.82 - twilight * 0.35,
-            );
-        }
+        light.illuminance = 12.0 + day * 4_188.0;
+        light.color = Color::srgb(
+            0.48 + day * 0.52,
+            0.59 + day * 0.35,
+            0.82 + day * 0.02,
+        );
     }
 
     for (mut light, lamp, house_light) in &mut flicker_q {
