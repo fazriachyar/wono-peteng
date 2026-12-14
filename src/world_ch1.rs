@@ -898,27 +898,13 @@ fn spawn_world_ch1(
         Vec3::new(4.60, 3.0, 0.22),
     );
 
-    // Sekat Gudang Kiri (x = -1.6): celah pintu bersih 1.35m dengan lintel atas.
+    // Sekat Ruang Arsip Kiri (x = -1.6): dinding penuh tanpa pintu ganda (akses hanya lewat Pintu Ruang Arsip di z = 0.6).
     spawn_detailed_wall(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(-1.6, 0.0, -3.55),
-        Vec3::new(0.22, 3.0, 3.90),
-    );
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-1.6, 0.0, 0.18),
-        Vec3::new(0.22, 3.0, 0.84),
-    );
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-1.6, 2.34, SIDE_DOOR_CENTER_Z),
-        Vec3::new(0.22, 1.32, HOUSE_INTERIOR_DOOR_WIDTH),
+        Vec3::new(-1.6, 0.0, -2.45),
+        Vec3::new(0.22, 3.0, 6.10),
     );
 
     // Sekat Kamar Tidur Kanan (x = +1.6): bukaan pintu bersih 1.35m.
@@ -936,12 +922,12 @@ fn spawn_world_ch1(
         Vec3::new(1.6, 0.0, 0.18),
         Vec3::new(0.22, 3.0, 0.84),
     );
-    spawn_detailed_wall(
+    spawn_prop(
         &mut commands,
         &mut meshes,
-        &mats,
-        Vec3::new(1.6, 2.34, SIDE_DOOR_CENTER_Z),
-        Vec3::new(0.22, 1.32, HOUSE_INTERIOR_DOOR_WIDTH),
+        mats.wall_plaster.clone(),
+        Vec3::new(1.6, 2.59, SIDE_DOOR_CENTER_Z),
+        Vec3::new(0.22, 0.82, HOUSE_INTERIOR_DOOR_WIDTH),
     );
     spawn_prop(
         &mut commands,
@@ -1038,21 +1024,10 @@ fn spawn_world_ch1(
         &mats,
         side_door_mesh.clone(),
         handle_mesh.clone(),
-        "Pintu Gudang",
-        Vec3::new(-1.6, floor_y, -1.60),
-        -FRAC_PI_2,
-        -FRAC_PI_2 - FRAC_PI_2 * 0.88,
-        1.30,
-    );
-    spawn_hinged_door(
-        &mut commands,
-        &mats,
-        side_door_mesh.clone(),
-        handle_mesh.clone(),
         "Pintu Kamar Tidur",
         Vec3::new(1.6, floor_y, -1.60),
         -FRAC_PI_2,
-        -FRAC_PI_2 + FRAC_PI_2 * 0.88,
+        0.0,
         1.30,
     );
     spawn_hinged_door(
@@ -1066,24 +1041,27 @@ fn spawn_world_ch1(
         -FRAC_PI_2 - FRAC_PI_2 * 0.88,
         1.30,
     );
-    // Saklar fisik di ruang jaga, arsip, kamar, dan dapur.
-    for (position, label) in [
-        (Vec3::new(1.05, 1.30, 5.16), "Saklar Lampu Ruang Tamu"),
-        (Vec3::new(-4.20, 1.30, 0.58), "Saklar Lampu Ruang Arsip"),
-        (Vec3::new(1.80, 1.30, -0.72), "Saklar Lampu Kamar Tidur"),
-        (Vec3::new(4.85, 1.30, -3.65), "Saklar Lampu Dapur"),
+    // Saklar fisik menempel rata pada permukaan dinding padat di ruang jaga, arsip, kamar, dan dapur.
+    for (position, yaw, label) in [
+        (Vec3::new(1.05, 1.25, 5.352), 0.0_f32, "Saklar Lampu Ruang Tamu"),
+        (Vec3::new(-4.20, 1.25, 0.462), 0.0_f32, "Saklar Lampu Ruang Arsip"),
+        (Vec3::new(1.738, 1.25, -1.85), -FRAC_PI_2, "Saklar Lampu Kamar Tidur"),
+        (Vec3::new(3.688, 1.25, -2.55), -FRAC_PI_2, "Saklar Lampu Dapur"),
     ] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.18, 0.28, 0.055))),
-            MeshMaterial3d(mats.dark_iron.clone()),
-            Transform::from_translation(position),
-            HouseLightSwitch { label },
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.055, 0.09, 0.018))),
-            MeshMaterial3d(mats.brass_metal.clone()),
-            Transform::from_xyz(position.x, position.y + 0.03, position.z - 0.038),
-        ));
+        commands
+            .spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.18, 0.28, 0.055))),
+                MeshMaterial3d(mats.dark_iron.clone()),
+                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(yaw)),
+                HouseLightSwitch { label },
+            ))
+            .with_children(|sw| {
+                sw.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(0.055, 0.09, 0.018))),
+                    MeshMaterial3d(mats.brass_metal.clone()),
+                    Transform::from_xyz(0.0, 0.03, -0.036),
+                ));
+            });
     }
 
     // 5. INTERIOR & PERABOTAN RUMAH DINAS

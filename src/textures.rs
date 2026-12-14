@@ -56,8 +56,8 @@ impl FromWorld for GameMaterials {
         let wainscot = build_plaster_pbr(&mut images, true);
         let ceramic = build_ceramic_tile_pbr(&mut images);
         let stone = build_stone_pbr(&mut images);
-        let wood = build_wood_pbr(&mut images, [106, 70, 44], [68, 42, 24], 0.44);
-        let dark_wood = build_wood_pbr(&mut images, [56, 38, 26], [34, 22, 15], 0.56);
+        let wood = build_wood_pbr(&mut images, [92, 70, 52], [58, 44, 34], 0.94);
+        let dark_wood = build_wood_pbr(&mut images, [62, 48, 38], [38, 30, 24], 0.95);
         let brass = build_metal_pbr(&mut images, [192, 156, 84], 0.26, 0.90);
         let iron = build_metal_pbr(&mut images, [52, 56, 62], 0.52, 0.78);
         let genset = build_metal_pbr(&mut images, [144, 48, 38], 0.44, 0.56);
@@ -66,8 +66,8 @@ impl FromWorld for GameMaterials {
         let canopy = build_foliage_cluster_pbr(&mut images);
         let grass_tex = build_grass_blade_rgba(&mut images);
         let rock = build_rock_pbr(&mut images);
-        let skin = build_fabric_or_skin_pbr(&mut images, [176, 128, 98], 0.62, false);
-        let uniform = build_fabric_or_skin_pbr(&mut images, [54, 68, 48], 0.86, true);
+        let skin = build_skin_pbr(&mut images);
+        let uniform = build_fabric_or_skin_pbr(&mut images, [74, 78, 56], 0.94, true);
         let trousers = build_fabric_or_skin_pbr(&mut images, [36, 42, 34], 0.88, true);
         let flashlight = build_metal_pbr(&mut images, [28, 30, 34], 0.36, 0.86);
         let fabric = build_fabric_or_skin_pbr(&mut images, [118, 112, 102], 0.90, true);
@@ -89,7 +89,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(plaster.0),
                 normal_map_texture: Some(plaster.1),
                 metallic_roughness_texture: Some(plaster.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
                 metallic: 0.0,
                 ..default()
             }),
@@ -97,7 +97,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wainscot.0),
                 normal_map_texture: Some(wainscot.1),
                 metallic_roughness_texture: Some(wainscot.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
                 metallic: 0.0,
                 ..default()
             }),
@@ -105,7 +105,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(ceramic.0),
                 normal_map_texture: Some(ceramic.1),
                 metallic_roughness_texture: Some(ceramic.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.78,
                 metallic: 0.0,
                 ..default()
             }),
@@ -121,7 +121,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wood.0),
                 normal_map_texture: Some(wood.1),
                 metallic_roughness_texture: Some(wood.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.85,
                 metallic: 0.0,
                 ..default()
             }),
@@ -129,7 +129,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(dark_wood.0),
                 normal_map_texture: Some(dark_wood.1),
                 metallic_roughness_texture: Some(dark_wood.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.85,
                 metallic: 0.0,
                 ..default()
             }),
@@ -168,7 +168,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(soil.0),
                 normal_map_texture: Some(soil.1),
                 metallic_roughness_texture: Some(soil.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.95,
                 metallic: 0.0,
                 ..default()
             }),
@@ -213,7 +213,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(skin.0),
                 normal_map_texture: Some(skin.1),
                 metallic_roughness_texture: Some(skin.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.68,
+                reflectance: 0.32,
                 metallic: 0.0,
                 ..default()
             }),
@@ -303,35 +304,13 @@ fn apply_external_textures(
     game_materials: Res<GameMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    apply_base_color_texture(
-        &asset_server,
-        assets.weathered_wall.as_ref(),
-        &mut materials,
-        &[&game_materials.wall_plaster, &game_materials.wall_wainscot],
-    );
-    apply_base_color_texture(
-        &asset_server,
-        assets.heritage_tile.as_ref(),
-        &mut materials,
-        &[&game_materials.ceramic_floor],
-    );
-    apply_base_color_texture(
-        &asset_server,
-        assets.wood_teak.as_ref(),
-        &mut materials,
-        &[&game_materials.aged_wood, &game_materials.dark_timber],
-    );
+    // Tekstur dinding plester, tegel kolonial, kayu tua, dan tanah hutan menggunakan
+    // tekstur prosedural desaturated yang sudah dikalibrasi agar bebas tampilan plastik.
     apply_base_color_texture(
         &asset_server,
         assets.rusted_metal.as_ref(),
         &mut materials,
         &[&game_materials.genset_body],
-    );
-    apply_base_color_texture(
-        &asset_server,
-        assets.forest_ground.as_ref(),
-        &mut materials,
-        &[&game_materials.forest_soil],
     );
     apply_base_color_texture(
         &asset_server,
@@ -541,34 +520,34 @@ fn build_plaster_pbr(
 
             let coarse = fbm_tileable(u, v, 4, 4, 101);
             let fine = fbm_tileable(u, v, 24, 3, 202);
-            let damp = fbm_tileable(u * 0.5, v * 0.5, 3, 3, 303);
-            let crack_raw = (fbm_tileable(u, v, 8, 3, 404) - 0.5).abs();
-            let crack = if crack_raw < 0.018 {
-                1.0 - crack_raw / 0.018
-            } else {
-                0.0
-            };
+            let damp_noise = fbm_tileable(u * 0.6, v * 0.6, 3, 3, 303);
+            let bottom_band = ((1.0 - v) - 0.12).max(0.0).min(0.45) / 0.45;
+            let moss_patch = (damp_noise * 0.65 + bottom_band * 0.55 - 0.52).clamp(0.0, 1.0);
 
-            let stain = (damp * 0.75 + (1.0 - v) * 0.25).clamp(0.0, 1.0);
-            let h_val = coarse * 0.45 + fine * 0.55 - crack * 0.45;
-            heights[idx] = h_val;
+            heights[idx] = coarse * 0.42 + fine * 0.58;
 
+            // Putih-krem kapur kusam kolonial tua (desaturated), bukan kontras tajam
             let (base_r, base_g, base_b) = if is_wainscot {
-                (56.0, 74.0, 62.0)
+                (72.0, 78.0, 68.0)
             } else {
-                (178.0, 174.0, 162.0)
+                (172.0, 166.0, 152.0)
             };
 
-            let grime = 1.0 - stain * 0.36 - crack * 0.32 + (fine - 0.5) * 0.14;
-            albedo[idx * 4] = (base_r * grime).clamp(18.0, 235.0) as u8;
-            albedo[idx * 4 + 1] = (base_g * grime).clamp(18.0, 235.0) as u8;
-            albedo[idx * 4 + 2] = (base_b * (grime - stain * 0.05)).clamp(18.0, 235.0) as u8;
+            let lime_var = 0.90 + (coarse - 0.5) * 0.10 + (fine - 0.5) * 0.08;
+            let damp_darken = 1.0 - bottom_band * 0.16 * damp_noise;
+            let r = base_r * lime_var * damp_darken * (1.0 - moss_patch * 0.22);
+            let g = base_g * lime_var * damp_darken * (1.0 - moss_patch * 0.10);
+            let b = base_b * lime_var * damp_darken * (1.0 - moss_patch * 0.28);
+
+            albedo[idx * 4] = r.clamp(24.0, 215.0) as u8;
+            albedo[idx * 4 + 1] = g.clamp(24.0, 212.0) as u8;
+            albedo[idx * 4 + 2] = b.clamp(22.0, 202.0) as u8;
             albedo[idx * 4 + 3] = 255;
 
-            rough[idx] = (0.76 + fine * 0.18 - stain * 0.12).clamp(0.45, 0.96);
+            rough[idx] = (0.94 + fine * 0.06).clamp(0.90, 1.0);
         }
     }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.4)
+    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 1.8)
 }
 
 fn build_ceramic_tile_pbr(
@@ -580,7 +559,7 @@ fn build_ceramic_tile_pbr(
     let mut albedo = vec![0u8; n * 4];
     let mut heights = vec![0.0f32; n];
     let mut rough = vec![0.0f32; n];
-    let metal = vec![0.02f32; n];
+    let metal = vec![0.0f32; n];
 
     let tiles = 2.0f32;
     for y in 0..h {
@@ -597,30 +576,36 @@ fn build_ceramic_tile_pbr(
             let is_grout = edge_dist < 0.028;
             let bevel = ((edge_dist - 0.028) / 0.035).clamp(0.0, 1.0);
 
-            let speckle = fbm_tileable(u, v, 32, 3, 505);
+            let speckle = fbm_tileable(u, v, 28, 3, 505);
             let dirt = fbm_tileable(u, v, 4, 3, 606);
-            let tile_var = hash2(tile_x, tile_y, 707) * 0.07;
+            let tile_var = hash2(tile_x, tile_y, 707) * 0.05;
 
             if is_grout {
-                heights[idx] = 0.05 + speckle * 0.08;
-                let g = (46.0 + speckle * 24.0) as u8;
+                heights[idx] = 0.06 + speckle * 0.06;
+                let g = (38.0 + speckle * 14.0) as u8;
                 albedo[idx * 4] = g;
                 albedo[idx * 4 + 1] = g.saturating_sub(2);
-                albedo[idx * 4 + 2] = g.saturating_sub(5);
+                albedo[idx * 4 + 2] = g.saturating_sub(4);
                 albedo[idx * 4 + 3] = 255;
-                rough[idx] = 0.94;
+                rough[idx] = 1.0;
             } else {
-                heights[idx] = 0.55 + bevel * 0.35 + (speckle - 0.5) * 0.08;
-                let shade = 0.86 + tile_var - dirt * 0.16 + (speckle - 0.5) * 0.08;
-                albedo[idx * 4] = (176.0 * shade).clamp(40.0, 225.0) as u8;
-                albedo[idx * 4 + 1] = (172.0 * shade).clamp(40.0, 222.0) as u8;
-                albedo[idx * 4 + 2] = (160.0 * shade).clamp(40.0, 212.0) as u8;
+                // Tegel kolonial kusam dengan motif garis tepi halus
+                let border_band = if (edge_dist > 0.09 && edge_dist < 0.13) {
+                    0.92
+                } else {
+                    1.0
+                };
+                heights[idx] = 0.55 + bevel * 0.25 + (speckle - 0.5) * 0.06;
+                let shade = (0.86 + tile_var - dirt * 0.14 + (speckle - 0.5) * 0.05) * border_band;
+                albedo[idx * 4] = (144.0 * shade).clamp(38.0, 188.0) as u8;
+                albedo[idx * 4 + 1] = (140.0 * shade).clamp(38.0, 184.0) as u8;
+                albedo[idx * 4 + 2] = (128.0 * shade).clamp(36.0, 174.0) as u8;
                 albedo[idx * 4 + 3] = 255;
-                rough[idx] = (0.22 + dirt * 0.24 + (1.0 - bevel) * 0.25).clamp(0.16, 0.68);
+                rough[idx] = (0.92 + dirt * 0.08).clamp(0.88, 1.0);
             }
         }
     }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.6)
+    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.2)
 }
 
 fn build_stone_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
@@ -673,22 +658,34 @@ fn build_wood_pbr(
             let u = x as f32 / w as f32;
             let idx = (y * w + x) as usize;
 
-            let warp = fbm_tileable(u, v, 4, 3, 901) * 0.16;
-            let rings = ((u + warp) * 18.0 * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-            let micro = fbm_tileable(u * 4.0, v * 0.5, 16, 2, 902);
-            let grain = rings * 0.72 + micro * 0.28;
+            // Serat kayu jati/meranti memanjang sepanjang sumbu V, bebas pola gelombang berulang
+            let plank_id = (u * 4.0).floor() as i32;
+            let plank_u = (u * 4.0).fract();
+            let seam = if plank_u < 0.025 || plank_u > 0.975 {
+                0.65
+            } else {
+                1.0
+            };
+            let plank_tone = 0.92 + hash2(plank_id, 11, 905) * 0.14;
 
-            heights[idx] = grain;
+            let fiber_long = fbm_tileable(u * 10.0, v * 0.45, 8, 4, 901);
+            let fiber_fine = fbm_tileable(u * 22.0, v * 1.2, 16, 2, 902);
+            let weather = fbm_tileable(u * 2.0, v * 1.5, 4, 3, 903);
+            let grain = (fiber_long * 0.65 + fiber_fine * 0.35).clamp(0.0, 1.0);
+
+            heights[idx] = grain * seam;
             for ch in 0..3 {
                 let l = c_light[ch] as f32;
                 let d = c_dark[ch] as f32;
-                albedo[idx * 4 + ch] = (d + (l - d) * grain).clamp(10.0, 240.0) as u8;
+                let base = d + (l - d) * grain;
+                let weathered = base * plank_tone * seam * (0.90 + weather * 0.14);
+                albedo[idx * 4 + ch] = weathered.clamp(12.0, 200.0) as u8;
             }
             albedo[idx * 4 + 3] = 255;
-            rough[idx] = (base_rough + (1.0 - grain) * 0.22).clamp(0.24, 0.88);
+            rough[idx] = (base_rough + (1.0 - grain) * 0.06).clamp(0.88, 1.0);
         }
     }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.5)
+    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.0)
 }
 
 fn build_metal_pbr(
@@ -740,25 +737,24 @@ fn build_forest_soil_pbr(
         for x in 0..w {
             let u = x as f32 / w as f32;
             let idx = (y * w + x) as usize;
-            let clods = fbm_tileable(u, v, 12, 4, 1101);
-            let pebbles = fbm_tileable(u, v, 32, 2, 1102);
-            let moss = (fbm_tileable(u, v, 4, 3, 1103) - 0.52).max(0.0) * 2.1;
-            let wetness = (fbm_tileable(u * 1.8, v * 2.2, 6, 3, 1104) - 0.56).max(0.0) * 2.0;
+            let clods = fbm_tileable(u, v, 10, 4, 1101);
+            let grit = fbm_tileable(u, v, 28, 2, 1102);
+            let damp = fbm_tileable(u * 1.4, v * 1.4, 4, 3, 1104);
 
-            heights[idx] = clods * 0.65 + pebbles * 0.35;
-            let damp = 1.0 - wetness * 0.20;
-            let soil_r = (46.0 + clods * 34.0 + pebbles * 18.0) * damp;
-            let soil_g = (36.0 + clods * 28.0 + moss * 34.0) * damp;
-            let soil_b = (24.0 + clods * 18.0) * damp;
+            heights[idx] = clods * 0.65 + grit * 0.35;
+            let moisture = 0.84 + damp * 0.22;
+            let soil_r = (44.0 + clods * 22.0 + grit * 8.0) * moisture;
+            let soil_g = (36.0 + clods * 18.0 + grit * 6.0) * moisture;
+            let soil_b = (26.0 + clods * 13.0 + grit * 4.0) * moisture;
 
-            albedo[idx * 4] = soil_r.clamp(12.0, 160.0) as u8;
-            albedo[idx * 4 + 1] = soil_g.clamp(12.0, 165.0) as u8;
-            albedo[idx * 4 + 2] = soil_b.clamp(10.0, 130.0) as u8;
+            albedo[idx * 4] = soil_r.clamp(14.0, 110.0) as u8;
+            albedo[idx * 4 + 1] = soil_g.clamp(12.0, 96.0) as u8;
+            albedo[idx * 4 + 2] = soil_b.clamp(10.0, 78.0) as u8;
             albedo[idx * 4 + 3] = 255;
-            rough[idx] = (0.84 + pebbles * 0.12 - moss * 0.08 - wetness * 0.20).clamp(0.46, 0.98);
+            rough[idx] = (0.94 + grit * 0.06).clamp(0.90, 1.0);
         }
     }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 4.2)
+    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.2)
 }
 
 fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
@@ -919,4 +915,42 @@ fn build_fabric_or_skin_pbr(
         }
     }
     pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 1.4)
+}
+
+fn build_skin_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+    let w = 256u32;
+    let h = 256u32;
+    let n = (w * h) as usize;
+    let mut albedo = vec![0u8; n * 4];
+    let mut heights = vec![0.0f32; n];
+    let mut rough = vec![0.0f32; n];
+    let metal = vec![0.0f32; n];
+
+    for y in 0..h {
+        let v = y as f32 / h as f32;
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let idx = (y * w + x) as usize;
+
+            // Rona kulit sawo matang natural hangat + variasi lembut buku jari & pori frekuensi tinggi
+            let tone_var = fbm_tileable(u, v, 4, 3, 1601);
+            let pores = fbm_tileable(u, v, 48, 2, 1602);
+            let micro_crease = fbm_tileable(u * 2.0, v * 0.8, 24, 2, 1603);
+            let warmth = (tone_var - 0.5) * 0.08;
+            let pore_contrast = (pores - 0.5) * 0.055 + (micro_crease - 0.5) * 0.03;
+
+            heights[idx] = 0.5 + (pores - 0.5) * 0.25 + (micro_crease - 0.5) * 0.15;
+
+            let r = 164.0 * (1.0 + warmth * 1.15 + pore_contrast);
+            let g = 114.0 * (1.0 + warmth * 0.85 + pore_contrast);
+            let b = 82.0 * (1.0 + warmth * 0.65 + pore_contrast);
+
+            albedo[idx * 4] = r.clamp(80.0, 210.0) as u8;
+            albedo[idx * 4 + 1] = g.clamp(55.0, 165.0) as u8;
+            albedo[idx * 4 + 2] = b.clamp(38.0, 130.0) as u8;
+            albedo[idx * 4 + 3] = 255;
+            rough[idx] = (0.96 + (pores - 0.5) * 0.04).clamp(0.92, 1.0);
+        }
+    }
+    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 0.9)
 }

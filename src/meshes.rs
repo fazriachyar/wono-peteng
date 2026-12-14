@@ -572,97 +572,168 @@ pub fn build_bima_hand_mesh(holding_phone: bool) -> Mesh {
     let mut col = Vec::new();
     let mut idx = Vec::new();
 
-    let skin = [1.0, 0.96, 0.93, 1.0];
-    let knuckle = [0.90, 0.84, 0.80, 1.0];
+    let skin = [1.0, 0.98, 0.96, 1.0];
+    let knuckle = [0.95, 0.91, 0.88, 1.0];
+    let palm_inner = [0.97, 0.94, 0.91, 1.0];
 
+    // Pergelangan tangan silindris proporsional (14 segmen)
     push_cylinder(
         &mut pos,
         &mut norm,
         &mut uv,
         &mut col,
         &mut idx,
-        Vec3::new(0.0, 0.0, 0.09),
-        Vec3::new(0.0, 0.0, 0.01),
-        0.028,
-        0.032,
-        12,
+        Vec3::new(0.0, 0.0, 0.095),
+        Vec3::new(0.0, 0.0, 0.008),
+        0.027,
+        0.031,
+        14,
         skin,
     );
+
+    // Telapak tangan berketebalan natural (~2.8 cm) + pangkal ibu jari (thenar)
     push_beveled_box(
         &mut pos,
         &mut norm,
         &mut uv,
         &mut col,
         &mut idx,
-        Vec3::new(0.0, -0.004, -0.032),
-        Vec3::new(0.072, 0.026, 0.082),
+        Vec3::new(0.0, -0.004, -0.034),
+        Vec3::new(0.076, 0.028, 0.084),
         3.0,
-        skin,
+        palm_inner,
     );
 
     if holding_phone {
-        for (fi, x_off) in [-0.026f32, -0.009, 0.009, 0.026].iter().enumerate() {
-            let len = 0.056 - (fi as f32 - 1.5).abs() * 0.005;
+        // Pangkal ibu jari (thenar eminence) di sisi dalam (+X untuk tangan kiri)
+        push_cylinder(
+            &mut pos,
+            &mut norm,
+            &mut uv,
+            &mut col,
+            &mut idx,
+            Vec3::new(0.026, -0.002, -0.004),
+            Vec3::new(0.038, 0.004, -0.034),
+            0.015,
+            0.012,
+            10,
+            palm_inner,
+        );
+
+        // 4 jari beruas (3 phalanges) melengkung alami menopang & menggenggam bodi HP
+        let finger_x = [-0.027_f32, -0.009, 0.009, 0.027];
+        let finger_len = [0.056_f32, 0.064, 0.061, 0.048];
+        for (fi, (&x_off, &total_len)) in finger_x.iter().zip(finger_len.iter()).enumerate() {
+            let r_base = if fi == 3 { 0.0068 } else { 0.0076 };
+            let p0 = Vec3::new(x_off, -0.006, -0.072);
+            let p1 = Vec3::new(x_off, -0.002, -0.072 - total_len * 0.42);
+            let p2 = Vec3::new(x_off * 0.96, 0.008, -0.072 - total_len * 0.76);
+            let p3 = Vec3::new(x_off * 0.92, 0.017, -0.072 - total_len);
             push_cylinder(
                 &mut pos,
                 &mut norm,
                 &mut uv,
                 &mut col,
                 &mut idx,
-                Vec3::new(*x_off, -0.006, -0.070),
-                Vec3::new(*x_off, 0.014, -0.070 - len),
-                0.0075,
-                0.0062,
+                p0,
+                p1,
+                r_base,
+                r_base * 0.90,
                 10,
                 knuckle,
             );
-        }
-        push_cylinder(
-            &mut pos,
-            &mut norm,
-            &mut uv,
-            &mut col,
-            &mut idx,
-            Vec3::new(0.034, 0.004, -0.025),
-            Vec3::new(0.044, 0.024, -0.068),
-            0.009,
-            0.0075,
-            10,
-            skin,
-        );
-    } else {
-        for z_off in [-0.064f32, -0.046, -0.028, -0.010] {
-            let p_knuckle = Vec3::new(-0.032, -0.004, z_off);
-            let p_mid = Vec3::new(-0.044, -0.026, z_off);
-            let p_tip = Vec3::new(-0.020, -0.042, z_off);
             push_cylinder(
-                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_knuckle, p_mid, 0.008, 0.007,
-                10, knuckle,
+                &mut pos,
+                &mut norm,
+                &mut uv,
+                &mut col,
+                &mut idx,
+                p1,
+                p2,
+                r_base * 0.90,
+                r_base * 0.80,
+                10,
+                skin,
             );
             push_cylinder(
-                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_mid, p_tip, 0.007, 0.0058, 10,
+                &mut pos,
+                &mut norm,
+                &mut uv,
+                &mut col,
+                &mut idx,
+                p2,
+                p3,
+                r_base * 0.80,
+                r_base * 0.68,
+                10,
                 skin,
             );
         }
+
+        // Ibu jari terpisah 2 ruas di sisi dalam menggenggam tepi HP
+        let t0 = Vec3::new(0.036, 0.003, -0.026);
+        let t1 = Vec3::new(0.046, 0.014, -0.048);
+        let t2 = Vec3::new(0.043, 0.020, -0.070);
+        push_cylinder(
+            &mut pos, &mut norm, &mut uv, &mut col, &mut idx, t0, t1, 0.010, 0.0088, 10, knuckle,
+        );
+        push_cylinder(
+            &mut pos, &mut norm, &mut uv, &mut col, &mut idx, t1, t2, 0.0088, 0.0072, 10, skin,
+        );
+    } else {
+        // Pangkal ibu jari tangan kanan di sisi dalam (-X)
         push_cylinder(
             &mut pos,
             &mut norm,
             &mut uv,
             &mut col,
             &mut idx,
-            Vec3::new(0.028, 0.006, -0.018),
-            Vec3::new(0.016, 0.024, -0.062),
-            0.0095,
-            0.0075,
+            Vec3::new(0.022, -0.001, -0.004),
+            Vec3::new(0.032, 0.005, -0.030),
+            0.015,
+            0.012,
             10,
-            skin,
+            palm_inner,
+        );
+
+        // 4 jari beruas (3 phalanges) melingkari gagang senter secara alami
+        let finger_z = [-0.064_f32, -0.046, -0.028, -0.010];
+        let finger_scale = [0.96_f32, 1.04, 1.0, 0.86];
+        for (&z_off, &s) in finger_z.iter().zip(finger_scale.iter()) {
+            let p_knuckle = Vec3::new(-0.032, -0.003, z_off);
+            let p_prox = Vec3::new(-0.044 * s, -0.018 * s, z_off);
+            let p_mid = Vec3::new(-0.034 * s, -0.034 * s, z_off);
+            let p_tip = Vec3::new(-0.014 * s, -0.036 * s, z_off);
+            push_cylinder(
+                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_knuckle, p_prox, 0.0082,
+                0.0074, 10, knuckle,
+            );
+            push_cylinder(
+                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_prox, p_mid, 0.0074, 0.0065,
+                10, skin,
+            );
+            push_cylinder(
+                &mut pos, &mut norm, &mut uv, &mut col, &mut idx, p_mid, p_tip, 0.0065, 0.0054,
+                10, skin,
+            );
+        }
+
+        // Ibu jari terpisah 2 ruas menekan bagian atas bodi senter
+        let t0 = Vec3::new(0.028, 0.005, -0.018);
+        let t1 = Vec3::new(0.024, 0.018, -0.042);
+        let t2 = Vec3::new(0.013, 0.022, -0.064);
+        push_cylinder(
+            &mut pos, &mut norm, &mut uv, &mut col, &mut idx, t0, t1, 0.010, 0.0088, 10, knuckle,
+        );
+        push_cylinder(
+            &mut pos, &mut norm, &mut uv, &mut col, &mut idx, t1, t2, 0.0088, 0.0072, 10, skin,
         );
     }
 
     finalize_mesh(pos, norm, uv, col, idx)
 }
 
-/// Lengan baju seragam jagawana dari siku ke pergelangan.
+/// Lengan baju seragam jagawana Polhut hijau-kecokelatan dengan manset kain di pergelangan.
 pub fn build_bima_sleeve_mesh() -> Mesh {
     let mut pos = Vec::new();
     let mut norm = Vec::new();
@@ -670,31 +741,33 @@ pub fn build_bima_sleeve_mesh() -> Mesh {
     let mut col = Vec::new();
     let mut idx = Vec::new();
 
+    // Lengan bawah seragam (siku ke pergelangan)
     push_cylinder(
         &mut pos,
         &mut norm,
         &mut uv,
         &mut col,
         &mut idx,
-        Vec3::new(0.0, -0.04, 0.34),
-        Vec3::new(0.0, 0.0, 0.085),
-        0.048,
-        0.036,
-        14,
+        Vec3::new(0.0, -0.036, 0.35),
+        Vec3::new(0.0, 0.0, 0.108),
+        0.049,
+        0.038,
+        16,
         [1.0, 1.0, 1.0, 1.0],
     );
+    // Manset kain lipat di pergelangan tangan
     push_cylinder(
         &mut pos,
         &mut norm,
         &mut uv,
         &mut col,
         &mut idx,
-        Vec3::new(0.0, 0.0, 0.105),
+        Vec3::new(0.0, 0.0, 0.114),
         Vec3::new(0.0, 0.0, 0.082),
-        0.040,
+        0.041,
         0.039,
-        14,
-        [0.86, 0.88, 0.84, 1.0],
+        16,
+        [0.88, 0.87, 0.82, 1.0],
     );
 
     finalize_mesh(pos, norm, uv, col, idx)
