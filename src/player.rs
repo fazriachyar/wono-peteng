@@ -502,7 +502,7 @@ fn collect_mobile_controls(
             let start = touch.start_position();
             if start.x < width * 0.45 && (start - joystick_center).length() < 112.0 {
                 let offset = touch.position() - joystick_center;
-                controls.movement = Vec2::new(offset.x, -offset.y).clamp_length_max(56.0) / 56.0;
+                controls.movement = Vec2::new(offset.x, offset.y).clamp_length_max(56.0) / 56.0;
             } else if start.x > width * 0.40 && start.y < height - 185.0 {
                 controls.look_delta += touch.delta() * 1.15;
             }
@@ -510,7 +510,7 @@ fn collect_mobile_controls(
 
         if let Ok(mut knob) = knob_q.get_single_mut() {
             knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
-            knob.bottom = Val::Px(45.0 + controls.movement.y * 32.0);
+            knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
         }
     }
 

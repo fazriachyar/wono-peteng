@@ -66,3 +66,6 @@ crate-type = ["cdylib", "rlib"]
 [package.metadata.android.signing.release]
 path = "release.keystore"
 keystore_password = "android"
+
+[package.metadata.android.application.activity]
+orientation = "landscape"
