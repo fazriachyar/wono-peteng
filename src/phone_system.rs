@@ -5,6 +5,7 @@ use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{ChapterObjective, DayNightCycle, GamePhase, MissionState};
 use bevy::ecs::system::SystemParam;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 pub struct PhonePlugin;
@@ -22,6 +23,7 @@ impl Plugin for PhonePlugin {
                     update_cutscene_and_phone_input,
                     render_3d_phone_screen_texture,
                     sync_hud_overlay,
+                    handle_phone_chat_scroll,
                 )
                     .chain()
                     .after(PlayerInputSet)
@@ -135,6 +137,8 @@ pub struct PhoneState {
     pub camera_target_kind: Option<CameraTargetKind>,
     pub unread_messages: u32,
     pub dirty_screen: bool,
+    pub quest_collapsed: bool,
+    pub scroll_to_bottom: bool,
     pub typing_active: bool,
     typing_elapsed: f32,
     typing_duration: f32,
@@ -162,6 +166,8 @@ impl Default for PhoneState {
             camera_target_kind: None,
             unread_messages: 0,
             dirty_screen: true,
+            quest_collapsed: false,
+            scroll_to_bottom: true,
             typing_active: false,
             typing_elapsed: 0.0,
             typing_duration: 0.0,
@@ -256,6 +262,12 @@ struct ViewfinderMetaText;
 #[derive(Component)]
 struct ViewfinderStatusText;
 
+#[derive(Component)]
+struct PhoneScrollContainer;
+
+#[derive(Component)]
+struct QuestToggleBtnText;
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum PhoneUiAction {
     OpenPhone,
@@ -265,6 +277,9 @@ enum PhoneUiAction {
     ClosePhone,
     ContextAction,
     SnapPhoto,
+    ScrollUp,
+    ScrollDown,
+    ToggleQuestPanel,
 }
 
 fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
@@ -390,8 +405,56 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 });
             });
 
+            // Header Daftar Quest + Tombol Collapse/Uncollapse
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new("DAFTAR QUEST"),
+                    TextFont {
+                        font_size: 11.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.72, 0.90, 0.78)),
+                ));
+                hdr.spawn((
+                    Button,
+                    Node {
+                        width: Val::Px(26.0),
+                        height: Val::Px(20.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.10, 0.18, 0.14, 0.92)),
+                    BorderColor(Color::srgba(0.36, 0.68, 0.48, 0.82)),
+                    BorderRadius::all(Val::Px(5.0)),
+                    PhoneUiAction::ToggleQuestPanel,
+                ))
+                .with_children(|btn| {
+                    btn.spawn((
+                        Text::new("-"),
+                        TextFont {
+                            font_size: 13.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.92, 0.98, 0.94)),
+                        QuestToggleBtnText,
+                    ));
+                });
+            });
+
             // Daftar Quest Aktif
             p.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    ..default()
+                },
                 Text::new("WONO PETENG — CHAPTER 1"),
                 TextFont {
                     font_size: 12.5,
@@ -528,17 +591,22 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     spawn_phone_tab_button(tabs, "Tutup", PhoneUiAction::ClosePhone, false);
                 });
 
-            // Chat / App Content Area
+            // Chat / App Content Area (Scrollable & Constrained inside Phone Frame)
             phone_ui
                 .spawn((
                     Node {
                         width: Val::Percent(100.0),
                         flex_grow: 1.0,
+                        flex_shrink: 1.0,
+                        min_height: Val::Px(0.0),
                         padding: UiRect::all(Val::Px(12.0)),
                         border: UiRect::all(Val::Px(1.0)),
-                        overflow: Overflow::clip(),
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
                         ..default()
                     },
+                    ScrollPosition::default(),
+                    PhoneScrollContainer,
                     BackgroundColor(Color::srgba(0.05, 0.09, 0.07, 0.92)),
                     BorderColor(Color::srgba(0.22, 0.44, 0.30, 0.65)),
                     BorderRadius::all(Val::Px(10.0)),
@@ -547,12 +615,53 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     body.spawn((
                         Text::new(""),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: 13.5,
                             ..default()
                         },
                         TextColor(Color::srgb(0.88, 0.97, 0.90)),
                         PhoneBodyText,
                     ));
+                });
+
+            // Scroll Control Bar (Atas / Bawah untuk Desktop & Sentuh)
+            phone_ui
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    column_gap: Val::Px(8.0),
+                    justify_content: JustifyContent::FlexEnd,
+                    ..default()
+                })
+                .with_children(|scroll_bar| {
+                    for (label, act) in [
+                        ("^ Atas", PhoneUiAction::ScrollUp),
+                        ("v Bawah", PhoneUiAction::ScrollDown),
+                    ] {
+                        scroll_bar
+                            .spawn((
+                                Button,
+                                Node {
+                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.08, 0.14, 0.10, 0.92)),
+                                BorderColor(Color::srgba(0.26, 0.52, 0.36, 0.72)),
+                                BorderRadius::all(Val::Px(6.0)),
+                                act,
+                            ))
+                            .with_children(|btn| {
+                                btn.spawn((
+                                    Text::new(label),
+                                    TextFont {
+                                        font_size: 11.5,
+                                        ..default()
+                                    },
+                                    TextColor(Color::srgb(0.80, 0.95, 0.85)),
+                                ));
+                            });
+                    }
                 });
 
             // Contextual Action Button (Lanjut Briefing / Kirim Konfirmasi Tugas)
@@ -891,6 +1000,7 @@ fn handle_phone_ui_buttons(
     genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
     stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
+    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<PhoneScrollContainer>>,
     interactions: Query<(&Interaction, &PhoneUiAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -974,7 +1084,71 @@ fn handle_phone_ui_buttons(
                     );
                 }
             }
+            PhoneUiAction::ScrollUp => {
+                if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
+                    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+                    scroll.offset_y = (scroll.offset_y - 96.0).clamp(0.0, max_y);
+                    phone.scroll_to_bottom = false;
+                }
+            }
+            PhoneUiAction::ScrollDown => {
+                if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
+                    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+                    scroll.offset_y = (scroll.offset_y + 96.0).clamp(0.0, max_y);
+                    phone.scroll_to_bottom = false;
+                }
+            }
+            PhoneUiAction::ToggleQuestPanel => {
+                phone.quest_collapsed = !phone.quest_collapsed;
+            }
         }
+    }
+}
+
+fn handle_phone_chat_scroll(
+    phase: Res<GamePhase>,
+    mut phone: ResMut<PhoneState>,
+    mut wheel_ev: EventReader<MouseWheel>,
+    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<PhoneScrollContainer>>,
+    mut last_msg_key: Local<(usize, usize, bool)>,
+) {
+    let is_sms_visible = *phase != GamePhase::MainMenu
+        && ((*phase == GamePhase::IntroSmsCutscene)
+            || (phone.is_open && phone.active_tab == PhoneTab::Sms));
+    let key = (phone.cutscene_step, phone.incoming_messages.len(), is_sms_visible);
+    if key != *last_msg_key {
+        *last_msg_key = key;
+        if is_sms_visible {
+            phone.scroll_to_bottom = true;
+        }
+    }
+
+    let Ok((mut scroll, computed)) = scroll_q.get_single_mut() else {
+        return;
+    };
+    let max_y = (computed.content_size().y - computed.size().y).max(0.0);
+
+    if is_sms_visible || phone.is_open {
+        let mut delta = 0.0_f32;
+        for ev in wheel_ev.read() {
+            delta += match ev.unit {
+                MouseScrollUnit::Line => ev.y * 34.0,
+                MouseScrollUnit::Pixel => ev.y,
+            };
+        }
+        if delta.abs() > 0.01 {
+            scroll.offset_y = (scroll.offset_y - delta).clamp(0.0, max_y);
+            phone.scroll_to_bottom = false;
+        }
+    } else {
+        wheel_ev.clear();
+    }
+
+    if phone.scroll_to_bottom && max_y > 0.0 {
+        scroll.offset_y = max_y;
+        phone.scroll_to_bottom = false;
+    } else {
+        scroll.offset_y = scroll.offset_y.clamp(0.0, max_y);
     }
 }
 
@@ -1543,7 +1717,7 @@ struct HudCoreQueries<'w, 's> {
     top_q: Query<
         'w,
         's,
-        &'static mut Text,
+        (&'static mut Text, &'static mut Node, &'static mut Visibility),
         (
             With<HudTopBarText>,
             Without<HudHealthText>,
@@ -1555,6 +1729,38 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
+            Without<crate::GraphicsLabelText>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    quest_toggle_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<QuestToggleBtnText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1573,6 +1779,7 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1591,6 +1798,7 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1608,6 +1816,7 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1626,6 +1835,7 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1644,6 +1854,7 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1666,6 +1877,7 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1685,6 +1897,7 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1706,6 +1919,7 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1724,6 +1938,7 @@ struct HudCoreQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<CameraViewfinderRoot>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1746,6 +1961,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1765,6 +1981,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1783,6 +2000,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1801,6 +2019,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1818,6 +2037,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1837,6 +2057,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<ViewfinderMetaText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1854,6 +2075,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneActionButton>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<HudTopBarText>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1879,6 +2101,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<PhoneActionButtonText>,
             Without<ViewfinderStatusText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1897,6 +2120,7 @@ struct PhoneUiQueries<'w, 's> {
             Without<PhoneSmsTabText>,
             Without<PhoneActionButtonText>,
             Without<ViewfinderMetaText>,
+            Without<QuestToggleBtnText>,
             Without<crate::GraphicsLabelText>,
         ),
     >,
@@ -1968,7 +2192,21 @@ fn sync_hud_overlay(
         .as_ref()
         .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
 
-    if let Ok(mut top_text) = hud.top_q.get_single_mut() {
+    if let Ok(mut toggle_txt) = hud.quest_toggle_text_q.get_single_mut() {
+        toggle_txt.0 = if phone.quest_collapsed { "+" } else { "-" }.to_string();
+    }
+
+    if let Ok((mut top_text, mut top_node, mut top_vis)) = hud.top_q.get_single_mut() {
+        top_node.display = if phone.quest_collapsed {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        *top_vis = if phone.quest_collapsed {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         let quest_lines = match *phase {
             GamePhase::MainMenu => "MENU UTAMA".to_string(),
             GamePhase::IntroSmsCutscene => {

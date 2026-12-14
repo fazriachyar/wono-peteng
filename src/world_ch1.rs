@@ -83,6 +83,7 @@ impl Plugin for WorldCh1Plugin {
                 (
                     spawn_world_ch1,
                     animate_night_particles,
+                    animate_main_menu_weather,
                     animate_tree_sway,
                     sync_optional_model_visibility,
                     update_spatial_audio_volumes,
@@ -137,6 +138,25 @@ pub struct RadioInteractable;
 
 #[derive(Component)]
 pub struct ArchiveTapeInteractable;
+
+#[derive(Component)]
+pub struct MainMenuCloud {
+    pub speed: f32,
+    pub base_z: f32,
+    pub span: f32,
+}
+
+#[derive(Component)]
+pub struct MenuRainDrop {
+    pub speed: f32,
+    pub base_x: f32,
+    pub base_z: f32,
+    pub top_y: f32,
+    pub bottom_y: f32,
+}
+
+#[derive(Component)]
+pub struct MenuRainAudio;
 
 #[derive(Component)]
 pub struct ForbiddenNoteInteractable;
@@ -489,6 +509,69 @@ fn spawn_world_ch1(
         return;
     }
     *world_spawned = true;
+
+    if let Some(menu_rain_entity) = spawn_audio(
+        &mut commands,
+        &game_assets,
+        "rain_ambience",
+        PlaybackSettings::LOOP.with_volume(Volume::new(0.28)),
+        None,
+    ) {
+        commands.entity(menu_rain_entity).insert(MenuRainAudio);
+    }
+
+    let cloud_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let cloud_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.56, 0.62, 0.70, 0.52),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
+    let mut weather_rng = StdRng::seed_from_u64(99041);
+    for idx in 0..16 {
+        let cx = weather_rng.gen_range(-42.0..42.0);
+        let cz = weather_rng.gen_range(-42.0..18.0);
+        let cy = weather_rng.gen_range(21.0..27.5);
+        let sx = weather_rng.gen_range(12.0..24.0);
+        let sz = weather_rng.gen_range(8.0..15.0);
+        commands.spawn((
+            Mesh3d(cloud_mesh.clone()),
+            MeshMaterial3d(cloud_mat.clone()),
+            Transform::from_xyz(cx, cy, cz).with_scale(Vec3::new(sx, 1.2 + (idx % 3) as f32 * 0.45, sz)),
+            Visibility::Visible,
+            MainMenuCloud {
+                speed: weather_rng.gen_range(0.55..1.35),
+                base_z: cz,
+                span: 48.0,
+            },
+        ));
+    }
+
+    let rain_mesh = meshes.add(Cuboid::new(0.018, 0.88, 0.018));
+    let rain_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.72, 0.80, 0.88, 0.42),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
+    for _ in 0..95 {
+        let rx = weather_rng.gen_range(-10.0..18.0);
+        let rz = weather_rng.gen_range(-6.0..18.0);
+        let ry = weather_rng.gen_range(0.8..12.0);
+        commands.spawn((
+            Mesh3d(rain_mesh.clone()),
+            MeshMaterial3d(rain_mat.clone()),
+            Transform::from_xyz(rx, ry, rz).with_rotation(Quat::from_rotation_z(0.08)),
+            Visibility::Visible,
+            MenuRainDrop {
+                speed: weather_rng.gen_range(12.5..18.5),
+                base_x: rx,
+                base_z: rz,
+                top_y: 12.5,
+                bottom_y: 0.2,
+            },
+        ));
+    }
 
     spawn_spatial_loop(
         &mut commands,
@@ -2860,16 +2943,76 @@ fn spawn_forest_foliage(
         }
     }
 
-    let shrub_mesh = meshes.add(Sphere::new(0.58));
-    for index in 0..14 {
-        let z = 12.0 + index as f32 * 4.6;
+    let shrub_mesh = meshes.add(Sphere::new(0.55));
+    let leaf_litter_mesh = meshes.add(Cuboid::new(0.45, 0.03, 0.35));
+
+    // Clustered shrubs along path edges and tree clearings (irregular natural spacing)
+    for index in 0..22 {
+        let z = 11.5 + index as f32 * 2.9 + rng.gen_range(-0.8..0.8);
         for side in [-1.0, 1.0] {
-            let x = side * 5.85;
+            if rng.gen_bool(0.32) {
+                continue;
+            }
+            let x = side * rng.gen_range(4.9..6.9);
+            let s = rng.gen_range(0.75..1.35);
             commands.spawn((
                 Mesh3d(shrub_mesh.clone()),
                 MeshMaterial3d(mats.pine_foliage.clone()),
-                Transform::from_xyz(x, terrain_height_at(x, z) + 0.36, z)
-                    .with_scale(Vec3::new(1.35, 0.72, 1.0)),
+                Transform::from_xyz(x, terrain_height_at(x, z) + 0.28 * s, z)
+                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
+                    .with_scale(Vec3::new(1.3 * s, 0.68 * s, 1.05 * s)),
+            ));
+        }
+    }
+
+    // Undergrowth clusters around placed tree bases (ferns/grass & fallen leaf litter)
+    for tree_pos in &placed_trees {
+        let cluster_count = rng.gen_range(3..7);
+        for _ in 0..cluster_count {
+            let angle = rng.gen_range(0.0..TAU);
+            let dist = rng.gen_range(0.65..2.45);
+            let gx = tree_pos.x + angle.cos() * dist;
+            let gz = tree_pos.y + angle.sin() * dist;
+            if is_on_front_path(gx, gz, 4.6) || near_remote_hut(gx, gz, 5.0) {
+                continue;
+            }
+            let gy = terrain_height_at(gx, gz) - 0.03;
+            let gs = rng.gen_range(0.85..1.85);
+            commands.spawn((
+                Mesh3d(grass_mesh.clone()),
+                MeshMaterial3d(mats.grass_foliage.clone()),
+                Transform::from_xyz(gx, gy, gz)
+                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
+                    .with_scale(Vec3::new(gs, gs * rng.gen_range(0.85..1.45), gs)),
+            ));
+        }
+        if rng.gen_bool(0.65) {
+            let angle = rng.gen_range(0.0..TAU);
+            let dist = rng.gen_range(0.9..2.6);
+            let sx = tree_pos.x + angle.cos() * dist;
+            let sz = tree_pos.y + angle.sin() * dist;
+            if !is_on_front_path(sx, sz, 4.8) && !near_remote_hut(sx, sz, 5.2) {
+                let s = rng.gen_range(0.65..1.25);
+                commands.spawn((
+                    Mesh3d(shrub_mesh.clone()),
+                    MeshMaterial3d(mats.pine_foliage.clone()),
+                    Transform::from_xyz(sx, terrain_height_at(sx, sz) + 0.24 * s, sz)
+                        .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
+                        .with_scale(Vec3::new(1.25 * s, 0.62 * s, 1.1 * s)),
+                ));
+            }
+        }
+        if rng.gen_bool(0.55) {
+            let angle = rng.gen_range(0.0..TAU);
+            let dist = rng.gen_range(0.5..1.8);
+            let lx = tree_pos.x + angle.cos() * dist;
+            let lz = tree_pos.y + angle.sin() * dist;
+            commands.spawn((
+                Mesh3d(leaf_litter_mesh.clone()),
+                MeshMaterial3d(mats.forest_leaf.clone()),
+                Transform::from_xyz(lx, terrain_height_at(lx, lz) + 0.015, lz)
+                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
+                    .with_scale(Vec3::splat(rng.gen_range(0.9..1.8))),
             ));
         }
     }
@@ -2919,10 +3062,11 @@ fn spawn_forest_foliage(
         ));
     }
 
-    for _ in 0..900 {
-        let x: f32 = rng.gen_range(-60.0..60.0);
-        let z: f32 = rng.gen_range(-68.0..68.0);
-        if is_on_front_path(x, z, 5.4) || near_remote_hut(x, z, 5.0) {
+    // Uneven, noise-clustered forest floor grass (leaving natural dirt clearings & footpaths)
+    for _ in 0..950 {
+        let x: f32 = rng.gen_range(-62.0..62.0);
+        let z: f32 = rng.gen_range(-70.0..70.0);
+        if is_on_front_path(x, z, 4.4) || near_remote_hut(x, z, 4.8) {
             continue;
         }
         if x.abs() < 6.4 && z > -7.2 && z < 7.6 {
@@ -2931,15 +3075,76 @@ fn spawn_forest_foliage(
         if x.abs() < 1.35 && z > -10.0 && z < 14.0 {
             continue;
         }
+        let density = foliage_cluster_density(x, z);
+        if rng.gen::<f32>() > density {
+            continue;
+        }
         let y = terrain_height_at(x, z) - 0.03;
-        let s = rng.gen_range(0.75..1.75);
+        let s = rng.gen_range(0.75..1.80) * (0.75 + density * 0.45);
         commands.spawn((
             Mesh3d(grass_mesh.clone()),
             MeshMaterial3d(mats.grass_foliage.clone()),
             Transform::from_xyz(x, y, z)
                 .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                .with_scale(Vec3::new(s, s * rng.gen_range(0.8..1.35), s)),
+                .with_scale(Vec3::new(s, s * rng.gen_range(0.85..1.40), s)),
         ));
+    }
+}
+
+fn foliage_cluster_density(x: f32, z: f32) -> f32 {
+    let wave_a = (x * 0.14 + z * 0.11).sin();
+    let wave_b = (x * 0.07 - z * 0.16 + 1.3).cos();
+    let wave_c = ((x + z) * 0.23).sin() * 0.5;
+    ((wave_a * 0.45 + wave_b * 0.40 + wave_c * 0.15) * 0.5 + 0.52).clamp(0.12, 0.96)
+}
+
+fn animate_main_menu_weather(
+    mut commands: Commands,
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    mut clouds: Query<(&mut Transform, &mut Visibility, &MainMenuCloud), Without<MenuRainDrop>>,
+    mut drops: Query<(&mut Transform, &mut Visibility, &MenuRainDrop), Without<MainMenuCloud>>,
+    menu_audio: Query<Entity, With<MenuRainAudio>>,
+) {
+    let dt = time.delta_secs();
+    let in_menu = *phase == GamePhase::MainMenu;
+
+    for (mut tf, mut vis, cloud) in &mut clouds {
+        *vis = if in_menu {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if in_menu {
+            tf.translation.x += cloud.speed * dt;
+            if tf.translation.x > cloud.span {
+                tf.translation.x = -cloud.span;
+                tf.translation.z = cloud.base_z;
+            }
+        }
+    }
+
+    for (mut tf, mut vis, drop) in &mut drops {
+        *vis = if in_menu {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if in_menu {
+            tf.translation.y -= drop.speed * dt;
+            tf.translation.x -= drop.speed * 0.06 * dt;
+            if tf.translation.y < drop.bottom_y {
+                tf.translation.y = drop.top_y;
+                tf.translation.x = drop.base_x;
+                tf.translation.z = drop.base_z;
+            }
+        }
+    }
+
+    if !in_menu {
+        for entity in &menu_audio {
+            commands.entity(entity).despawn_recursive();
+        }
     }
 }
 

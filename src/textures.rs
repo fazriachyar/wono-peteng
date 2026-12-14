@@ -173,7 +173,7 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             forest_leaf: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.30, 0.17, 0.075),
+                base_color: Color::srgb(0.24, 0.22, 0.11),
                 perceptual_roughness: 0.96,
                 ..default()
             }),
@@ -186,19 +186,21 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             pine_foliage: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.76, 0.80, 0.72),
                 base_color_texture: Some(canopy.0),
                 normal_map_texture: Some(canopy.1),
                 metallic_roughness_texture: Some(canopy.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.95,
                 metallic: 0.0,
                 ..default()
             }),
             grass_foliage: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.74, 0.78, 0.66),
                 base_color_texture: Some(grass_tex),
                 alpha_mode: AlphaMode::Mask(0.42),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.78,
+                perceptual_roughness: 0.90,
                 ..default()
             }),
             rock_moss: materials.add(StandardMaterial {

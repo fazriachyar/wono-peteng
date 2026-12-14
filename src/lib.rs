@@ -692,9 +692,9 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
             ev100: settings.brightness.ev100(),
         },
         DistanceFog {
-            color: Color::srgb(0.025, 0.035, 0.05),
+            color: Color::srgb(0.26, 0.32, 0.40),
             falloff: FogFalloff::Exponential {
-                density: settings.quality.fog_density(),
+                density: 0.022,
             },
             ..default()
         },
@@ -1172,23 +1172,25 @@ fn apply_graphics_settings(
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
-    let night = if in_main_menu {
-        1.0
+    if in_main_menu {
+        ambient.brightness = settings.brightness.ambient_brightness() * 2.5;
+        ambient.color = Color::srgb(0.68, 0.74, 0.82);
+        clear_color.0 = Color::srgb(0.26, 0.32, 0.40);
     } else {
-        cycle.as_ref().map_or(1.0, |c| c.night_factor())
-    };
-    let day = 1.0 - night;
-    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + day * 3.2);
-    ambient.color = Color::srgb(
-        0.42 + day * 0.50,
-        0.50 + day * 0.44,
-        0.68 + day * 0.28,
-    );
-    clear_color.0 = Color::srgb(
-        0.03 + day * 0.43,
-        0.045 + day * 0.61,
-        0.07 + day * 0.77,
-    );
+        let night = cycle.as_ref().map_or(1.0, |c| c.night_factor());
+        let day = 1.0 - night;
+        ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + day * 3.2);
+        ambient.color = Color::srgb(
+            0.42 + day * 0.50,
+            0.50 + day * 0.44,
+            0.68 + day * 0.28,
+        );
+        clear_color.0 = Color::srgb(
+            0.03 + day * 0.43,
+            0.045 + day * 0.61,
+            0.07 + day * 0.77,
+        );
+    }
 
     if !settings.is_changed() {
         return;
@@ -1286,33 +1288,50 @@ fn animate_horror_atmosphere(
     let t = time.elapsed_secs();
     let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
     let night_progress = if in_main_menu {
-        1.0
+        0.55
     } else {
         cycle.as_ref().map_or(1.0, |c| c.night_factor())
     };
     let day = 1.0 - night_progress;
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
-        let night_density = if mission.generator_running {
-            settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.0015
+        if in_main_menu {
+            fog.color = Color::srgb(0.26, 0.32, 0.40);
+            fog.falloff = FogFalloff::Exponential {
+                density: 0.022 + (t * 0.28).sin() * 0.0005,
+            };
         } else {
-            settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
-        };
-        let day_density = 0.0045;
-        let transitioned_density = day_density + (night_density - day_density) * night_progress;
-        fog.falloff = FogFalloff::Exponential {
-            density: transitioned_density + (t * 0.28).sin() * 0.0006,
-        };
+            let night_density = if mission.generator_running {
+                settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.0015
+            } else {
+                settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
+            };
+            let day_density = 0.0045;
+            let transitioned_density = day_density + (night_density - day_density) * night_progress;
+            fog.color = Color::srgb(
+                0.025 + day * 0.415,
+                0.035 + day * 0.565,
+                0.05 + day * 0.69,
+            );
+            fog.falloff = FogFalloff::Exponential {
+                density: transitioned_density + (t * 0.28).sin() * 0.0006,
+            };
+        }
     }
 
     for mut light in &mut directional_q {
         light.shadows_enabled = settings.quality.shadows_enabled();
-        light.illuminance = 12.0 + day * 4_188.0;
-        light.color = Color::srgb(
-            0.48 + day * 0.52,
-            0.59 + day * 0.35,
-            0.82 + day * 0.02,
-        );
+        if in_main_menu {
+            light.illuminance = 780.0;
+            light.color = Color::srgb(0.66, 0.72, 0.82);
+        } else {
+            light.illuminance = 12.0 + day * 4_188.0;
+            light.color = Color::srgb(
+                0.48 + day * 0.52,
+                0.59 + day * 0.35,
+                0.82 + day * 0.02,
+            );
+        }
     }
 
     for (mut light, lamp, house_light) in &mut flicker_q {

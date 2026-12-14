@@ -507,7 +507,14 @@ fn spawn_mobile_action_button(
 fn collect_mobile_controls(
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    buttons: Query<(Entity, Ref<Interaction>, &MobileActionButton)>,
+    buttons: Query<(
+        Entity,
+        Ref<Interaction>,
+        &MobileActionButton,
+        &GlobalTransform,
+        &ComputedNode,
+        &InheritedVisibility,
+    )>,
     mut knob_q: Query<&mut Node, With<MobileJoystickKnob>>,
     mut controls: ResMut<PlayerControls>,
     mut pressed_buttons: Local<HashSet<Entity>>,
@@ -523,6 +530,36 @@ fn collect_mobile_controls(
     controls.advance_just_pressed = touches.any_just_pressed();
     controls.mouse_left_just_pressed = false;
 
+    let mut button_rects: Vec<(Vec2, Vec2)> = Vec::new();
+    for (entity, interaction, button, gt, computed, vis) in &buttons {
+        let is_visible = vis.get();
+        let center = gt.translation().truncate();
+        let half = computed.size() * 0.5;
+        if is_visible && half.x > 1.0 && half.y > 1.0 {
+            button_rects.push((center, half));
+        }
+        let touch_hit = is_visible
+            && touches.iter().any(|t| {
+                let pos = t.position();
+                (pos.x - center.x).abs() <= half.x + 10.0
+                    && (pos.y - center.y).abs() <= half.y + 10.0
+            });
+        let pressed = is_visible && (*interaction == Interaction::Pressed || touch_hit);
+        let just_pressed = pressed && pressed_buttons.insert(entity);
+        if !pressed {
+            pressed_buttons.remove(&entity);
+        }
+
+        match button.0 {
+            MobileAction::Sprint => controls.sprint_pressed |= pressed,
+            MobileAction::Interact => controls.interact_just_pressed |= just_pressed,
+            MobileAction::Phone => controls.phone_just_pressed |= just_pressed,
+            MobileAction::Flashlight => controls.flashlight_just_pressed |= just_pressed,
+            MobileAction::Camera => controls.camera_just_pressed |= just_pressed,
+            MobileAction::Submit => controls.submit_just_pressed |= just_pressed,
+        }
+    }
+
     if let Ok(window) = windows.get_single() {
         let height = window.height();
         let width = window.width();
@@ -530,6 +567,13 @@ fn collect_mobile_controls(
 
         for touch in touches.iter() {
             let start = touch.start_position();
+            let on_button = button_rects.iter().any(|(center, half)| {
+                (start.x - center.x).abs() <= half.x + 10.0
+                    && (start.y - center.y).abs() <= half.y + 10.0
+            });
+            if on_button {
+                continue;
+            }
             if start.x < width * 0.45 && (start - joystick_center).length() < 112.0 {
                 let offset = touch.position() - joystick_center;
                 controls.movement = Vec2::new(offset.x, offset.y).clamp_length_max(56.0) / 56.0;
@@ -541,23 +585,6 @@ fn collect_mobile_controls(
         if let Ok(mut knob) = knob_q.get_single_mut() {
             knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
             knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
-        }
-    }
-
-    for (entity, interaction, button) in &buttons {
-        let pressed = *interaction == Interaction::Pressed;
-        let just_pressed = pressed && pressed_buttons.insert(entity);
-        if !pressed {
-            pressed_buttons.remove(&entity);
-        }
-
-        match button.0 {
-            MobileAction::Sprint => controls.sprint_pressed = pressed,
-            MobileAction::Interact => controls.interact_just_pressed |= just_pressed,
-            MobileAction::Phone => controls.phone_just_pressed |= just_pressed,
-            MobileAction::Flashlight => controls.flashlight_just_pressed |= just_pressed,
-            MobileAction::Camera => controls.camera_just_pressed |= just_pressed,
-            MobileAction::Submit => controls.submit_just_pressed |= just_pressed,
         }
     }
 }
@@ -711,8 +738,8 @@ fn spawn_bima_player(
                     // --- TANGAN KANAN BIMA MEMEGANG SENTER 3D ---
                     cam.spawn((
                         Transform::from_xyz(0.24, -0.22, -0.34),
-                        Visibility::default(),
-                        RightFlashlightArm { is_on: true },
+                        Visibility::Hidden,
+                        RightFlashlightArm { is_on: false },
                         FlashlightInertia {
                             world_rotation: Quat::from_rotation_x(-0.04),
                         },
@@ -741,7 +768,7 @@ fn spawn_bima_player(
                         .with_children(|fl| {
                             fl.spawn((
                                 Mesh3d(meshes.add(Cylinder::new(0.024, 0.004))),
-                                MeshMaterial3d(mats.flashlight_lens_on.clone()),
+                                MeshMaterial3d(mats.flashlight_lens_off.clone()),
                                 Transform::from_xyz(0.0, 0.0, -0.146)
                                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                                 FlashlightLensMesh,
@@ -749,7 +776,7 @@ fn spawn_bima_player(
                             fl.spawn((
                                 SpotLight {
                                     color: Color::srgb(1.0, 0.94, 0.80),
-                                    intensity: 280_000.0,
+                                    intensity: 0.0,
                                     range: 48.0,
                                     inner_angle: 0.32,
                                     outer_angle: 0.58,
@@ -937,7 +964,7 @@ fn player_look_and_move(
     let sprinting = advance_stamina(&mut stamina, sprint_requested, dt);
 
     let speed = if sprinting {
-        2.45 + (3.8 - 2.45) * stamina.current
+        2.45 + (4.5 - 2.45) * stamina.current
     } else {
         2.45
     } * if sprinting && !carried_cable_q.is_empty() {
@@ -1246,6 +1273,8 @@ fn animate_bima_body_and_hands(
     time: Res<Time>,
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
+    mission: Res<MissionState>,
+    cycle: Option<Res<crate::DayNightCycle>>,
     horror_focus: Res<HorrorCameraFocus>,
     mats: Res<GameMaterials>,
     player_q: Query<&PlayerRoot>,
@@ -1254,12 +1283,14 @@ fn animate_bima_body_and_hands(
             &mut RightFlashlightArm,
             &mut Transform,
             &mut FlashlightInertia,
+            &mut Visibility,
         ),
         Without<LeftPhoneArm>,
     >,
     mut left_arm_q: Query<(&mut LeftPhoneArm, &mut Transform), Without<RightFlashlightArm>>,
     mut beam_q: Query<&mut SpotLight, With<FlashlightBeam>>,
     mut lens_q: Query<&mut MeshMaterial3d<StandardMaterial>, With<FlashlightLensMesh>>,
+    mut prev_daytime: Local<Option<bool>>,
 ) {
     let dt = time.delta_secs();
     let Ok(player) = player_q.get_single() else {
@@ -1269,7 +1300,11 @@ fn animate_bima_body_and_hands(
     let bob_x = (player.walk_bob_timer).cos() * 0.012;
     let bob_y = (player.walk_bob_timer * 2.0).sin() * 0.010;
 
-    if let Ok((mut arm, mut r_tf, mut inertia)) = right_arm_q.get_single_mut() {
+    let is_daytime = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
+    let entered_night = *prev_daytime == Some(true) && !is_daytime;
+    *prev_daytime = Some(is_daytime);
+
+    if let Ok((mut arm, mut r_tf, mut inertia, mut r_vis)) = right_arm_q.get_single_mut() {
         let target_pos = Vec3::new(
             0.23 + bob_x + player.sway_offset.x,
             -0.21 + bob_y + player.sway_offset.y,
@@ -1297,7 +1332,7 @@ fn animate_bima_body_and_hands(
             .slerp(target_world_rotation, inertia_blend);
         r_tf.rotation = camera_world_rotation.inverse() * inertia.world_rotation;
 
-        if horror_focus.is_active() && !arm.is_on {
+        if (horror_focus.is_active() || entered_night) && !arm.is_on {
             arm.is_on = true;
             for mut beam in &mut beam_q {
                 beam.intensity = 280_000.0;
@@ -1306,6 +1341,11 @@ fn animate_bima_body_and_hands(
                 lens.0 = mats.flashlight_lens_on.clone();
             }
         }
+        *r_vis = if arm.is_on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.get_single_mut() {
