@@ -590,7 +590,7 @@ fn build_ceramic_tile_pbr(
                 rough[idx] = 1.0;
             } else {
                 // Tegel kolonial kusam dengan motif garis tepi halus
-                let border_band = if (edge_dist > 0.09 && edge_dist < 0.13) {
+                let border_band = if edge_dist > 0.09 && edge_dist < 0.13 {
                     0.92
                 } else {
                     1.0

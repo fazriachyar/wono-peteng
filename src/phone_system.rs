@@ -2130,7 +2130,7 @@ fn sync_hud_overlay(
             *b_col = BorderColor(bracket_col);
         }
         if let Ok(mut meta_txt) = phone_ui.vf_meta_q.get_single_mut() {
-            let pos = player_q
+            let pos = hud.player_q
                 .get_single()
                 .map_or(Vec3::ZERO, |tf| tf.translation);
             let flash_str = if phone.camera_flash_timer > 0.0 {
