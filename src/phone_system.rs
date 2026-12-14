@@ -372,23 +372,27 @@ fn update_cutscene_and_phone_input(
             return;
         }
 
-        if intro_journey.departure_finished {
+        if intro_journey.briefing_complete {
+            intro_journey.departure_finished = true;
             *phase = GamePhase::Playing;
             phone.is_open = false;
             phone.dirty_screen = true;
             mission.status_hint =
-                "Pak Hendra sudah berangkat. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
+                "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
                     .to_string();
-            return;
-        }
-
-        if intro_journey.briefing_complete {
             return;
         }
 
         if phone.cutscene_step == 0 {
             phone.cutscene_step = 1;
             phone.cutscene_timer = 0.0;
+            phone.active_tab = PhoneTab::Sms;
+            phone.is_open = true;
+            trigger_incoming_sms(&mut phone);
+            play_phone_sfx(&mut commands, &assets, "sms_ringtone");
+            mission.status_hint =
+                "Notifikasi pesan masuk dari Pak Hendra! Baca briefing serah terima pos di HP."
+                    .to_string();
             phone.dirty_screen = true;
             return;
         }
@@ -402,11 +406,17 @@ fn update_cutscene_and_phone_input(
             phone.cutscene_timer = 0.0;
             if phone.cutscene_step < INTRO_DIALOGUE_LINES.len() {
                 phone.cutscene_step += 1;
+                phone.dirty_screen = true;
             } else {
                 intro_journey.briefing_complete = true;
-                mission.status_hint = "Pak Hendra berpamitan dan naik ke pikap dinas.".to_string();
+                intro_journey.departure_finished = true;
+                *phase = GamePhase::Playing;
+                phone.is_open = false;
+                phone.dirty_screen = true;
+                mission.status_hint =
+                    "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
+                        .to_string();
             }
-            phone.dirty_screen = true;
         }
         return;
     }
@@ -961,23 +971,23 @@ fn sync_hud_overlay(
         if *phase == GamePhase::IntroSmsCutscene {
             let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
             let mut msg = String::from(
-                "SERAH TERIMA — POS PENGAWASAN SEKTOR 4
+                "NOTIFIKASI PESAN MASUK — PAK HENDRA (SERAH TERIMA POS)
 ----------------------------------------
 ",
             );
             if !intro_journey.arrived {
-                msg.push_str("[Bima sedang berjalan menuju Pos Sektor IV...]");
+                msg.push_str("[Bima sedang berjalan menyusuri jalan tanah menuju teras Pos Sektor IV...]");
             } else if intro_journey.briefing_complete {
-                msg.push_str("[Pak Hendra berpamitan dan menuju pikap dinas...]");
+                msg.push_str("[Serah terima pos selesai. Memulai tugas jaga malam...]");
             } else if let Some(line) = count
                 .checked_sub(1)
                 .and_then(|index| INTRO_DIALOGUE_LINES.get(index))
             {
-                msg.push_str("Pak Hendra:\n\"");
+                msg.push_str("SMS Masuk — Pak Hendra:\n\"");
                 msg.push_str(line);
                 msg.push_str("\"\n\n[ENTER / SPASI / tombol interaksi: lanjut]");
             } else {
-                msg.push_str("[Pak Hendra menunggu Bima di teras...]");
+                msg.push_str("[Membuka pesan masuk dari Pak Hendra...]");
             }
             append_phone_status(&mut msg, &phone, &mission, battery_percent, battery_warning);
             body_text.0 = msg;
@@ -1388,7 +1398,7 @@ mod tests {
     }
 
     #[test]
-    fn briefing_completion_waits_for_the_pickup_to_leave_before_gameplay() {
+    fn briefing_completion_transitions_from_sms_notification_to_gameplay() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(AssetPlugin::default())
@@ -1412,18 +1422,8 @@ mod tests {
 
         app.update();
 
-        assert_eq!(
-            *app.world().resource::<GamePhase>(),
-            GamePhase::IntroSmsCutscene
-        );
         assert!(app.world().resource::<IntroJourney>().briefing_complete);
-        assert!(!app.world().resource::<IntroJourney>().departure_finished);
-
-        app.world_mut()
-            .resource_mut::<IntroJourney>()
-            .departure_finished = true;
-        app.update();
-
+        assert!(app.world().resource::<IntroJourney>().departure_finished);
         assert_eq!(*app.world().resource::<GamePhase>(), GamePhase::Playing);
         assert!(!app.world().resource::<PhoneState>().is_open);
     }

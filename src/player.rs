@@ -6,11 +6,12 @@ use crate::meshes::{
 use crate::phone_system::PhoneState;
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
-    ArchiveTapeInteractable, BoundaryPost, CabinInteriorLight, CabinPowerIndicator,
-    CabinPowerPanel, CablePickup, CableStatus, ForbiddenNoteInteractable, GeneratorIndicatorLed,
-    GeneratorInteractable, GeneratorWorkLight, HingedDoor, HorrorAppearanceQueue, HorrorTrigger,
-    HouseInteriorBulb, HouseInteriorLight, HouseLightSwitch, KitchenWindowInteractable,
-    LogbookInteractable, PowerCableNetwork, PowerSurge, RadioInteractable, SpatialAudioEmitter,
+    ArchiveTapeInteractable, BedInteractable, BoundaryPost, CabinInteriorLight,
+    CabinPowerIndicator, CabinPowerPanel, CablePickup, CableStatus, ForbiddenNoteInteractable,
+    GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
+    HorrorAppearanceQueue, HorrorTrigger, HouseInteriorBulb, HouseInteriorLight,
+    HouseLightSwitch, KitchenWindowInteractable, LogbookInteractable, PowerCableNetwork,
+    PowerSurge, RadioInteractable, SavePointInteractable, SpatialAudioEmitter,
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
@@ -249,6 +250,8 @@ struct WorldInteractionQueries<'w, 's> {
     >,
     boundary_posts: Query<'w, 's, (&'static BoundaryPost, &'static Transform)>,
     kitchen_window: Query<'w, 's, &'static Transform, With<KitchenWindowInteractable>>,
+    bed: Query<'w, 's, &'static Transform, With<BedInteractable>>,
+    save_point: Query<'w, 's, &'static Transform, With<SavePointInteractable>>,
     house_switches: Query<'w, 's, (&'static HouseLightSwitch, &'static Transform)>,
     house_bulbs:
         Query<'w, 's, &'static mut MeshMaterial3d<StandardMaterial>, With<HouseInteriorBulb>>,
@@ -827,12 +830,24 @@ fn player_look_and_move(
         let progress = (intro_journey.elapsed / INTRO_WALK_DURATION).clamp(0.0, 1.0);
         p_tf.translation.x = 0.0;
         p_tf.translation.z = intro_walk_z(progress);
+        resolve_horizontal_collisions(
+            &mut p_tf.translation,
+            PLAYER_COLLISION_RADIUS,
+            &colliders,
+            &doors,
+        );
 
-        let look_weight = 1.0 - smooth_progress(0.78, 1.0, progress);
-        player.yaw = ((intro_journey.elapsed * 0.52).sin() * 0.13
-            + (intro_journey.elapsed * 0.23 + 1.1).sin() * 0.035)
+        let start_ease = smooth_progress(0.0, 0.08, progress);
+        let finish_ease = 1.0 - smooth_progress(0.80, 1.0, progress);
+        let speed_factor = start_ease * finish_ease;
+        let look_weight = 1.0 - smooth_progress(0.76, 1.0, progress);
+        let step_pitch_nod = -(player.walk_bob_timer * 2.0).cos() * 0.006 * speed_factor;
+        player.yaw = ((intro_journey.elapsed * 0.52).sin() * 0.12
+            + (intro_journey.elapsed * 0.23 + 1.1).sin() * 0.032)
             * look_weight;
-        player.pitch = -0.035 + (intro_journey.elapsed * 0.38).sin() * 0.018;
+        player.pitch = -0.035
+            + (intro_journey.elapsed * 0.38).sin() * 0.015 * look_weight
+            + step_pitch_nod;
         if progress >= 1.0 {
             intro_journey.arrived = true;
             player.yaw = 0.0;
@@ -851,8 +866,8 @@ fn player_look_and_move(
     };
     if intro_walk_active {
         let progress = (intro_journey.elapsed / INTRO_WALK_DURATION).clamp(0.0, 1.0);
-        let start_stop = smooth_progress(0.0, 0.10, progress);
-        let finish_stop = 1.0 - smooth_progress(0.88, 1.0, progress);
+        let start_stop = smooth_progress(0.0, 0.08, progress);
+        let finish_stop = 1.0 - smooth_progress(0.80, 1.0, progress);
         move_input = Vec2::new(0.0, -2.65 * start_stop * finish_stop);
     }
 
@@ -907,18 +922,30 @@ fn player_look_and_move(
     }
 
     let ground_y = compute_walkable_height(p_tf.translation.x, p_tf.translation.z);
-    p_tf.translation.y += (ground_y - p_tf.translation.y) * (dt * 16.0).min(1.0);
+    if intro_walk_active {
+        p_tf.translation.y = ground_y;
+    } else {
+        p_tf.translation.y += (ground_y - p_tf.translation.y) * (dt * 16.0).min(1.0);
+    }
 
     let velocity_ratio = (player.movement_velocity.length() / 3.8).clamp(0.0, 1.0);
     let is_moving = velocity_ratio > 0.02;
     if is_moving {
-        player.walk_bob_timer += dt * if sprinting { 14.0 } else { 9.0 };
+        let step_rate = if intro_walk_active {
+            // ~1.8 langkah per detik (1 siklus penuh = 2 langkah kiri+kanan)
+            5.65 * (velocity_ratio / 0.68).clamp(0.35, 1.15)
+        } else if sprinting {
+            14.0
+        } else {
+            9.0
+        };
+        player.walk_bob_timer += dt * step_rate;
     }
 
-    let bob_amplitude = if sprinting { 0.034 } else { 0.021 } * velocity_ratio;
+    let bob_amplitude = if sprinting { 0.034 } else { 0.023 } * velocity_ratio;
     let target_bob = if is_moving {
         Vec2::new(
-            player.walk_bob_timer.sin() * bob_amplitude * 0.32,
+            player.walk_bob_timer.sin() * bob_amplitude * 0.38,
             player.walk_bob_timer.mul_add(2.0, 0.0).sin().abs() * bob_amplitude,
         )
     } else {
@@ -927,7 +954,13 @@ fn player_look_and_move(
     let camera_blend = (1.0 - (-12.0 * dt).exp()).clamp(0.0, 1.0);
     player.camera_bob = player.camera_bob.lerp(target_bob, camera_blend);
 
-    let target_roll = (-player.movement_velocity.x / 3.8 * 0.035).clamp(-0.035, 0.035);
+    let step_sway_roll = if intro_walk_active && is_moving {
+        player.walk_bob_timer.sin() * 0.009 * velocity_ratio
+    } else {
+        0.0
+    };
+    let target_roll =
+        ((-player.movement_velocity.x / 3.8 * 0.035) + step_sway_roll).clamp(-0.038, 0.038);
     player.camera_roll += (target_roll - player.camera_roll) * camera_blend;
     cam_tf.translation = Vec3::new(player.camera_bob.x, 1.66 + player.camera_bob.y, 0.0);
     cam_tf.rotation =
@@ -1068,13 +1101,6 @@ fn collides_at(
                     return true;
                 }
             }
-            "Pintu Gudang" => {
-                if (pos.x + 1.6).abs() < (0.18 + radius)
-                    && (pos.z - SIDE_DOOR_CENTER_Z).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
-                {
-                    return true;
-                }
-            }
             "Pintu Kamar Tidur" => {
                 if (pos.x - 1.6).abs() < (0.18 + radius)
                     && (pos.z - SIDE_DOOR_CENTER_Z).abs() < HOUSE_INTERIOR_DOOR_WIDTH * 0.5
@@ -1108,6 +1134,45 @@ fn collides_at(
         }
     }
     false
+}
+
+fn resolve_horizontal_collisions(
+    pos: &mut Vec3,
+    radius: f32,
+    colliders: &Query<(&Transform, &WallCollider), (Without<PlayerRoot>, Without<PlayerCamera>)>,
+    doors: &Query<&HingedDoor>,
+) {
+    for (tf, col) in colliders {
+        let diff_x = pos.x - tf.translation.x;
+        let diff_z = pos.z - tf.translation.z;
+        let limit_x = col.half_extents.x + radius;
+        let limit_z = col.half_extents.z + radius;
+        let pen_x = limit_x - diff_x.abs();
+        let pen_z = limit_z - diff_z.abs();
+        if pen_x > 0.0 && pen_z > 0.0 {
+            if pen_x <= pen_z {
+                let sign = if diff_x >= 0.0 { 1.0 } else { -1.0 };
+                pos.x = tf.translation.x + sign * limit_x;
+            } else {
+                let sign = if diff_z >= 0.0 { 1.0 } else { -1.0 };
+                pos.z = tf.translation.z + sign * limit_z;
+            }
+        }
+    }
+
+    for door in doors {
+        if door.is_open {
+            continue;
+        }
+        if door.label == "Pintu Utama" && pos.x.abs() < 0.72 {
+            let diff_z = pos.z - 5.5;
+            let limit_z = 0.18 + radius;
+            if diff_z.abs() < limit_z {
+                let sign = if diff_z >= 0.0 { 1.0 } else { -1.0 };
+                pos.z = 5.5 + sign * limit_z;
+            }
+        }
+    }
 }
 
 fn animate_bima_body_and_hands(
@@ -1268,12 +1333,40 @@ fn handle_world_interactions(
     let forward = Quat::from_rotation_y(player.yaw) * -Vec3::Z;
     let eye = p_tf.translation + Vec3::Y * 1.4;
 
+    if let Ok(save_tf) = queries.save_point.get_single() {
+        let to_save = save_tf.translation - eye;
+        if to_save.length() < 2.4 && to_save.normalize_or_zero().dot(forward) > 0.35 {
+            mission.save_count = mission.save_count.saturating_add(1);
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            mission.status_hint = format!(
+                "Progres permainan tersimpan (#{}) di Buku Catatan Pos Sektor IV.",
+                mission.save_count
+            );
+            return;
+        }
+    }
+
+    if let Ok(bed_tf) = queries.bed.get_single() {
+        let to_bed = bed_tf.translation - eye;
+        if to_bed.length() < 2.6 && to_bed.normalize_or_zero().dot(forward) > 0.30 {
+            mission.is_daytime = !mission.is_daytime;
+            mission.chapter_time_minutes = if mission.is_daytime { 420 } else { 1380 };
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            mission.status_hint = if mission.is_daytime {
+                "Bima beristirahat sejenak. Siklus waktu berganti ke Siang (07:00).".to_string()
+            } else {
+                "Bima beristirahat sejenak. Siklus waktu berganti ke Malam (23:00).".to_string()
+            };
+            return;
+        }
+    }
+
     let mut closest_switch: Option<(usize, f32)> = None;
     for (index, (_switch, switch_tf)) in queries.house_switches.iter().enumerate() {
         let to_switch = switch_tf.translation - eye;
         let distance = to_switch.length();
         if distance < 2.2
-            && to_switch.normalize().dot(forward) > 0.35
+            && to_switch.normalize_or_zero().dot(forward) > 0.35
             && closest_switch.map_or(true, |(_, best)| distance < best)
         {
             closest_switch = Some((index, distance));
@@ -1493,7 +1586,7 @@ fn handle_world_interactions(
         let door_center = d_tf.translation + Vec3::Y * 1.1 + (d_tf.rotation * Vec3::X) * 0.6;
         let to_door = door_center - eye;
         let dist = to_door.length();
-        if dist < 2.6 && to_door.normalize().dot(forward) > 0.35 {
+        if dist < 2.6 && to_door.normalize_or_zero().dot(forward) > 0.35 {
             if best_door.map_or(true, |(_, d)| dist < d) {
                 best_door = Some((i, dist));
             }

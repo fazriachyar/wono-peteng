@@ -233,6 +233,8 @@ pub struct MissionState {
     pub kitchen_window_checked: bool,
     pub kitchen_horror_finished: bool,
     pub chapter_time_minutes: u16,
+    pub is_daytime: bool,
+    pub save_count: u32,
     pub status_hint: String,
     pub horror_tension: f32,
 }
@@ -387,7 +389,9 @@ impl Default for MissionState {
             kitchen_window_checked: false,
             kitchen_horror_finished: false,
             chapter_time_minutes: 102,
-            status_hint: "Baca pesan SMS dari Pak Hendra...".to_string(),
+            is_daytime: false,
+            save_count: 0,
+            status_hint: "Berjalan menuju teras Pos Pengawasan Sektor 4...".to_string(),
             horror_tension: 0.18,
         }
     }
@@ -764,26 +768,41 @@ fn sync_graphics_labels(
 
 fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
+    mission: Res<MissionState>,
     intro_journey: Res<IntroJourney>,
     mut ambient: ResMut<AmbientLight>,
     mut clear_color: ResMut<ClearColor>,
     mut camera_q: Query<&mut Exposure, With<player::PlayerCamera>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let night_progress =
-        (intro_journey.departure_elapsed / player::INTRO_DEPARTURE_DURATION).clamp(0.0, 1.0);
+    let night_progress = if mission.is_daytime {
+        0.0
+    } else if intro_journey.briefing_complete {
+        1.0
+    } else {
+        (intro_journey.elapsed / 24.0).clamp(0.0, 1.0)
+    };
     let twilight = 1.0 - night_progress;
-    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + twilight * 0.6);
-    ambient.color = Color::srgb(
-        0.42 + twilight * 0.15,
-        0.50 - twilight * 0.04,
-        0.68 - twilight * 0.29,
-    );
-    clear_color.0 = Color::srgb(
-        0.04 + twilight * 0.07,
-        0.055 + twilight * 0.06,
-        0.08 + twilight * 0.055,
-    );
+    let day_boost = if mission.is_daytime { 2.4 } else { 0.6 };
+    ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + twilight * day_boost);
+    ambient.color = if mission.is_daytime {
+        Color::srgb(0.92, 0.94, 0.98)
+    } else {
+        Color::srgb(
+            0.42 + twilight * 0.15,
+            0.50 - twilight * 0.04,
+            0.68 - twilight * 0.29,
+        )
+    };
+    clear_color.0 = if mission.is_daytime {
+        Color::srgb(0.48, 0.64, 0.78)
+    } else {
+        Color::srgb(
+            0.04 + twilight * 0.07,
+            0.055 + twilight * 0.06,
+            0.08 + twilight * 0.055,
+        )
+    };
 
     if !settings.is_changed() {
         return;
@@ -806,7 +825,7 @@ fn update_mission_progression(
     if intro_journey.arrived && !mission.arrived_at_post {
         mission.arrived_at_post = true;
         mission.status_hint =
-            "Bima tiba di Pos Sektor IV. Dengarkan serah terima tugas dari Pak Hendra.".to_string();
+            "Bima tiba di teras Pos Sektor IV. Pesan masuk di HP dari Pak Hendra!".to_string();
     }
 
     if *phase == GamePhase::Playing {
@@ -878,8 +897,13 @@ fn animate_horror_atmosphere(
     mut directional_q: Query<&mut DirectionalLight>,
 ) {
     let t = time.elapsed_secs();
-    let night_progress =
-        (intro_journey.departure_elapsed / player::INTRO_DEPARTURE_DURATION).clamp(0.0, 1.0);
+    let night_progress = if mission.is_daytime {
+        0.0
+    } else if intro_journey.briefing_complete {
+        1.0
+    } else {
+        (intro_journey.elapsed / 24.0).clamp(0.0, 1.0)
+    };
 
     if let Ok(mut fog) = fog_q.get_single_mut() {
         let base_density = if mission.generator_running {
@@ -887,21 +911,27 @@ fn animate_horror_atmosphere(
         } else {
             settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
         };
-        let transitioned_density = 0.012 + (base_density - 0.012) * night_progress;
+        let min_density = if mission.is_daytime { 0.005 } else { 0.012 };
+        let transitioned_density = min_density + (base_density - min_density) * night_progress;
         fog.falloff = FogFalloff::Exponential {
-            density: transitioned_density + (t * 0.28).sin() * 0.001,
+            density: transitioned_density + (t * 0.28).sin() * 0.0008,
         };
     }
 
     for mut light in &mut directional_q {
         light.shadows_enabled = settings.quality.shadows_enabled();
-        let twilight = 1.0 - night_progress;
-        light.illuminance = 12.0 + twilight * 168.0;
-        light.color = Color::srgb(
-            0.48 + twilight * 0.22,
-            0.59 - twilight * 0.07,
-            0.82 - twilight * 0.35,
-        );
+        if mission.is_daytime {
+            light.illuminance = 2_400.0;
+            light.color = Color::srgb(1.0, 0.95, 0.86);
+        } else {
+            let twilight = 1.0 - night_progress;
+            light.illuminance = 12.0 + twilight * 168.0;
+            light.color = Color::srgb(
+                0.48 + twilight * 0.22,
+                0.59 - twilight * 0.07,
+                0.82 - twilight * 0.35,
+            );
+        }
     }
 
     for (mut light, lamp, house_light) in &mut flicker_q {
