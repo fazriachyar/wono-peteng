@@ -4,6 +4,7 @@ use crate::player::{ContextualTarget, IntroJourney, PlayerControls, PlayerInputS
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{ChapterObjective, DayNightCycle, GamePhase, MissionState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub struct PhonePlugin;
@@ -1536,18 +1537,13 @@ fn fill_rect(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn sync_hud_overlay(
-    phase: Res<GamePhase>,
-    phone: Res<PhoneState>,
-    intro_journey: Res<IntroJourney>,
-    mission: Res<MissionState>,
-    cycle: Option<Res<DayNightCycle>>,
-    stamina: Option<Res<StaminaState>>,
-    contextual: Option<Res<ContextualTarget>>,
-    player_q: Query<&Transform, With<PlayerRoot>>,
-    mut top_q: Query<
-        &mut Text,
+#[derive(SystemParam)]
+struct HudCoreQueries<'w, 's> {
+    player_q: Query<'w, 's, &'static Transform, With<PlayerRoot>>,
+    top_q: Query<
+        'w,
+        's,
+        &'static mut Text,
         (
             With<HudTopBarText>,
             Without<HudHealthText>,
@@ -1562,8 +1558,10 @@ fn sync_hud_overlay(
             Without<crate::GraphicsLabelText>,
         ),
     >,
-    mut health_text_q: Query<
-        &mut Text,
+    health_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
         (
             With<HudHealthText>,
             Without<HudTopBarText>,
@@ -1578,8 +1576,10 @@ fn sync_hud_overlay(
             Without<crate::GraphicsLabelText>,
         ),
     >,
-    mut stamina_text_q: Query<
-        &mut Text,
+    stamina_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
         (
             With<HudStaminaText>,
             Without<HudTopBarText>,
@@ -1594,8 +1594,10 @@ fn sync_hud_overlay(
             Without<crate::GraphicsLabelText>,
         ),
     >,
-    mut health_bar_q: Query<
-        &mut Node,
+    health_bar_q: Query<
+        'w,
+        's,
+        &'static mut Node,
         (
             With<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -1610,8 +1612,10 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut stamina_bar_q: Query<
-        (&mut Node, &mut BackgroundColor),
+    stamina_bar_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
         (
             With<HudStaminaBarFill>,
             Without<HudHealthBarFill>,
@@ -1626,8 +1630,10 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut top_panel_q: Query<
-        (&mut Node, &mut Visibility),
+    top_panel_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut Visibility),
         (
             With<HudTopBarPanel>,
             Without<HudHealthBarFill>,
@@ -1642,8 +1648,14 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut badge_btn_q: Query<
-        (&mut Visibility, &mut BackgroundColor, &mut BorderColor),
+    badge_btn_q: Query<
+        'w,
+        's,
+        (
+            &'static mut Visibility,
+            &'static mut BackgroundColor,
+            &'static mut BorderColor,
+        ),
         (
             With<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
@@ -1658,8 +1670,10 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut badge_text_q: Query<
-        &mut Text,
+    badge_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
         (
             With<HudPhoneBadgeText>,
             Without<HudTopBarText>,
@@ -1674,153 +1688,14 @@ fn sync_hud_overlay(
             Without<crate::GraphicsLabelText>,
         ),
     >,
-    mut phone_root_q: Query<
-        &mut Visibility,
+    crosshair_q: Query<
+        'w,
+        's,
         (
-            With<PhoneScreenRoot>,
-            Without<HudTopBarPanel>,
-            Without<HudHealthBarFill>,
-            Without<HudStaminaBarFill>,
-            Without<HudPhoneBadgeButton>,
-            Without<PhoneActionButton>,
-            Without<CameraViewfinderRoot>,
-            Without<HudScreenFlash>,
-            Without<HudCrosshair>,
-            Without<crate::MainMenuRoot>,
-            Without<crate::MainMenuPanel>,
+            &'static mut Visibility,
+            &'static mut Node,
+            &'static mut BackgroundColor,
         ),
-    >,
-    mut phone_status_q: Query<
-        &mut Text,
-        (
-            With<PhoneStatusText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneBodyText>,
-            Without<PhoneSmsTabText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderMetaText>,
-            Without<ViewfinderStatusText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut phone_body_q: Query<
-        &mut Text,
-        (
-            With<PhoneBodyText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneSmsTabText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderMetaText>,
-            Without<ViewfinderStatusText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut sms_tab_q: Query<
-        &mut Text,
-        (
-            With<PhoneSmsTabText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneBodyText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderMetaText>,
-            Without<ViewfinderStatusText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut action_btn_q: Query<
-        &mut Visibility,
-        (
-            With<PhoneActionButton>,
-            Without<HudTopBarPanel>,
-            Without<HudHealthBarFill>,
-            Without<HudStaminaBarFill>,
-            Without<HudPhoneBadgeButton>,
-            Without<PhoneScreenRoot>,
-            Without<CameraViewfinderRoot>,
-            Without<HudScreenFlash>,
-            Without<HudCrosshair>,
-            Without<crate::MainMenuRoot>,
-            Without<crate::MainMenuPanel>,
-        ),
-    >,
-    mut action_text_q: Query<
-        &mut Text,
-        (
-            With<PhoneActionButtonText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneBodyText>,
-            Without<PhoneSmsTabText>,
-            Without<ViewfinderMetaText>,
-            Without<ViewfinderStatusText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut viewfinder_root_q: Query<
-        &mut Visibility,
-        (
-            With<CameraViewfinderRoot>,
-            Without<HudTopBarPanel>,
-            Without<HudHealthBarFill>,
-            Without<HudStaminaBarFill>,
-            Without<HudPhoneBadgeButton>,
-            Without<PhoneScreenRoot>,
-            Without<PhoneActionButton>,
-            Without<HudScreenFlash>,
-            Without<HudCrosshair>,
-            Without<crate::MainMenuRoot>,
-            Without<crate::MainMenuPanel>,
-        ),
-    >,
-    mut bracket_q: Query<&mut BorderColor, (With<ViewfinderBracket>, Without<HudPhoneBadgeButton>)>,
-    mut vf_meta_q: Query<
-        &mut Text,
-        (
-            With<ViewfinderMetaText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneBodyText>,
-            Without<PhoneSmsTabText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderStatusText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut vf_status_q: Query<
-        &mut Text,
-        (
-            With<ViewfinderStatusText>,
-            Without<HudTopBarText>,
-            Without<HudHealthText>,
-            Without<HudStaminaText>,
-            Without<HudPhoneBadgeText>,
-            Without<PhoneStatusText>,
-            Without<PhoneBodyText>,
-            Without<PhoneSmsTabText>,
-            Without<PhoneActionButtonText>,
-            Without<ViewfinderMetaText>,
-            Without<crate::GraphicsLabelText>,
-        ),
-    >,
-    mut crosshair_q: Query<
-        (&mut Visibility, &mut Node, &mut BackgroundColor),
         (
             With<HudCrosshair>,
             Without<HudTopBarPanel>,
@@ -1835,8 +1710,10 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
-    mut flash_q: Query<
-        (&mut BackgroundColor, &mut Visibility),
+    flash_q: Query<
+        'w,
+        's,
+        (&'static mut BackgroundColor, &'static mut Visibility),
         (
             With<HudScreenFlash>,
             Without<HudPhoneBadgeButton>,
@@ -1851,6 +1728,191 @@ fn sync_hud_overlay(
             Without<crate::MainMenuPanel>,
         ),
     >,
+}
+
+#[derive(SystemParam)]
+struct PhoneUiQueries<'w, 's> {
+    phone_root_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<PhoneScreenRoot>,
+            Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    phone_status_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneStatusText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    phone_body_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneBodyText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    sms_tab_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneSmsTabText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    action_btn_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<PhoneActionButton>,
+            Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<CameraViewfinderRoot>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    action_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneActionButtonText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<ViewfinderMetaText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    viewfinder_root_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<CameraViewfinderRoot>,
+            Without<HudTopBarPanel>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudPhoneBadgeButton>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<HudScreenFlash>,
+            Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    bracket_q: Query<
+        'w,
+        's,
+        &'static mut BorderColor,
+        (With<ViewfinderBracket>, Without<HudPhoneBadgeButton>),
+    >,
+    vf_meta_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<ViewfinderMetaText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderStatusText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+    vf_status_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<ViewfinderStatusText>,
+            Without<HudTopBarText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudPhoneBadgeText>,
+            Without<PhoneStatusText>,
+            Without<PhoneBodyText>,
+            Without<PhoneSmsTabText>,
+            Without<PhoneActionButtonText>,
+            Without<ViewfinderMetaText>,
+            Without<crate::GraphicsLabelText>,
+        ),
+    >,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_hud_overlay(
+    phase: Res<GamePhase>,
+    phone: Res<PhoneState>,
+    intro_journey: Res<IntroJourney>,
+    mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
+    stamina: Option<Res<StaminaState>>,
+    contextual: Option<Res<ContextualTarget>>,
+    mut hud: HudCoreQueries,
+    mut phone_ui: PhoneUiQueries,
 ) {
     let battery_percent = (phone.battery.clamp(0.0, 1.0) * 100.0).round() as u8;
     let battery_warning = if phone.battery <= 0.2 {
@@ -1868,20 +1930,20 @@ fn sync_hud_overlay(
     };
 
     let health_pct = mission.health.clamp(0.0, 100.0);
-    if let Ok(mut hp_txt) = health_text_q.get_single_mut() {
+    if let Ok(mut hp_txt) = hud.health_text_q.get_single_mut() {
         hp_txt.0 = format!("Nyawa: {}/100", health_pct.round() as u32);
     }
-    if let Ok(mut hp_bar) = health_bar_q.get_single_mut() {
+    if let Ok(mut hp_bar) = hud.health_bar_q.get_single_mut() {
         hp_bar.width = Val::Percent(health_pct);
     }
 
     let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
     let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted);
-    if let Ok(mut st_txt) = stamina_text_q.get_single_mut() {
+    if let Ok(mut st_txt) = hud.stamina_text_q.get_single_mut() {
         let state_suffix = if stamina_exhausted { " (TERENGAH)" } else { "" };
         st_txt.0 = format!("Napas: {}%{}", (stamina_frac * 100.0).round() as u32, state_suffix);
     }
-    if let Ok((mut st_bar, mut st_col)) = stamina_bar_q.get_single_mut() {
+    if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.get_single_mut() {
         st_bar.width = Val::Percent(stamina_frac * 100.0);
         st_col.0 = if stamina_exhausted {
             Color::srgb(0.88, 0.34, 0.22)
@@ -1906,7 +1968,7 @@ fn sync_hud_overlay(
         .as_ref()
         .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
 
-    if let Ok(mut top_text) = top_q.get_single_mut() {
+    if let Ok(mut top_text) = hud.top_q.get_single_mut() {
         let quest_lines = match *phase {
             GamePhase::MainMenu => "MENU UTAMA".to_string(),
             GamePhase::IntroSmsCutscene => {
@@ -1973,7 +2035,7 @@ fn sync_hud_overlay(
     let shake_x = (elapsed * 92.0).sin() * shake_strength;
     let shake_y = (elapsed * 117.0).cos() * shake_strength;
 
-    if let Ok((mut node, mut visibility)) = top_panel_q.get_single_mut() {
+    if let Ok((mut node, mut visibility)) = hud.top_panel_q.get_single_mut() {
         node.left = Val::Px(18.0 + shake_x);
         node.top = Val::Px(16.0 + shake_y);
         *visibility = if *phase == GamePhase::MainMenu {
@@ -1984,7 +2046,7 @@ fn sync_hud_overlay(
     }
 
     // Badge notification pill
-    if let Ok((mut vis, mut bg, mut border)) = badge_btn_q.get_single_mut() {
+    if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.get_single_mut() {
         *vis = if cfg!(not(target_os = "android")) && *phase == GamePhase::Playing && !phone.is_open {
             Visibility::Visible
         } else {
@@ -1998,7 +2060,7 @@ fn sync_hud_overlay(
             *border = BorderColor(Color::srgba(0.32, 0.68, 0.45, 0.80));
         }
     }
-    if let Ok(mut badge_txt) = badge_text_q.get_single_mut() {
+    if let Ok(mut badge_txt) = hud.badge_text_q.get_single_mut() {
         badge_txt.0 = if phone.unread_messages > 0 {
             format!("PESAN BARU ({}) [H]", phone.unread_messages)
         } else {
@@ -2014,7 +2076,7 @@ fn sync_hud_overlay(
             || *phase == GamePhase::ChapterComplete
             || phone.is_open);
 
-    if let Ok((mut vis, mut ch_node, mut ch_bg)) = crosshair_q.get_single_mut() {
+    if let Ok((mut vis, mut ch_node, mut ch_bg)) = hud.crosshair_q.get_single_mut() {
         *vis = if *phase == GamePhase::Playing && !show_phone_screen {
             Visibility::Visible
         } else {
@@ -2042,7 +2104,7 @@ fn sync_hud_overlay(
         }
     }
 
-    if let Ok(mut vis) = phone_root_q.get_single_mut() {
+    if let Ok(mut vis) = phone_ui.phone_root_q.get_single_mut() {
         *vis = if show_phone_screen {
             Visibility::Visible
         } else {
@@ -2050,7 +2112,7 @@ fn sync_hud_overlay(
         };
     }
 
-    if let Ok(mut vis) = viewfinder_root_q.get_single_mut() {
+    if let Ok(mut vis) = phone_ui.viewfinder_root_q.get_single_mut() {
         *vis = if show_camera_vf {
             Visibility::Visible
         } else {
@@ -2064,10 +2126,10 @@ fn sync_hud_overlay(
         } else {
             Color::srgba(0.92, 0.96, 0.92, 0.85)
         };
-        for mut b_col in &mut bracket_q {
+        for mut b_col in &mut phone_ui.bracket_q {
             *b_col = BorderColor(bracket_col);
         }
-        if let Ok(mut meta_txt) = vf_meta_q.get_single_mut() {
+        if let Ok(mut meta_txt) = phone_ui.vf_meta_q.get_single_mut() {
             let pos = player_q
                 .get_single()
                 .map_or(Vec3::ZERO, |tf| tf.translation);
@@ -2084,7 +2146,7 @@ fn sync_hud_overlay(
                 flash_str
             );
         }
-        if let Ok(mut status_txt) = vf_status_q.get_single_mut() {
+        if let Ok(mut status_txt) = phone_ui.vf_status_q.get_single_mut() {
             status_txt.0 = match phone.camera_target_kind {
                 Some(CameraTargetKind::Generator) => {
                     if !mission.generator_running {
@@ -2107,7 +2169,7 @@ fn sync_hud_overlay(
     }
 
     if show_phone_screen {
-        if let Ok(mut status_txt) = phone_status_q.get_single_mut() {
+        if let Ok(mut status_txt) = phone_ui.phone_status_q.get_single_mut() {
             status_txt.0 = format!(
                 "{} | {} | Sinyal {}/2 | Baterai {}%",
                 phase_banner,
@@ -2116,7 +2178,7 @@ fn sync_hud_overlay(
                 battery_percent
             );
         }
-        if let Ok(mut sms_tab_txt) = sms_tab_q.get_single_mut() {
+        if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.get_single_mut() {
             sms_tab_txt.0 = if phone.unread_messages > 0 {
                 format!("Pesan ({})", phone.unread_messages)
             } else {
@@ -2127,7 +2189,7 @@ fn sync_hud_overlay(
         let mut show_action = false;
         let mut action_label = String::new();
 
-        if let Ok(mut body_txt) = phone_body_q.get_single_mut() {
+        if let Ok(mut body_txt) = phone_ui.phone_body_q.get_single_mut() {
             if *phase == GamePhase::IntroSmsCutscene {
                 let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
                 let mut msg = String::from(
@@ -2229,14 +2291,14 @@ fn sync_hud_overlay(
             }
         }
 
-        if let Ok(mut btn_vis) = action_btn_q.get_single_mut() {
+        if let Ok(mut btn_vis) = phone_ui.action_btn_q.get_single_mut() {
             *btn_vis = if show_action {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
             };
         }
-        if let Ok(mut btn_txt) = action_text_q.get_single_mut() {
+        if let Ok(mut btn_txt) = phone_ui.action_text_q.get_single_mut() {
             btn_txt.0 = action_label;
         }
     }
@@ -2244,7 +2306,7 @@ fn sync_hud_overlay(
     let sms_flash = (phone.sms_effect_timer / 0.32).clamp(0.0, 1.0) * 0.09;
     let camera_flash = (phone.camera_flash_timer / 0.14).clamp(0.0, 1.0) * 0.45;
     let flash_alpha = sms_flash.max(camera_flash);
-    if let Ok((mut color, mut visibility)) = flash_q.get_single_mut() {
+    if let Ok((mut color, mut visibility)) = hud.flash_q.get_single_mut() {
         *color = BackgroundColor(Color::srgba(0.94, 0.98, 0.94, flash_alpha));
         *visibility = if flash_alpha > 0.005 {
             Visibility::Visible

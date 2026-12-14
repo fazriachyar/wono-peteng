@@ -1533,7 +1533,7 @@ fn handle_world_interactions(
             if let Some(ref mut day_cycle) = cycle {
                 day_cycle.sleep_to_next_phase();
                 mission.is_daytime = day_cycle.is_daytime();
-                mission.chapter_time_minutes = (day_cycle.hour_of_day * 60.0) as u32;
+                mission.chapter_time_minutes = ((day_cycle.hour_of_day * 60.0).round() as u16) % 1440;
                 mission.status_hint = format!(
                     "Bima beristirahat. Waktu berganti ke {} ({}).",
                     day_cycle.phase_banner(),
