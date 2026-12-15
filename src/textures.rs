@@ -32,7 +32,6 @@ pub struct GameMaterials {
     pub dirt_trail: Handle<StandardMaterial>,
     pub forest_leaf: Handle<StandardMaterial>,
     pub tree_bark: Handle<StandardMaterial>,
-    pub pine_foliage: Handle<StandardMaterial>,
     pub grass_foliage: Handle<StandardMaterial>,
     pub rock_moss: Handle<StandardMaterial>,
     pub bima_skin: Handle<StandardMaterial>,
@@ -69,7 +68,6 @@ impl FromWorld for GameMaterials {
         let soil = build_forest_soil_pbr(&mut images);
         let trail = build_dirt_trail_pbr(&mut images);
         let bark = build_bark_pbr(&mut images);
-        let canopy = build_foliage_cluster_pbr(&mut images);
         let grass_tex = build_grass_blade_rgba(&mut images);
         let rock = build_rock_pbr(&mut images);
         let skin = build_skin_pbr(&mut images);
@@ -95,7 +93,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(plaster.0),
                 normal_map_texture: Some(plaster.1),
                 metallic_roughness_texture: Some(plaster.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
@@ -103,7 +102,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wainscot.0),
                 normal_map_texture: Some(wainscot.1),
                 metallic_roughness_texture: Some(wainscot.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
@@ -111,7 +111,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(ceramic.0),
                 normal_map_texture: Some(ceramic.1),
                 metallic_roughness_texture: Some(ceramic.2),
-                perceptual_roughness: 0.80,
+                perceptual_roughness: 0.84,
+                reflectance: 0.12,
                 metallic: 0.0,
                 ..default()
             }),
@@ -119,7 +120,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(stone.0),
                 normal_map_texture: Some(stone.1),
                 metallic_roughness_texture: Some(stone.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
@@ -127,7 +129,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wood.0),
                 normal_map_texture: Some(wood.1),
                 metallic_roughness_texture: Some(wood.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.88,
+                reflectance: 0.09,
                 metallic: 0.0,
                 ..default()
             }),
@@ -135,7 +138,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(dark_wood.0),
                 normal_map_texture: Some(dark_wood.1),
                 metallic_roughness_texture: Some(dark_wood.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.90,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
@@ -174,7 +178,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(soil.0),
                 normal_map_texture: Some(soil.1),
                 metallic_roughness_texture: Some(soil.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.94,
+                reflectance: 0.07,
                 metallic: 0.0,
                 ..default()
             }),
@@ -182,13 +187,15 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(trail.0),
                 normal_map_texture: Some(trail.1),
                 metallic_roughness_texture: Some(trail.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
             forest_leaf: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.22, 0.20, 0.10),
                 perceptual_roughness: 0.94,
+                reflectance: 0.06,
                 metallic: 0.0,
                 ..default()
             }),
@@ -196,29 +203,19 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(bark.0),
                 normal_map_texture: Some(bark.1),
                 metallic_roughness_texture: Some(bark.2),
-                perceptual_roughness: 1.0,
-                metallic: 0.0,
-                ..default()
-            }),
-            pine_foliage: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.76, 0.80, 0.72),
-                base_color_texture: Some(canopy.0),
-                normal_map_texture: Some(canopy.1),
-                metallic_roughness_texture: Some(canopy.2),
-                alpha_mode: AlphaMode::Mask(0.45),
-                double_sided: true,
-                cull_mode: None,
-                perceptual_roughness: 0.82,
+                perceptual_roughness: 0.95,
+                reflectance: 0.07,
                 metallic: 0.0,
                 ..default()
             }),
             grass_foliage: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.70, 0.74, 0.62),
                 base_color_texture: Some(grass_tex),
-                alpha_mode: AlphaMode::Mask(0.42),
+                alpha_mode: AlphaMode::Mask(0.45),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.86,
+                perceptual_roughness: 0.88,
+                reflectance: 0.08,
                 metallic: 0.0,
                 ..default()
             }),
@@ -226,7 +223,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(rock.0),
                 normal_map_texture: Some(rock.1),
                 metallic_roughness_texture: Some(rock.2),
-                perceptual_roughness: 1.0,
+                perceptual_roughness: 0.92,
+                reflectance: 0.09,
                 metallic: 0.0,
                 ..default()
             }),
@@ -354,12 +352,6 @@ fn apply_external_textures(
         assets.tree_bark.as_ref(),
         &mut materials,
         &[&game_materials.tree_bark],
-    );
-    apply_base_color_texture(
-        &asset_server,
-        assets.tree_foliage.as_ref(),
-        &mut materials,
-        &[&game_materials.pine_foliage],
     );
 }
 
@@ -921,52 +913,6 @@ fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, 
         let height = furrow * 0.72 + micro * 0.22 + warp * 0.06;
         let rough = (0.88 + (1.0 - furrow) * 0.08).clamp(0.88, 0.96);
         ([r, g, b, 255], height, rough, 0.0)
-    })
-}
-
-fn build_foliage_cluster_pbr(
-    images: &mut Assets<Image>,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
-    generate_pbr_parallel(images, w, h, 3.4, |x, y, w, h| {
-        let u = x as f32 / w as f32;
-        let v = y as f32 / h as f32;
-        let dx = u - 0.5;
-        let dy = v - 0.5;
-        let radial = (dx * dx + dy * dy).sqrt();
-
-        // Central twig + side branchlets + dense cellular leaf silhouettes
-        let stem = (dx.abs() < 0.022 && v > 0.15)
-            || ((dy - dx.abs() * 0.75 + 0.05).abs() < 0.014 && radial < 0.36);
-
-        let (leaf_f1, _) = worley_cellular(u * 13.0, v * 13.0, 701);
-        let (leaf_f1_fine, _) = worley_cellular(u * 23.0 + 3.1, v * 23.0 + 1.7, 719);
-        let noise = domain_warped_fbm(u * 10.0, v * 10.0, 4, 733, 1.25);
-
-        let canopy_mask = (1.0 - (radial * 2.05).clamp(0.0, 1.0)).powf(0.65);
-        let leaf_density = (1.0 - leaf_f1 * 1.15) * 0.65 + (1.0 - leaf_f1_fine * 1.1) * 0.35;
-        let alpha_val = if stem {
-            1.0
-        } else {
-            ((canopy_mask * (0.45 + leaf_density * 0.85) + (noise - 0.5) * 0.22 - 0.36) * 4.5)
-                .clamp(0.0, 1.0)
-        };
-
-        let alpha = to_u8(alpha_val * 255.0);
-        let rgba = if stem {
-            [52, 42, 32, alpha]
-        } else {
-            // Desaturated moss / dark olive tones (avoid neon green)
-            let tone = 0.62 + noise * 0.44 + leaf_density * 0.18;
-            let r = to_u8(42.0 * tone);
-            let g = to_u8(64.0 * tone);
-            let b = to_u8(32.0 * tone);
-            [r, g, b, alpha]
-        };
-
-        let height = if stem { 0.35 } else { 0.45 + leaf_density * 0.45 };
-        (rgba, height, 0.82, 0.0)
     })
 }
 

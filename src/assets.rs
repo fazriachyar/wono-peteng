@@ -43,14 +43,12 @@ pub(crate) fn asset_root_path() -> String {
 pub struct GameAssets {
     pub radio_scene: Option<Handle<WorldAsset>>,
     pub generator_scene: Option<Handle<WorldAsset>>,
-    pub pine_tree_scene: Option<Handle<WorldAsset>>,
     pub weathered_wall: Option<Handle<Image>>,
     pub heritage_tile: Option<Handle<Image>>,
     pub wood_teak: Option<Handle<Image>>,
     pub rusted_metal: Option<Handle<Image>>,
     pub forest_ground: Option<Handle<Image>>,
     pub tree_bark: Option<Handle<Image>>,
-    pub tree_foliage: Option<Handle<Image>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
 
@@ -60,14 +58,12 @@ impl GameAssets {
         Self {
             radio_scene: None,
             generator_scene: None,
-            pine_tree_scene: None,
             weathered_wall: None,
             heritage_tile: None,
             wood_teak: None,
             rusted_metal: None,
             forest_ground: None,
             tree_bark: None,
-            tree_foliage: None,
             audio: HashMap::new(),
         }
     }
@@ -146,14 +142,12 @@ impl FromWorld for GameAssets {
 
         let radio_scene = load_optional(asset_server, "models/radio_ht.glb#Scene0");
         let generator_scene = load_optional(asset_server, "models/genset.glb#Scene0");
-        let pine_tree_scene = load_optional(asset_server, "models/pine_tree.glb#Scene0");
         let weathered_wall = load_optional(asset_server, "textures/weathered_wall.png");
         let heritage_tile = load_optional(asset_server, "textures/heritage_tile.png");
         let wood_teak = load_optional(asset_server, "textures/wood_teak.png");
         let rusted_metal = load_optional(asset_server, "textures/rusted_metal.png");
         let forest_ground = load_optional(asset_server, "textures/forest_ground.png");
         let tree_bark = load_optional(asset_server, "textures/tree_bark.png");
-        let tree_foliage = load_optional(asset_server, "textures/tree_foliage.png");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
         let stinger_handle = audio_assets.add(build_jumpscare_stinger_wav());
@@ -176,14 +170,12 @@ impl FromWorld for GameAssets {
         Self {
             radio_scene,
             generator_scene,
-            pine_tree_scene,
             weathered_wall,
             heritage_tile,
             wood_teak,
             rusted_metal,
             forest_ground,
             tree_bark,
-            tree_foliage,
             audio,
         }
     }
