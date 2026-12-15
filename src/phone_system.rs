@@ -641,6 +641,8 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 position_type: PositionType::Absolute,
                 right: Val::Px(badge_right),
                 top: Val::Px(28.0),
+                min_width: Val::Px(44.0),
+                min_height: Val::Px(44.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.5)),
                 align_items: AlignItems::Center,
@@ -650,6 +652,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             },
             BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.86)),
             BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.85)),
+            Pickable::default(),
             HudPhoneBadgeButton,
             PhoneUiAction::OpenPhone,
         ))
@@ -661,6 +664,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.96, 0.88)),
+                Pickable::IGNORE,
                 HudPhoneBadgeText,
             ));
         });
@@ -682,6 +686,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ..default()
         },
         BackgroundColor(Color::srgba(0.9, 0.95, 0.9, 0.65)),
+        Pickable::IGNORE,
         HudCrosshair,
     ));
 
@@ -711,6 +716,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             BackgroundColor(Color::srgba(0.03, 0.05, 0.04, 0.95)),
             BorderColor::all(Color::srgba(0.32, 0.70, 0.46, 0.88)),
             Visibility::Hidden,
+            Pickable::IGNORE,
             PhoneScreenRoot,
         ))
         .with_children(|phone_ui| {
@@ -726,6 +732,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.07, 0.12, 0.09, 0.95)),
+                    Pickable::IGNORE,
                 ))
                 .with_children(|bar| {
                     bar.spawn((
@@ -735,18 +742,22 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         TextColor(Color::srgb(0.75, 0.94, 0.80)),
+                        Pickable::IGNORE,
                         PhoneStatusText,
                     ));
                 });
 
             // App Tab Bar: Pesan | Tugas | Kamera | Tutup
             phone_ui
-                .spawn(Node {
-                    width: Val::Percent(100.0),
-                    column_gap: Val::Px(6.0),
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..default()
-                })
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        column_gap: Val::Px(6.0),
+                        justify_content: JustifyContent::SpaceBetween,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
                 .with_children(|tabs| {
                     spawn_phone_tab_button(tabs, "Pesan", PhoneUiAction::OpenSms, true);
                     spawn_phone_tab_button(tabs, "Tugas", PhoneUiAction::OpenObjective, false);
@@ -782,18 +793,22 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         TextColor(Color::srgb(0.88, 0.97, 0.90)),
+                        Pickable::IGNORE,
                         PhoneBodyText,
                     ));
                 });
 
             // Scroll Control Bar (Atas / Bawah untuk Desktop & Sentuh)
             phone_ui
-                .spawn(Node {
-                    width: Val::Percent(100.0),
-                    column_gap: Val::Px(8.0),
-                    justify_content: JustifyContent::FlexEnd,
-                    ..default()
-                })
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        column_gap: Val::Px(8.0),
+                        justify_content: JustifyContent::FlexEnd,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
                 .with_children(|scroll_bar| {
                     for (label, act) in [
                         ("^ Atas", PhoneUiAction::ScrollUp),
@@ -804,6 +819,8 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                 Button,
                                 Interaction::None,
                                 Node {
+                                    min_width: Val::Px(44.0),
+                                    min_height: Val::Px(44.0),
                                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                                     border: UiRect::all(Val::Px(1.0)),
                                     align_items: AlignItems::Center,
@@ -813,6 +830,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                 },
                                 BackgroundColor(Color::srgba(0.08, 0.14, 0.10, 0.92)),
                                 BorderColor::all(Color::srgba(0.26, 0.52, 0.36, 0.72)),
+                                Pickable::default(),
                                 act,
                             ))
                             .with_children(|btn| {
@@ -823,6 +841,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                         ..default()
                                     },
                                     TextColor(Color::srgb(0.80, 0.95, 0.85)),
+                                    Pickable::IGNORE,
                                 ));
                             });
                     }
@@ -835,7 +854,9 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     Interaction::None,
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(40.0),
+                        min_width: Val::Px(44.0),
+                        min_height: Val::Px(44.0),
+                        height: Val::Px(44.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         border: UiRect::all(Val::Px(1.0)),
@@ -845,6 +866,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     BackgroundColor(Color::srgba(0.14, 0.44, 0.24, 0.95)),
                     BorderColor::all(Color::srgba(0.45, 0.92, 0.60, 0.90)),
                     Visibility::Hidden,
+                    Pickable::default(),
                     PhoneActionButton,
                     PhoneUiAction::ContextAction,
                 ))
@@ -856,6 +878,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         TextColor(Color::srgb(0.95, 1.0, 0.96)),
+                        Pickable::IGNORE,
                         PhoneActionButtonText,
                     ));
                 });
@@ -873,6 +896,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 ..default()
             },
             Visibility::Hidden,
+            Pickable::IGNORE,
             CameraViewfinderRoot,
         ))
         .with_children(|vf| {
@@ -889,6 +913,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
+                Pickable::IGNORE,
             ))
             .with_children(|rec| {
                 rec.spawn((
@@ -899,6 +924,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.94, 0.20, 0.18)),
+                    Pickable::IGNORE,
                 ));
                 rec.spawn((
                     Text::new("REC  //  CAM-04 POLHUT"),
@@ -907,6 +933,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     TextColor(Color::srgb(0.96, 0.92, 0.90)),
+                    Pickable::IGNORE,
                 ));
             });
 
@@ -921,6 +948,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
+                Pickable::IGNORE,
             ))
             .with_children(|meta| {
                 meta.spawn((
@@ -930,6 +958,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     TextColor(Color::srgb(0.86, 0.96, 0.88)),
+                    Pickable::IGNORE,
                     ViewfinderMetaText,
                 ));
             });
@@ -963,6 +992,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.82)),
                 BorderColor::all(Color::srgba(0.35, 0.72, 0.48, 0.65)),
+                Pickable::IGNORE,
             ))
             .with_children(|bar| {
                 bar.spawn((
@@ -972,25 +1002,34 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     TextColor(Color::srgb(0.92, 0.98, 0.93)),
+                    Pickable::IGNORE,
                     ViewfinderStatusText,
                 ));
-                bar.spawn(Node {
-                    column_gap: Val::Px(10.0),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                })
+                bar.spawn((
+                    Node {
+                        column_gap: Val::Px(10.0),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
                 .with_children(|row| {
                     row.spawn((
                         Button,
                         Interaction::None,
                         Node {
+                            min_width: Val::Px(44.0),
+                            min_height: Val::Px(44.0),
                             padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
                             border: UiRect::all(Val::Px(1.5)),
                             border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.16, 0.50, 0.28, 0.95)),
                         BorderColor::all(Color::srgba(0.55, 0.96, 0.68, 0.95)),
+                        Pickable::default(),
                         PhoneUiAction::SnapPhoto,
                     ))
                     .with_children(|b| {
@@ -1001,6 +1040,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                 ..default()
                             },
                             TextColor(Color::srgb(0.98, 1.0, 0.98)),
+                            Pickable::IGNORE,
                         ));
                     });
 
@@ -1008,13 +1048,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         Button,
                         Interaction::None,
                         Node {
+                            min_width: Val::Px(44.0),
+                            min_height: Val::Px(44.0),
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
                             border: UiRect::all(Val::Px(1.0)),
                             border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.09, 0.14, 0.12, 0.92)),
                         BorderColor::all(Color::srgba(0.45, 0.65, 0.55, 0.75)),
+                        Pickable::default(),
                         PhoneUiAction::OpenSms,
                     ))
                     .with_children(|b| {
@@ -1025,6 +1070,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                 ..default()
                             },
                             TextColor(Color::srgb(0.88, 0.96, 0.90)),
+                            Pickable::IGNORE,
                         ));
                     });
 
@@ -1032,13 +1078,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         Button,
                         Interaction::None,
                         Node {
+                            min_width: Val::Px(44.0),
+                            min_height: Val::Px(44.0),
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
                             border: UiRect::all(Val::Px(1.0)),
                             border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.18, 0.08, 0.08, 0.92)),
                         BorderColor::all(Color::srgba(0.70, 0.35, 0.35, 0.75)),
+                        Pickable::default(),
                         PhoneUiAction::ClosePhone,
                     ))
                     .with_children(|b| {
@@ -1049,6 +1100,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                 ..default()
                             },
                             TextColor(Color::srgb(0.98, 0.88, 0.88)),
+                            Pickable::IGNORE,
                         ));
                     });
                 });
@@ -1067,6 +1119,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
         },
         BackgroundColor(Color::srgba(0.94, 0.98, 0.94, 0.0)),
         Visibility::Hidden,
+        Pickable::IGNORE,
         HudScreenFlash,
     ));
 }
@@ -1082,7 +1135,9 @@ fn spawn_phone_tab_button(
         Interaction::None,
         Node {
             flex_grow: 1.0,
-            height: Val::Px(34.0),
+            min_width: Val::Px(44.0),
+            min_height: Val::Px(44.0),
+            height: Val::Px(44.0),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(Val::Px(1.0)),
@@ -1091,6 +1146,7 @@ fn spawn_phone_tab_button(
         },
         BackgroundColor(Color::srgba(0.08, 0.14, 0.11, 0.95)),
         BorderColor::all(Color::srgba(0.32, 0.58, 0.42, 0.75)),
+        Pickable::default(),
         action,
     ));
     entity_cmds.with_children(|btn| {
@@ -1101,6 +1157,7 @@ fn spawn_phone_tab_button(
                 ..default()
             },
             TextColor(Color::srgb(0.90, 0.98, 0.92)),
+            Pickable::IGNORE,
         ));
         if is_sms_tab {
             text_cmds.insert(PhoneSmsTabText);
@@ -1149,6 +1206,7 @@ fn spawn_focus_bracket(
             ..default()
         },
         border_color,
+        Pickable::IGNORE,
         ViewfinderBracket,
     ));
 }
