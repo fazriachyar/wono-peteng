@@ -1,8 +1,7 @@
 use crate::assets::GameAssets;
 use crate::audio::{resolve_failed_audio_players, spawn_audio};
 use crate::meshes::{
-    build_detailed_genset_mesh, build_door_handle_mesh, build_grass_clump_mesh,
-    build_organic_canopy_mesh, build_organic_rock_mesh, build_organic_tree_trunk_mesh,
+    build_detailed_genset_mesh, build_door_handle_mesh, build_organic_rock_mesh,
     build_paneled_door_leaf_mesh, build_terrain_mesh, build_world_uv_box_mesh, terrain_height_at,
 };
 use crate::phone_system::{PhoneState, PhoneTab};
@@ -10,6 +9,7 @@ use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
@@ -85,7 +85,7 @@ impl Plugin for WorldCh1Plugin {
                     spawn_world_ch1,
                     animate_night_particles,
                     animate_main_menu_weather,
-                    animate_tree_sway,
+                    enforce_world_lighting_and_fog,
                     sync_optional_model_visibility,
                     update_spatial_audio_volumes,
                     resolve_failed_audio_players,
@@ -373,7 +373,6 @@ pub struct SpatialAudioEmitter {
 enum OptionalModelKind {
     Radio,
     Generator,
-    PineTree,
 }
 
 #[derive(Component)]
@@ -479,13 +478,6 @@ pub struct FlickeringLamp {
     pub speed: f32,
     pub phase: f32,
     pub variation: f32,
-}
-
-#[derive(Component)]
-struct TreeSway {
-    base_rotation: Quat,
-    phase: f32,
-    speed: f32,
 }
 
 #[derive(Component)]
@@ -617,19 +609,35 @@ fn spawn_world_ch1(
         17.0,
     );
 
-    // 1. CAHAYA BULAN & LAMPU TERAS
+    // 1. CAHAYA MATAHARI / BULAN UTAMA & LAMPU TERAS
+    #[cfg(target_os = "android")]
+    let num_cascades = 2;
+    #[cfg(not(target_os = "android"))]
+    let num_cascades = 3;
+    let cascade_shadow_config: CascadeShadowConfig = CascadeShadowConfigBuilder {
+        num_cascades,
+        minimum_distance: 0.1,
+        first_cascade_far_bound: 9.5,
+        maximum_distance: 48.0,
+        ..default()
+    }
+    .into();
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.96, 0.88),
             illuminance: 22_000.0,
             shadow_maps_enabled: true,
+            shadow_depth_bias: 0.025,
+            shadow_normal_bias: 1.8,
             ..default()
         },
-        Transform::from_xyz(18.0, 8.0, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
+        cascade_shadow_config,
+        Transform::from_xyz(18.0, 10.5, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     let porch_lamp_material = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.72, 0.40),
         emissive: LinearRgba::rgb(2.2, 1.2, 0.45),
+        reflectance: 0.08,
         ..default()
     });
     commands.spawn((
@@ -1337,7 +1345,7 @@ fn spawn_world_ch1(
                 color: Color::srgb(1.0, 0.86, 0.62),
                 intensity: 0.0,
                 range: 14.0,
-                shadow_maps_enabled: true,
+                shadow_maps_enabled: false,
                 ..default()
             },
             Transform::from_xyz(0.0, 1.85, 0.4),
@@ -1346,7 +1354,7 @@ fn spawn_world_ch1(
     });
 
     // 8. HUTAN ORGANIK
-    spawn_forest_foliage(&mut commands, &mut meshes, &mats, &game_assets);
+    spawn_forest_foliage(&mut commands, &mut meshes, &mats);
     spawn_boundary_posts(&mut commands, &mut meshes, &mut materials, &mats);
     let hut_bulb_material = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.72, 0.38),
@@ -1371,16 +1379,19 @@ fn spawn_boundary_posts(
     let red = materials.add(StandardMaterial {
         base_color: Color::srgb(0.68, 0.075, 0.055),
         perceptual_roughness: 0.88,
+        reflectance: 0.09,
         ..default()
     });
     let white = materials.add(StandardMaterial {
         base_color: Color::srgb(0.88, 0.83, 0.68),
         perceptual_roughness: 0.9,
+        reflectance: 0.10,
         ..default()
     });
     let sawdust = materials.add(StandardMaterial {
         base_color: Color::srgb(0.48, 0.30, 0.13),
         perceptual_roughness: 1.0,
+        reflectance: 0.06,
         ..default()
     });
     let positions = [
@@ -1678,7 +1689,6 @@ fn model_scene_loaded(
     let scene = match kind {
         OptionalModelKind::Radio => assets.radio_scene.as_ref(),
         OptionalModelKind::Generator => assets.generator_scene.as_ref(),
-        OptionalModelKind::PineTree => assets.pine_tree_scene.as_ref(),
     };
     scene.is_some_and(|handle| {
         matches!(
@@ -2464,37 +2474,6 @@ fn spawn_archive_bookshelf(
     }
 }
 
-fn spawn_procedural_tree(
-    commands: &mut Commands,
-    trunk_mesh: Handle<Mesh>,
-    canopy_mesh: Handle<Mesh>,
-    mats: &GameMaterials,
-    x: f32,
-    z: f32,
-    scale: f32,
-    yaw: f32,
-) {
-    let ground = terrain_height_at(x, z);
-    commands
-        .spawn((
-            Transform::from_xyz(x, ground - 0.12, z)
-                .with_rotation(Quat::from_rotation_y(yaw))
-                .with_scale(Vec3::splat(scale)),
-            WallCollider {
-                half_extents: Vec3::new(0.32 * scale, 2.5 * scale, 0.32 * scale),
-            },
-            Tree,
-        ))
-        .with_children(|parent| {
-            parent.spawn((Mesh3d(trunk_mesh), MeshMaterial3d(mats.tree_bark.clone())));
-            parent.spawn((
-                Mesh3d(canopy_mesh),
-                MeshMaterial3d(mats.pine_foliage.clone()),
-                Transform::from_xyz(0.0, 5.2, 0.0).with_scale(Vec3::splat(1.35)),
-            ));
-        });
-}
-
 fn spawn_remote_huts(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -2932,216 +2911,9 @@ fn spawn_forest_foliage(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &GameMaterials,
-    game_assets: &GameAssets,
 ) {
     let mut rng = StdRng::seed_from_u64(202607);
-
-    let trunk_variants = [
-        meshes.add(build_organic_tree_trunk_mesh(11.5, 0.34, 0.25)),
-        meshes.add(build_organic_tree_trunk_mesh(14.0, 0.42, -0.35)),
-        meshes.add(build_organic_tree_trunk_mesh(9.5, 0.26, 0.18)),
-    ];
-    let canopy_variants = [
-        meshes.add(build_organic_canopy_mesh(11)),
-        meshes.add(build_organic_canopy_mesh(29)),
-        meshes.add(build_organic_canopy_mesh(47)),
-    ];
     let rock_mesh = meshes.add(build_organic_rock_mesh(1.7));
-    let grass_mesh = meshes.add(build_grass_clump_mesh());
-
-    let mut placed_trees: Vec<Vec2> = Vec::new();
-    for _ in 0..300 {
-        let x: f32 = rng.gen_range(-80.0..80.0);
-        let z: f32 = rng.gen_range(-88.0..88.0);
-
-        if x.abs() < 8.2 && z > -11.5 && z < 10.5 {
-            continue;
-        }
-        if x.abs() < 2.3 && z > -13.0 && z < 15.0 {
-            continue;
-        }
-        if is_on_front_path(x, z, 7.6) || near_remote_hut(x, z, 8.5) {
-            continue;
-        }
-        let p2 = Vec2::new(x, z);
-        if placed_trees.iter().any(|other| other.distance(p2) < 3.4) {
-            continue;
-        }
-        placed_trees.push(p2);
-
-        let y = terrain_height_at(x, z) - 0.12;
-        let v_idx = rng.gen_range(0..trunk_variants.len());
-        let yaw = rng.gen_range(0.0..TAU);
-        let tilt_x = rng.gen_range(-0.05..0.05);
-        let tilt_z = rng.gen_range(-0.05..0.05);
-        let scale_xz = rng.gen_range(0.82..1.35);
-        let scale_y = rng.gen_range(0.85..1.30);
-
-        let base_rotation = Quat::from_euler(EulerRot::YXZ, yaw, tilt_x, tilt_z);
-        let tf = Transform::from_xyz(x, y, z)
-            .with_rotation(base_rotation)
-            .with_scale(Vec3::new(scale_xz, scale_y, scale_xz));
-        let sway_phase = rng.gen_range(0.0..TAU);
-        let sway_speed = rng.gen_range(0.55..0.95);
-
-        commands
-            .spawn((
-                tf,
-                WallCollider {
-                    half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
-                },
-                Tree,
-                TreeSway {
-                    base_rotation,
-                    phase: sway_phase,
-                    speed: sway_speed,
-                },
-            ))
-            .with_children(|parent| {
-                parent
-                    .spawn((
-                        Transform::IDENTITY,
-                        Visibility::Visible,
-                        ProceduralModelVisual(OptionalModelKind::PineTree),
-                    ))
-                    .with_children(|fallback| {
-                        fallback.spawn((
-                            Mesh3d(trunk_variants[v_idx].clone()),
-                            MeshMaterial3d(mats.tree_bark.clone()),
-                        ));
-                        fallback.spawn((
-                            Mesh3d(canopy_variants[v_idx].clone()),
-                            MeshMaterial3d(mats.pine_foliage.clone()),
-                            Transform::from_xyz(0.0, 5.2, 0.0).with_scale(Vec3::splat(1.35)),
-                        ));
-                    });
-                if let Some(scene) = game_assets.pine_tree_scene.clone() {
-                    parent.spawn((
-                        WorldAssetRoot(scene),
-                        Transform::IDENTITY,
-                        Visibility::Hidden,
-                        ExternalModelVisual(OptionalModelKind::PineTree),
-                    ));
-                }
-            });
-    }
-
-    for index in 0..15 {
-        let z = 12.0 + index as f32 * 4.35;
-        for side in [-1.0, 1.0] {
-            let x = side * 8.4;
-            let side_offset = if side > 0.0 { 1 } else { 0 };
-            let variant = (index as usize + side_offset) % trunk_variants.len();
-            spawn_procedural_tree(
-                commands,
-                trunk_variants[variant].clone(),
-                canopy_variants[variant].clone(),
-                mats,
-                x,
-                z,
-                rng.gen_range(0.88..1.12),
-                rng.gen_range(0.0..TAU),
-            );
-        }
-    }
-
-    for hut in REMOTE_HUTS {
-        let hut_position = Vec2::new(hut.x, hut.z);
-        let toward_post = (-hut_position).normalize_or_zero();
-        for index in 0..10 {
-            let angle = index as f32 * TAU / 10.0;
-            let direction = Vec2::new(angle.cos(), angle.sin());
-            if direction.dot(toward_post) > 0.82 {
-                continue;
-            }
-            let position = hut_position + direction * 9.5;
-            let variant = index % trunk_variants.len();
-            spawn_procedural_tree(
-                commands,
-                trunk_variants[variant].clone(),
-                canopy_variants[variant].clone(),
-                mats,
-                position.x,
-                position.y,
-                0.92,
-                angle + 0.4,
-            );
-        }
-    }
-
-    let shrub_mesh = meshes.add(Sphere::new(0.55));
-    let leaf_litter_mesh = meshes.add(Cuboid::new(0.45, 0.03, 0.35));
-
-    // Clustered shrubs along path edges and tree clearings (irregular natural spacing)
-    for index in 0..22 {
-        let z = 11.5 + index as f32 * 2.9 + rng.gen_range(-0.8..0.8);
-        for side in [-1.0, 1.0] {
-            if rng.gen_bool(0.32) {
-                continue;
-            }
-            let x = side * rng.gen_range(4.9..6.9);
-            let s = rng.gen_range(0.75..1.35);
-            commands.spawn((
-                Mesh3d(shrub_mesh.clone()),
-                MeshMaterial3d(mats.pine_foliage.clone()),
-                Transform::from_xyz(x, terrain_height_at(x, z) + 0.28 * s, z)
-                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                    .with_scale(Vec3::new(1.3 * s, 0.68 * s, 1.05 * s)),
-            ));
-        }
-    }
-
-    // Undergrowth clusters around placed tree bases (ferns/grass & fallen leaf litter)
-    for tree_pos in &placed_trees {
-        let cluster_count = rng.gen_range(3..7);
-        for _ in 0..cluster_count {
-            let angle = rng.gen_range(0.0..TAU);
-            let dist = rng.gen_range(0.65..2.45);
-            let gx = tree_pos.x + angle.cos() * dist;
-            let gz = tree_pos.y + angle.sin() * dist;
-            if is_on_front_path(gx, gz, 4.6) || near_remote_hut(gx, gz, 5.0) {
-                continue;
-            }
-            let gy = terrain_height_at(gx, gz) - 0.03;
-            let gs = rng.gen_range(0.85..1.85);
-            commands.spawn((
-                Mesh3d(grass_mesh.clone()),
-                MeshMaterial3d(mats.grass_foliage.clone()),
-                Transform::from_xyz(gx, gy, gz)
-                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                    .with_scale(Vec3::new(gs, gs * rng.gen_range(0.85..1.45), gs)),
-            ));
-        }
-        if rng.gen_bool(0.65) {
-            let angle = rng.gen_range(0.0..TAU);
-            let dist = rng.gen_range(0.9..2.6);
-            let sx = tree_pos.x + angle.cos() * dist;
-            let sz = tree_pos.y + angle.sin() * dist;
-            if !is_on_front_path(sx, sz, 4.8) && !near_remote_hut(sx, sz, 5.2) {
-                let s = rng.gen_range(0.65..1.25);
-                commands.spawn((
-                    Mesh3d(shrub_mesh.clone()),
-                    MeshMaterial3d(mats.pine_foliage.clone()),
-                    Transform::from_xyz(sx, terrain_height_at(sx, sz) + 0.24 * s, sz)
-                        .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                        .with_scale(Vec3::new(1.25 * s, 0.62 * s, 1.1 * s)),
-                ));
-            }
-        }
-        if rng.gen_bool(0.55) {
-            let angle = rng.gen_range(0.0..TAU);
-            let dist = rng.gen_range(0.5..1.8);
-            let lx = tree_pos.x + angle.cos() * dist;
-            let lz = tree_pos.y + angle.sin() * dist;
-            commands.spawn((
-                Mesh3d(leaf_litter_mesh.clone()),
-                MeshMaterial3d(mats.forest_leaf.clone()),
-                Transform::from_xyz(lx, terrain_height_at(lx, lz) + 0.015, lz)
-                    .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                    .with_scale(Vec3::splat(rng.gen_range(0.9..1.8))),
-            ));
-        }
-    }
 
     for (index, z) in [19.0, 38.0, 57.0, 72.0].into_iter().enumerate() {
         let side = if index % 2 == 0 { -1.0 } else { 1.0 };
@@ -3187,41 +2959,6 @@ fn spawn_forest_foliage(
                 .with_scale(Vec3::new(sx, sy, sz)),
         ));
     }
-
-    // Uneven, noise-clustered forest floor grass (leaving natural dirt clearings & footpaths)
-    for _ in 0..950 {
-        let x: f32 = rng.gen_range(-62.0..62.0);
-        let z: f32 = rng.gen_range(-70.0..70.0);
-        if is_on_front_path(x, z, 4.4) || near_remote_hut(x, z, 4.8) {
-            continue;
-        }
-        if x.abs() < 6.4 && z > -7.2 && z < 7.6 {
-            continue;
-        }
-        if x.abs() < 1.35 && z > -10.0 && z < 14.0 {
-            continue;
-        }
-        let density = foliage_cluster_density(x, z);
-        if rng.gen_range(0.0_f32..1.0_f32) > density {
-            continue;
-        }
-        let y = terrain_height_at(x, z) - 0.03;
-        let s = rng.gen_range(0.75..1.80) * (0.75 + density * 0.45);
-        commands.spawn((
-            Mesh3d(grass_mesh.clone()),
-            MeshMaterial3d(mats.grass_foliage.clone()),
-            Transform::from_xyz(x, y, z)
-                .with_rotation(Quat::from_rotation_y(rng.gen_range(0.0..TAU)))
-                .with_scale(Vec3::new(s, s * rng.gen_range(0.85..1.40), s)),
-        ));
-    }
-}
-
-fn foliage_cluster_density(x: f32, z: f32) -> f32 {
-    let wave_a = (x * 0.14 + z * 0.11).sin();
-    let wave_b = (x * 0.07 - z * 0.16 + 1.3).cos();
-    let wave_c = ((x + z) * 0.23).sin() * 0.5;
-    ((wave_a * 0.45 + wave_b * 0.40 + wave_c * 0.15) * 0.5 + 0.52).clamp(0.12, 0.96)
 }
 
 fn animate_main_menu_weather(
@@ -3274,15 +3011,45 @@ fn animate_main_menu_weather(
     }
 }
 
-fn animate_tree_sway(
-    time: Res<Time>,
-    mut trees: Query<(&mut Transform, &TreeSway)>,
+fn enforce_world_lighting_and_fog(
+    mut dir_lights: Query<&mut Transform, (With<DirectionalLight>, Without<PlayerRoot>, Without<PlayerCamera>)>,
+    player_q: Query<&Transform, (With<PlayerRoot>, Without<DirectionalLight>, Without<PlayerCamera>)>,
+    mut fog_q: Query<&mut DistanceFog, With<PlayerCamera>>,
 ) {
-    let t = time.elapsed_secs();
-    for (mut tf, sway) in &mut trees {
-        let angle_x = (t * sway.speed + sway.phase).sin() * 0.014;
-        let angle_z = (t * sway.speed * 0.83 + sway.phase * 1.4).cos() * 0.016;
-        tf.rotation = sway.base_rotation * Quat::from_euler(EulerRot::XYZ, angle_x, 0.0, angle_z);
+    let min_elevation_tan = 14.0_f32.to_radians().tan();
+    for mut tf in &mut dir_lights {
+        let horiz_dist = Vec2::new(tf.translation.x, tf.translation.z).length().max(0.001);
+        let min_y = horiz_dist * min_elevation_tan;
+        if tf.translation.y < min_y {
+            tf.translation.y = min_y;
+            tf.look_at(Vec3::ZERO, Vec3::Y);
+        }
+    }
+
+    if let Ok(player_tf) = player_q.single()
+        && is_inside_post(player_tf.translation)
+    {
+        for mut fog in &mut fog_q {
+            match &mut fog.falloff {
+                FogFalloff::Linear { start, end } => {
+                    *start = (*start).max(24.0);
+                    *end = (*end).max(78.0);
+                }
+                FogFalloff::Exponential { density } => {
+                    *density = (*density).min(0.010);
+                }
+                FogFalloff::ExponentialSquared { density } => {
+                    *density = (*density).min(0.006);
+                }
+                FogFalloff::Atmospheric {
+                    extinction,
+                    inscattering,
+                } => {
+                    *extinction = (*extinction).min(Vec3::splat(0.010));
+                    *inscattering = (*inscattering).min(Vec3::splat(0.010));
+                }
+            }
+        }
     }
 }
 
