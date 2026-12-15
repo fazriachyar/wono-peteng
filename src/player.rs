@@ -36,7 +36,6 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorGrabMode, CursorOptions};
 use bevy::window::PrimaryWindow;
-#[cfg(target_os = "android")]
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
