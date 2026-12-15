@@ -27,13 +27,21 @@ impl Plugin for PhonePlugin {
                     handle_phone_ui_buttons,
                     update_cutscene_and_phone_input,
                     render_3d_phone_screen_texture,
+                )
+                    .chain()
+                    .after(PlayerInputSet)
+                    .run_if(crate::game_has_started),
+            )
+            .add_systems(
+                Update,
+                (
                     sync_hud_overlay,
                     sync_quest_panel_collapse,
                     update_quest_info_banner,
                     handle_phone_chat_scroll,
                 )
                     .chain()
-                    .after(PlayerInputSet)
+                    .after(render_3d_phone_screen_texture)
                     .run_if(crate::game_has_started),
             );
     }
@@ -1222,7 +1230,6 @@ fn handle_phone_ui_buttons(
     mut commands: Commands,
     assets: Res<GameAssets>,
     time: Res<Time>,
-    touches: Res<Touches>,
     mut touch_ev: MessageReader<TouchInput>,
     mut controls: ResMut<PlayerControls>,
     mut phase: ResMut<GamePhase>,
@@ -1261,14 +1268,10 @@ fn handle_phone_ui_buttons(
         let center = gt.affine().translation * inv_scale;
         let half = computed.size() * 0.5 * inv_scale;
         let touch_pressed = vis.get()
-            && (touch_starts.iter().any(|p| {
+            && touch_starts.iter().any(|p| {
                 (p.x - center.x).abs() <= half.x + 14.0
                     && (p.y - center.y).abs() <= half.y + 14.0
-            }) || touches.iter_just_pressed().any(|t| {
-                let p = t.position();
-                (p.x - center.x).abs() <= half.x + 14.0
-                    && (p.y - center.y).abs() <= half.y + 14.0
-            }));
+            });
         let ui_pressed =
             vis.get() && interaction.is_changed() && *interaction == Interaction::Pressed;
         if !(touch_pressed || ui_pressed) || !fired_entities.insert(entity) {
