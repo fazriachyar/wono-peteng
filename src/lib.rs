@@ -771,6 +771,14 @@ pub fn main() {
         })
         .init_resource::<GamePhase>()
         .init_state::<GameplayVegetationState>()
+        .add_systems(
+            OnEnter(GameplayVegetationState::ActiveGameplay),
+            vegetation::spawn_forest_flora_on_enter,
+        )
+        .add_systems(
+            OnExit(GameplayVegetationState::ActiveGameplay),
+            vegetation::despawn_forest_flora_on_exit,
+        )
         .init_resource::<GamePaused>()
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
