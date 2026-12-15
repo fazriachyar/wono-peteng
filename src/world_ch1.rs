@@ -1353,6 +1353,15 @@ fn spawn_world_ch1(
         ));
     });
 
+    if let Some(glass_mat) = materials.get_mut(&mats.glass_window) {
+        glass_mat.base_color = Color::srgba(0.68, 0.78, 0.84, 0.28);
+        glass_mat.alpha_mode = AlphaMode::Blend;
+        glass_mat.double_sided = false;
+        glass_mat.perceptual_roughness = 0.16;
+        glass_mat.reflectance = 0.20;
+        glass_mat.metallic = 0.0;
+    }
+
     // 8. HUTAN ORGANIK
     spawn_forest_foliage(&mut commands, &mut meshes, &mats);
     spawn_boundary_posts(&mut commands, &mut meshes, &mut materials, &mats);
@@ -2152,9 +2161,9 @@ fn spawn_window_wall_segment(
         Vec3::new(0.24, 0.8, span)
     };
     let glass_size = if along_x {
-        Vec3::new(span - 0.08, 1.16, 0.04)
+        Vec3::new((span - 0.14).max(0.2), 1.08, 0.012)
     } else {
-        Vec3::new(0.04, 1.16, span - 0.08)
+        Vec3::new(0.012, 1.08, (span - 0.14).max(0.2))
     };
 
     commands.spawn((
