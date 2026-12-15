@@ -692,7 +692,7 @@ fn calibrate_flora_materials(
                     mat.alpha_mode = AlphaMode::Mask(0.45);
                     if !cache.grass_synced_from_flora {
                         if let Some(ref flora_tex) = mat.base_color_texture {
-                            if let Some(grass_mat) = grass_mats.get_mut(&shared_grass.0) {
+                            if let Some(mut grass_mat) = grass_mats.get_mut(&shared_grass.0) {
                                 grass_mat.base.base_color_texture = Some(flora_tex.clone());
                                 grass_mat.base.alpha_mode = AlphaMode::Mask(0.45);
                                 cache.grass_synced_from_flora = true;
