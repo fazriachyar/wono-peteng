@@ -33,8 +33,8 @@ use bevy::ui_widgets::Button;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 #[cfg(not(target_os = "android"))]
-use bevy::window::CursorGrabMode;
-use bevy::window::{CursorOptions, PrimaryWindow};
+use bevy::window::{CursorGrabMode, CursorOptions};
+use bevy::window::PrimaryWindow;
 #[cfg(target_os = "android")]
 use std::collections::HashSet;
 use std::collections::VecDeque;

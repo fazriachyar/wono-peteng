@@ -154,7 +154,7 @@ fn manage_vegetation_lifecycle(
                 } else {
                     TreePreset::Pine.params()
                 };
-                params.seed = ((gx * 73856093) ^ (gz * 19349663) ^ (idx as i32 * 83492791)) as u64;
+                params.seed = gx.wrapping_mul(73856093) ^ gz.wrapping_mul(19349663) ^ (idx as i32).wrapping_mul(83492791);
 
                 commands.spawn((
                     ProceduralTree(params),
