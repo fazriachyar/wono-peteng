@@ -5,7 +5,13 @@ use crate::player::{
 };
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
-use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, InventoryState, MissionState};
+use crate::{
+    ChapterObjective, DayNightCycle, GamePaused, GamePhase, InvItemKind, InventoryState,
+    MissionState,
+};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
@@ -306,10 +312,55 @@ struct HudHungerText;
 struct HudHungerBarFill;
 
 #[derive(Component)]
+struct HudHotbarRoot;
+
+#[derive(Component)]
 struct HudInvButton(usize);
 
 #[derive(Component)]
+struct HudInvIcon(usize);
+
+#[derive(Component)]
 struct HudInvText(usize);
+
+#[derive(Component)]
+struct HudTopPromptRoot;
+
+#[derive(Component)]
+struct HudTopPromptText;
+
+#[derive(Resource, Clone)]
+struct InvItemIcons {
+    ration: Handle<Image>,
+    safe_forage: Handle<Image>,
+    toxic_forage: Handle<Image>,
+    medkit: Handle<Image>,
+    fuel: Handle<Image>,
+}
+
+fn build_pixel_icon(images: &mut Assets<Image>, draw: impl Fn(usize, usize) -> [u8; 4]) -> Handle<Image> {
+    let mut data = vec![0u8; 16 * 16 * 4];
+    for y in 0..16 {
+        for x in 0..16 {
+            let idx = (y * 16 + x) * 4;
+            let px = draw(x, y);
+            data[idx..idx + 4].copy_from_slice(&px);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    images.add(img)
+}
 
 #[derive(Component)]
 struct HudPhoneBadgeButton;
@@ -374,11 +425,91 @@ enum PhoneUiAction {
     PauseGame,
 }
 
-fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
+fn setup_phone_hud(
+    mut commands: Commands,
+    phase: Res<GamePhase>,
+    mut images: ResMut<Assets<Image>>,
+    mut hud_spawned: Local<bool>,
+) {
     if phase.is_pregame() || *hud_spawned {
         return;
     }
     *hud_spawned = true;
+
+    let icons = InvItemIcons {
+        ration: build_pixel_icon(&mut images, |x, y| {
+            if (3..=12).contains(&x) && (4..=12).contains(&y) {
+                if x == 3 || x == 12 || y == 4 || y == 12 {
+                    [78, 56, 36, 255]
+                } else if y == 7 {
+                    [204, 168, 92, 255]
+                } else {
+                    [154, 118, 72, 255]
+                }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
+        safe_forage: build_pixel_icon(&mut images, |x, y| {
+            let dx = x as i32 - 8;
+            let dy = y as i32 - 6;
+            if y <= 8 && dx * dx + dy * dy <= 22 {
+                [198, 146, 76, 255]
+            } else if (6..=9).contains(&x) && (8..=13).contains(&y) {
+                [226, 214, 186, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
+        toxic_forage: build_pixel_icon(&mut images, |x, y| {
+            let dx = x as i32 - 8;
+            let dy = y as i32 - 6;
+            if y <= 8 && dx * dx + dy * dy <= 22 {
+                if (x == 6 && y == 5) || (x == 10 && y == 6) || (x == 8 && y == 3) {
+                    [245, 240, 230, 255]
+                } else {
+                    [208, 36, 36, 255]
+                }
+            } else if (6..=9).contains(&x) && (8..=13).contains(&y) {
+                [218, 206, 188, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
+        medkit: build_pixel_icon(&mut images, |x, y| {
+            if (2..=13).contains(&x) && (4..=13).contains(&y) {
+                if ((7..=8).contains(&x) && (6..=11).contains(&y))
+                    || ((5..=10).contains(&x) && (8..=9).contains(&y))
+                {
+                    [210, 34, 34, 255]
+                } else if x == 2 || x == 13 || y == 4 || y == 13 {
+                    [165, 175, 180, 255]
+                } else {
+                    [238, 242, 245, 255]
+                }
+            } else if (6..=9).contains(&x) && y == 3 {
+                [140, 148, 154, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
+        fuel: build_pixel_icon(&mut images, |x, y| {
+            if (4..=12).contains(&x) && (4..=13).contains(&y) {
+                if x == 4 || x == 12 || y == 4 || y == 13 {
+                    [130, 26, 22, 255]
+                } else if (6..=10).contains(&x) && (7..=10).contains(&y) && (x == y || x + y == 16) {
+                    [235, 190, 70, 255]
+                } else {
+                    [204, 44, 34, 255]
+                }
+            } else if (5..=7).contains(&x) && (2..=3).contains(&y) {
+                [220, 180, 56, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
+    };
+    commands.insert_resource(icons.clone());
 
     commands
         .spawn((
@@ -526,44 +657,141 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 });
             });
 
-            p.spawn(Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(4.0),
-                margin: UiRect::top(Val::Px(3.0)),
+        });
+
+    // Prompt interaksi di atas tengah ("Tekan [E] untuk ...")
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(64.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
-            })
-            .with_children(|inv_row| {
-                for (slot, label) in [(0usize, "1:Rns"), (1, "2:Htn"), (2, "3:Lyr"), (3, "4:P3K")] {
-                    inv_row
-                        .spawn((
-                            Button,
-                            Interaction::None,
-                            Node {
-                                flex_grow: 1.0,
-                                height: Val::Px(24.0),
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(5.0)),
+            },
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            HudTopPromptRoot,
+        ))
+        .with_children(|wrap| {
+            wrap.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.76)),
+                BorderColor::all(Color::srgba(0.45, 0.72, 0.54, 0.72)),
+                Pickable::IGNORE,
+            ))
+            .with_children(|pill| {
+                pill.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(13.5),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.92, 0.97, 0.91)),
+                    Pickable::IGNORE,
+                    HudTopPromptText,
+                ));
+            });
+        });
+
+    // Hotbar Inventory 4 slot ala Minecraft di tengah bawah (awalnya kotak kosong)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(14.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+            HudHotbarRoot,
+        ))
+        .with_children(|wrap| {
+            wrap.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(6.0),
+                    padding: UiRect::all(Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.03, 0.03, 0.62)),
+                BorderColor::all(Color::srgba(0.30, 0.40, 0.35, 0.55)),
+                Pickable::IGNORE,
+            ))
+            .with_children(|bar| {
+                for slot in 0..4usize {
+                    bar.spawn((
+                        Button,
+                        Interaction::None,
+                        Node {
+                            width: Val::Px(52.0),
+                            height: Val::Px(52.0),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.05, 0.07, 0.07, 0.72)),
+                        BorderColor::all(Color::srgba(0.36, 0.44, 0.40, 0.60)),
+                        HudInvButton(slot),
+                    ))
+                    .with_children(|cell| {
+                        cell.spawn((
+                            Text::new(format!("{}", slot + 1)),
+                            TextFont {
+                                font_size: FontSize::Px(9.5),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.06, 0.11, 0.10, 0.90)),
-                            BorderColor::all(Color::srgba(0.32, 0.48, 0.40, 0.70)),
-                            HudInvButton(slot),
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                Text::new(format!("{label}:0")),
-                                TextFont {
-                                    font_size: FontSize::Px(10.0),
-                                    ..default()
-                                },
-                                TextColor(Color::srgb(0.88, 0.94, 0.88)),
-                                Pickable::IGNORE,
-                                HudInvText(slot),
-                            ));
-                        });
+                            TextColor(Color::srgba(0.68, 0.76, 0.72, 0.50)),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: Val::Px(2.0),
+                                left: Val::Px(4.0),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                        cell.spawn((
+                            ImageNode::new(icons.ration.clone()),
+                            Node {
+                                width: Val::Px(34.0),
+                                height: Val::Px(34.0),
+                                ..default()
+                            },
+                            Visibility::Hidden,
+                            Pickable::IGNORE,
+                            HudInvIcon(slot),
+                        ));
+                        cell.spawn((
+                            Text::new(""),
+                            TextFont {
+                                font_size: FontSize::Px(11.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.96, 0.98, 0.94)),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                bottom: Val::Px(2.0),
+                                right: Val::Px(4.0),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                            HudInvText(slot),
+                        ));
+                    });
                 }
             });
         });
@@ -1955,8 +2183,7 @@ fn submit_pending_phone_report(
         phone.typing_duration = 1.8;
         phone.pending_sms = Some(PendingSms::GeneratorAcknowledgement);
         phone.dirty_screen = true;
-    } else if mission.is_daytime
-        && mission.boundary_patrol_complete()
+    } else if mission.boundary_patrol_complete()
         && mission.logging_evidence_reported
         && !mission.day_shift_reported
     {
@@ -2023,7 +2250,7 @@ fn drain_battery(battery: &mut f32, elapsed: f32, screen_active: bool, active_ta
         } else {
             0.0015
         };
-        *battery = (*battery - drain_rate * elapsed).max(0.0);
+        *battery = (*battery - drain_rate * elapsed).max(0.05);
     }
 }
 
@@ -3099,8 +3326,7 @@ fn sync_hud_overlay(
                         {
                             show_action = true;
                             action_label = "Kirim Konfirmasi Tugas [Enter]".to_string();
-                        } else if mission.is_daytime
-                            && mission.boundary_patrol_complete()
+                        } else if mission.boundary_patrol_complete()
                             && mission.logging_evidence_reported
                             && !mission.day_shift_reported
                         {
@@ -3179,26 +3405,58 @@ fn sync_hud_overlay(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sync_hunger_and_inventory_hud(
-    phase: Res<GamePhase>,
-    paused: Res<GamePaused>,
-    mut mission: ResMut<MissionState>,
-    mut inv: ResMut<InventoryState>,
-    mut stamina: ResMut<StaminaState>,
-    mut prev_pressed: Local<[bool; 4]>,
-    mut hunger_txt_q: Query<
-        &mut Text,
+#[derive(SystemParam)]
+struct HungerInvHudQueries<'w, 's> {
+    hotbar_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
         (
-            With<HudHungerText>,
+            With<HudHotbarRoot>,
+            Without<HudTopPromptRoot>,
+            Without<HudInvIcon>,
+        ),
+    >,
+    prompt_root_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<HudTopPromptRoot>,
+            Without<HudHotbarRoot>,
+            Without<HudInvIcon>,
+        ),
+    >,
+    prompt_txt_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<HudTopPromptText>,
+            Without<HudHungerText>,
             Without<HudInvText>,
             Without<HudHealthText>,
             Without<HudStaminaText>,
             Without<HudTopBarText>,
         ),
     >,
-    mut hunger_bar_q: Query<
-        (&mut Node, &mut BackgroundColor),
+    hunger_txt_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<HudHungerText>,
+            Without<HudInvText>,
+            Without<HudTopPromptText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudTopBarText>,
+        ),
+    >,
+    hunger_bar_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
         (
             With<HudHungerBarFill>,
             Without<HudHealthBarFill>,
@@ -3206,26 +3464,90 @@ fn sync_hunger_and_inventory_hud(
             Without<HudInvButton>,
         ),
     >,
-    mut inv_btn_q: Query<
-        (&HudInvButton, &Interaction, &mut BackgroundColor),
+    inv_btn_q: Query<
+        'w,
+        's,
+        (
+            &'static HudInvButton,
+            &'static Interaction,
+            &'static mut BackgroundColor,
+        ),
         Without<HudHungerBarFill>,
     >,
-    mut inv_txt_q: Query<
-        (&HudInvText, &mut Text),
+    inv_icon_q: Query<
+        'w,
+        's,
+        (
+            &'static HudInvIcon,
+            &'static mut ImageNode,
+            &'static mut Visibility,
+        ),
+        (Without<HudHotbarRoot>, Without<HudTopPromptRoot>),
+    >,
+    inv_txt_q: Query<
+        'w,
+        's,
+        (&'static HudInvText, &'static mut Text),
         (
             Without<HudHungerText>,
+            Without<HudTopPromptText>,
             Without<HudHealthText>,
             Without<HudStaminaText>,
             Without<HudTopBarText>,
         ),
     >,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_hunger_and_inventory_hud(
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
+    phone: Res<PhoneState>,
+    contextual: Option<Res<ContextualTarget>>,
+    icons: Option<Res<InvItemIcons>>,
+    mut mission: ResMut<MissionState>,
+    mut inv: ResMut<InventoryState>,
+    mut stamina: ResMut<StaminaState>,
+    mut prev_pressed: Local<[bool; 4]>,
+    mut q: HungerInvHudQueries,
 ) {
-    if *phase != GamePhase::Playing || paused.0 {
+    let show_hud = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
+    for mut vis in &mut q.hotbar_q {
+        *vis = if show_hud {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    let prompt_lbl = if show_hud {
+        contextual.as_ref().and_then(|c| c.label)
+    } else {
+        None
+    };
+    for mut vis in &mut q.prompt_root_q {
+        *vis = if prompt_lbl.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Some(lbl) = prompt_lbl {
+        if let Ok(mut txt) = q.prompt_txt_q.single_mut() {
+            txt.0 = if cfg!(target_os = "android") {
+                format!("Ketuk tombol — {lbl}")
+            } else {
+                format!("Tekan [E] untuk {lbl}")
+            };
+        }
+    }
+
+    if !show_hud {
         *prev_pressed = [false; 4];
         return;
     }
 
-    for (btn, interaction, mut bg) in &mut inv_btn_q {
+    for (btn, interaction, mut bg) in &mut q.inv_btn_q {
         let slot = btn.0.min(3);
         let is_pressed = *interaction == Interaction::Pressed;
         if is_pressed && !prev_pressed[slot] {
@@ -3233,16 +3555,16 @@ fn sync_hunger_and_inventory_hud(
         }
         prev_pressed[slot] = is_pressed;
         bg.0 = if is_pressed {
-            Color::srgba(0.18, 0.34, 0.24, 0.95)
+            Color::srgba(0.18, 0.34, 0.24, 0.90)
         } else if *interaction == Interaction::Hovered {
-            Color::srgba(0.10, 0.18, 0.15, 0.92)
+            Color::srgba(0.10, 0.16, 0.14, 0.84)
         } else {
-            Color::srgba(0.06, 0.11, 0.10, 0.90)
+            Color::srgba(0.05, 0.07, 0.07, 0.72)
         };
     }
 
     let hunger_pct = mission.hunger.clamp(0.0, 100.0);
-    if let Ok(mut txt) = hunger_txt_q.single_mut() {
+    if let Ok(mut txt) = q.hunger_txt_q.single_mut() {
         txt.0 = if mission.poison_timer > 0.0 {
             format!("Lapar: {}% (RACUN!)", hunger_pct.round() as u32)
         } else if hunger_pct <= 15.0 {
@@ -3251,7 +3573,7 @@ fn sync_hunger_and_inventory_hud(
             format!("Lapar: {}%", hunger_pct.round() as u32)
         };
     }
-    if let Ok((mut bar, mut col)) = hunger_bar_q.single_mut() {
+    if let Ok((mut bar, mut col)) = q.hunger_bar_q.single_mut() {
         bar.width = Val::Percent(hunger_pct);
         col.0 = if mission.poison_timer > 0.0 {
             Color::srgb(0.64, 0.24, 0.72)
@@ -3262,13 +3584,33 @@ fn sync_hunger_and_inventory_hud(
         };
     }
 
-    for (slot_lbl, mut txt) in &mut inv_txt_q {
-        txt.0 = match slot_lbl.0 {
-            0 => format!("1:Rns:{}", inv.rations),
-            1 => format!("2:Htn:{}", inv.safe_forage),
-            2 => format!("3:Lyr:{}", inv.toxic_forage),
-            _ => format!("4:P3K:{}", inv.medkits),
-        };
+    if let Some(ref icons) = icons {
+        for (icon_slot, mut img_node, mut vis) in &mut q.inv_icon_q {
+            if let Some(item) = inv.slots.get(icon_slot.0).and_then(|s| *s) {
+                img_node.image = match item.kind {
+                    InvItemKind::Ration => icons.ration.clone(),
+                    InvItemKind::SafeForage => icons.safe_forage.clone(),
+                    InvItemKind::ToxicForage => icons.toxic_forage.clone(),
+                    InvItemKind::Medkit => icons.medkit.clone(),
+                    InvItemKind::FuelJerrycan => icons.fuel.clone(),
+                };
+                *vis = Visibility::Inherited;
+            } else {
+                *vis = Visibility::Hidden;
+            }
+        }
+    }
+
+    for (slot_lbl, mut txt) in &mut q.inv_txt_q {
+        if let Some(item) = inv.slots.get(slot_lbl.0).and_then(|s| *s) {
+            txt.0 = if item.count > 1 {
+                format!("x{}", item.count)
+            } else {
+                String::new()
+            };
+        } else {
+            txt.0.clear();
+        }
     }
 }
 

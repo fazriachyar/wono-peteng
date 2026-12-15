@@ -726,24 +726,81 @@ pub fn has_save_file() -> bool {
     save_file_path().is_file()
 }
 
-#[derive(Resource, Debug, Clone)]
-pub struct InventoryState {
-    pub rations: u8,
-    pub safe_forage: u8,
-    pub toxic_forage: u8,
-    pub medkits: u8,
-    pub fuel_jerrycans: u8,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvItemKind {
+    Ration,
+    SafeForage,
+    ToxicForage,
+    Medkit,
+    FuelJerrycan,
 }
 
-impl Default for InventoryState {
-    fn default() -> Self {
-        Self {
-            rations: 2,
-            safe_forage: 0,
-            toxic_forage: 0,
-            medkits: 1,
-            fuel_jerrycans: 0,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvSlot {
+    pub kind: InvItemKind,
+    pub count: u8,
+}
+
+#[derive(Resource, Debug, Clone, Default)]
+pub struct InventoryState {
+    pub slots: [Option<InvSlot>; 4],
+}
+
+impl InventoryState {
+    pub fn add_item(&mut self, kind: InvItemKind, amount: u8) -> bool {
+        if amount == 0 {
+            return true;
         }
+        for slot in &mut self.slots {
+            if let Some(existing) = slot {
+                if existing.kind == kind {
+                    existing.count = existing.count.saturating_add(amount);
+                    return true;
+                }
+            }
+        }
+        for slot in &mut self.slots {
+            if slot.is_none() {
+                *slot = Some(InvSlot { kind, count: amount });
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn consume_slot(&mut self, idx: usize) -> Option<InvItemKind> {
+        let slot = self.slots.get_mut(idx)?;
+        let item = slot.as_mut()?;
+        let kind = item.kind;
+        if item.count <= 1 {
+            *slot = None;
+        } else {
+            item.count -= 1;
+        }
+        Some(kind)
+    }
+
+    pub fn has_item(&self, kind: InvItemKind) -> bool {
+        self.slots
+            .iter()
+            .flatten()
+            .any(|s| s.kind == kind && s.count > 0)
+    }
+
+    pub fn consume_kind(&mut self, kind: InvItemKind) -> bool {
+        for slot in &mut self.slots {
+            if let Some(item) = slot {
+                if item.kind == kind && item.count > 0 {
+                    if item.count <= 1 {
+                        *slot = None;
+                    } else {
+                        item.count -= 1;
+                    }
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 

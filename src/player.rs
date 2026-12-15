@@ -16,7 +16,7 @@ use crate::world_ch1::{
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InventoryState, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InvItemKind, InventoryState, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -799,7 +799,11 @@ fn sync_mobile_controls(
     }
     if let Some(label) = contextual.label {
         if let Ok(mut txt) = interact_label_q.single_mut() {
-            txt.0 = label.to_string();
+            txt.0 = if label.starts_with("Ambil") || label == "Petik" {
+                "AMBIL".to_string()
+            } else {
+                label.to_string()
+            };
         }
     }
     for mut visibility in &mut joystick_q {
@@ -1092,54 +1096,45 @@ pub fn use_inventory_slot(
     mission: &mut MissionState,
     stamina: &mut StaminaState,
 ) -> bool {
-    match slot {
-        0 => {
-            if inv.rations == 0 {
-                mission.status_hint = "Ransum Posko habis. Cari jamur/berry di hutan atau tunggu suplai esok.".to_string();
-                return false;
-            }
-            inv.rations -= 1;
+    let Some(item) = inv.slots.get(slot).and_then(|s| *s) else {
+        return false;
+    };
+    match item.kind {
+        InvItemKind::Ration => {
+            inv.consume_slot(slot);
             mission.hunger = (mission.hunger + 45.0).min(100.0);
             mission.health = (mission.health + 12.0).min(100.0);
             stamina.current = (stamina.current + 0.35).min(1.0);
             mission.status_hint = "Memakan Ransum Posko (+45 Lapar, +12 Nyawa).".to_string();
             true
         }
-        1 => {
-            if inv.safe_forage == 0 {
-                mission.status_hint = "Tidak ada jamur/berry aman di tas.".to_string();
-                return false;
-            }
-            inv.safe_forage -= 1;
+        InvItemKind::SafeForage => {
+            inv.consume_slot(slot);
             mission.hunger = (mission.hunger + 28.0).min(100.0);
             mission.health = (mission.health + 8.0).min(100.0);
             stamina.current = (stamina.current + 0.25).min(1.0);
             mission.status_hint = "Memakan hasil hutan segar (+28 Lapar, +8 Nyawa).".to_string();
             true
         }
-        2 => {
-            if inv.toxic_forage == 0 {
-                mission.status_hint = "Tidak ada buah/jamur liar di tas.".to_string();
-                return false;
-            }
-            inv.toxic_forage -= 1;
+        InvItemKind::ToxicForage => {
+            inv.consume_slot(slot);
             mission.hunger = (mission.hunger + 8.0).min(100.0);
             mission.poison_timer = 4.5;
             mission.status_hint = "Aduh! Jamur/berry liar itu beracun — perut terasa mual!".to_string();
             true
         }
-        3 => {
-            if inv.medkits == 0 {
-                mission.status_hint = "Kotak P3K kosong.".to_string();
-                return false;
-            }
-            inv.medkits -= 1;
+        InvItemKind::Medkit => {
+            inv.consume_slot(slot);
             mission.health = (mission.health + 45.0).min(100.0);
             mission.poison_timer = 0.0;
             mission.status_hint = "Menggunakan P3K (+45 Nyawa, racun dinetralkan).".to_string();
             true
         }
-        _ => false,
+        InvItemKind::FuelJerrycan => {
+            mission.status_hint =
+                "Jeriken Solar: bawa dan tekan [E] di dekat Genset belakang pos untuk mengisi solar.".to_string();
+            false
+        }
     }
 }
 
@@ -1944,18 +1939,24 @@ fn update_contextual_target(
     }
     for (forage, tf, _) in &queries.forage_pickups {
         if !forage.collected {
-            consider(tf.translation + Vec3::Y * 0.12, "Petik", 0.1);
+            let lbl = match forage.label {
+                "Jamur Hutan (Aman)" => "Ambil Jamur Hutan",
+                "Jamur Merah Liar" => "Ambil Jamur Merah Liar",
+                "Berry Hutan Segar" => "Ambil Berry Hutan",
+                _ => "Ambil Berry Gelap Liar",
+            };
+            consider(tf.translation + Vec3::Y * 0.12, lbl, 0.1);
         }
     }
     for (sup, tf, _) in &queries.posko_supplies {
         if !sup.collected {
-            let lbl = if sup.is_medkit { "Ambil P3K" } else { "Ambil Ransum" };
+            let lbl = if sup.is_medkit { "Ambil Kotak P3K" } else { "Ambil Ransum Posko" };
             consider(tf.translation, lbl, 0.0);
         }
     }
     for (jc, tf, _) in &queries.fuel_jerrycans {
         if !jc.collected {
-            consider(tf.translation + Vec3::Y * 0.15, "Ambil Solar", 0.2);
+            consider(tf.translation + Vec3::Y * 0.15, "Ambil Jeriken Solar", 0.2);
         }
     }
     for (fault, tf) in &queries.power_line_faults {
@@ -2050,7 +2051,8 @@ fn handle_world_interactions(
     if let Ok(bed_tf) = queries.bed.single() {
         let to_bed = bed_tf.translation - eye;
         if to_bed.length() < 2.6 && to_bed.normalize_or_zero().dot(forward) > 0.30 {
-            if mission.is_daytime && !mission.day_quests_complete() {
+            let current_day = cycle.as_ref().map_or(1, |c| c.day_number);
+            if mission.is_daytime && current_day == 1 && !mission.day_quests_complete() {
                 mission.status_hint =
                     "Selesaikan tugas hari pertama dulu (cek 4 patok, laporkan kerusakan hutan, dan lapor shift selesai lewat HP) sebelum tidur."
                         .to_string();
@@ -2060,7 +2062,12 @@ fn handle_world_interactions(
                 .as_ref()
                 .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
                 && !mission.has_slept_tonight;
-            if !mission.is_daytime && !mission.night_quests_complete() && !late_night_exhausted {
+            let day1_dusk_unfinished = current_day == 1 && !mission.day_quests_complete();
+            if !mission.is_daytime
+                && !day1_dusk_unfinished
+                && !mission.night_quests_complete()
+                && !late_night_exhausted
+            {
                 mission.status_hint =
                     "Tugas jaga malam belum selesai. Selesaikan patroli & investigasi pos sebelum beristirahat."
                         .to_string();
@@ -2075,8 +2082,11 @@ fn handle_world_interactions(
             if let Some(ref mut day_cycle) = cycle {
                 let prev_day = day_cycle.day_number;
                 day_cycle.sleep_to_next_phase();
+                if day_cycle.is_daytime() {
+                    mission.has_slept_tonight = false;
+                }
                 if day_cycle.day_number > prev_day {
-                    inv.rations = (inv.rations + 2).min(4);
+                    inv.add_item(InvItemKind::Ration, 1);
                 }
                 mission.is_daytime = day_cycle.is_daytime();
                 mission.chapter_time_minutes = ((day_cycle.hour_of_day * 60.0).round() as u16) % 1440;
@@ -2112,7 +2122,8 @@ fn handle_world_interactions(
     }
     if let Some((query_index, _)) = closest_boundary {
         if let Some((post, _)) = queries.boundary_posts.iter().nth(query_index) {
-            if !mission.is_daytime && mission.objective() != ChapterObjective::PatrolBoundaries {
+            let is_day1 = cycle.as_ref().is_none_or(|c| c.day_number == 1);
+            if !is_day1 && !mission.is_daytime && mission.objective() != ChapterObjective::PatrolBoundaries {
                 mission.status_hint = if mission.radio_instructions_received {
                     "Selesaikan laporan foto genset sebelum memulai patroli patok batas."
                         .to_string()
@@ -2436,15 +2447,18 @@ fn handle_world_interactions(
         }
         let to_f = f_tf.translation + Vec3::Y * 0.1 - eye;
         if to_f.length() < 2.4 && to_f.normalize_or_zero().dot(forward) > 0.45 {
+            let kind = if forage.is_toxic {
+                InvItemKind::ToxicForage
+            } else {
+                InvItemKind::SafeForage
+            };
+            if !inv.add_item(kind, 1) {
+                mission.status_hint = "Tas penuh (4/4)! Pakai salah satu item [1-4] terlebih dahulu.".to_string();
+                return;
+            }
             forage.collected = true;
             *f_vis = Visibility::Hidden;
-            if forage.is_toxic {
-                inv.toxic_forage = inv.toxic_forage.saturating_add(1);
-                mission.status_hint = format!("Memetik {} (masuk ke slot [3] Buah/Jamur Liar).", forage.label);
-            } else {
-                inv.safe_forage = inv.safe_forage.saturating_add(1);
-                mission.status_hint = format!("Memetik {} (masuk ke slot [2] Hasil Hutan).", forage.label);
-            }
+            mission.status_hint = format!("{} disimpan ke inventory.", forage.label);
             return;
         }
     }
@@ -2455,15 +2469,22 @@ fn handle_world_interactions(
         }
         let to_s = s_tf.translation - eye;
         if to_s.length() < 2.2 && to_s.normalize_or_zero().dot(forward) > 0.45 {
+            let kind = if sup.is_medkit {
+                InvItemKind::Medkit
+            } else {
+                InvItemKind::Ration
+            };
+            if !inv.add_item(kind, 1) {
+                mission.status_hint = "Tas penuh (4/4)! Pakai salah satu item [1-4] terlebih dahulu.".to_string();
+                return;
+            }
             sup.collected = true;
             *s_vis = Visibility::Hidden;
-            if sup.is_medkit {
-                inv.medkits = inv.medkits.saturating_add(1);
-                mission.status_hint = "Mengambil Kotak P3K posko (slot [4]).".to_string();
+            mission.status_hint = if sup.is_medkit {
+                "Kotak P3K disimpan ke inventory.".to_string()
             } else {
-                inv.rations = inv.rations.saturating_add(1);
-                mission.status_hint = "Mengambil Ransum Posko (slot [1]).".to_string();
-            }
+                "Ransum Posko disimpan ke inventory.".to_string()
+            };
             return;
         }
     }
@@ -2474,9 +2495,12 @@ fn handle_world_interactions(
         }
         let to_j = j_tf.translation + Vec3::Y * 0.15 - eye;
         if to_j.length() < 2.5 && to_j.normalize_or_zero().dot(forward) > 0.40 {
+            if !inv.add_item(InvItemKind::FuelJerrycan, 1) {
+                mission.status_hint = "Tas penuh (4/4)! Pakai salah satu item [1-4] terlebih dahulu.".to_string();
+                return;
+            }
             jc.collected = true;
             *j_vis = Visibility::Hidden;
-            inv.fuel_jerrycans = inv.fuel_jerrycans.saturating_add(1);
             mission.status_hint =
                 "Jeriken solar diambil! Bawa ke genset belakang pos untuk mengisi ulang solar.".to_string();
             return;
@@ -2503,8 +2527,8 @@ fn handle_world_interactions(
     if let Ok(g_tf) = queries.generator.single() {
         let to_g = (g_tf.translation + Vec3::Y * 0.5) - eye;
         if to_g.length() < 2.8 && to_g.normalize().dot(forward) > 0.35 {
-            if inv.fuel_jerrycans > 0 && !mission.day3_fuel_refilled {
-                inv.fuel_jerrycans -= 1;
+            if inv.has_item(InvItemKind::FuelJerrycan) && !mission.day3_fuel_refilled {
+                inv.consume_kind(InvItemKind::FuelJerrycan);
                 mission.day3_fuel_refilled = true;
                 mission.generator_fuel_checked = true;
                 play_sfx(&mut commands, &game_assets, "door_creak");
