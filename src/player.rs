@@ -21,6 +21,8 @@ use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
 use bevy::input::mouse::MouseMotion;
 #[cfg(target_os = "android")]
+use bevy::input::touch::{TouchInput, TouchPhase};
+#[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
@@ -44,6 +46,8 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<PlayerControls>()
             .init_resource::<StaminaState>()
             .init_resource::<TouchTracker>()
+            .init_resource::<SprintCameraShake>()
+            .init_resource::<ExhaustedAnimation>()
             .init_resource::<ContextualTarget>()
             .init_resource::<IntroJourney>()
             .init_resource::<HorrorCameraFocus>()
@@ -171,8 +175,23 @@ impl Default for IntroJourney {
 pub struct TouchTracker {
     pub analog_finger: Option<u64>,
     pub look_finger: Option<u64>,
+    pub sprint_finger_id: Option<u64>,
     pub ui_fingers: HashSet<u64>,
     pub smoothed_look_delta: Vec2,
+}
+
+#[derive(Resource, Default)]
+pub struct SprintCameraShake {
+    pub timer: f32,
+    pub intensity: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct ExhaustedAnimation {
+    pub active: bool,
+    pub timer: f32,
+    pub intensity: f32,
+    pub sfx_timer: f32,
 }
 
 #[derive(Resource)]
@@ -513,6 +532,7 @@ fn spawn_mobile_action_button(
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.93)),
+                PickingBehavior::IGNORE,
             ));
             if matches!(action, MobileAction::Interact) {
                 text_cmd.insert(MobileInteractLabelText);
@@ -521,8 +541,13 @@ fn spawn_mobile_action_button(
 }
 
 #[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
 fn collect_mobile_controls(
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
+    phone: Res<PhoneState>,
     touches: Res<Touches>,
+    mut touch_ev: EventReader<TouchInput>,
     windows: Query<&Window, With<PrimaryWindow>>,
     all_ui_buttons: Query<
         (
@@ -557,8 +582,24 @@ fn collect_mobile_controls(
     controls.advance_just_pressed = touches.any_just_pressed();
     controls.mouse_left_just_pressed = false;
 
+    if *phase != GamePhase::Playing || phone.is_open || paused.0 {
+        touch_ev.clear();
+        tracker.sprint_finger_id = None;
+        tracker.analog_finger = None;
+        tracker.look_finger = None;
+        tracker.ui_fingers.clear();
+        pressed_buttons.clear();
+        return;
+    }
+
     let active_ids: HashSet<u64> = touches.iter().map(|t| t.id()).collect();
     tracker.ui_fingers.retain(|id| active_ids.contains(id));
+    if tracker
+        .sprint_finger_id
+        .is_some_and(|id| !active_ids.contains(&id))
+    {
+        tracker.sprint_finger_id = None;
+    }
     if tracker
         .analog_finger
         .is_some_and(|id| !active_ids.contains(&id))
@@ -572,12 +613,45 @@ fn collect_mobile_controls(
         tracker.look_finger = None;
     }
 
+    let sprint_bounds = mobile_buttons.iter().find_map(|(_, _, btn, gt, computed, vis)| {
+        if matches!(btn.0, MobileAction::Sprint) && vis.get() {
+            Some((gt.translation().truncate(), computed.size() * 0.5))
+        } else {
+            None
+        }
+    });
+
+    for ev in touch_ev.read() {
+        match ev.phase {
+            TouchPhase::Started => {
+                if let Some((center, half)) = sprint_bounds {
+                    let pos = ev.position;
+                    if (pos.x - center.x).abs() <= half.x + 18.0
+                        && (pos.y - center.y).abs() <= half.y + 18.0
+                    {
+                        tracker.sprint_finger_id = Some(ev.id);
+                        tracker.ui_fingers.insert(ev.id);
+                    }
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Canceled => {
+                if tracker.sprint_finger_id == Some(ev.id) {
+                    tracker.sprint_finger_id = None;
+                }
+            }
+            TouchPhase::Moved => {}
+        }
+    }
+
     let (width, height) = windows
         .get_single()
         .map_or((1280.0, 720.0), |w| (w.width(), w.height()));
     let joystick_center = Vec2::new(96.0, height - 96.0);
 
     for touch in touches.iter_just_pressed() {
+        if Some(touch.id()) == tracker.sprint_finger_id {
+            continue;
+        }
         let pos = touch.position();
         let hit_ui = all_ui_buttons.iter().any(|(_, gt, computed, vis)| {
             if !vis.get() {
@@ -606,7 +680,7 @@ fn collect_mobile_controls(
 
     for touch in touches.iter() {
         let id = touch.id();
-        if tracker.ui_fingers.contains(&id) {
+        if Some(id) == tracker.sprint_finger_id || tracker.ui_fingers.contains(&id) {
             continue;
         }
         if Some(id) == tracker.analog_finger {
@@ -621,6 +695,8 @@ fn collect_mobile_controls(
         knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
         knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
     }
+
+    controls.sprint_pressed = tracker.sprint_finger_id.is_some();
 
     for (entity, interaction, button, gt, computed, vis) in &mobile_buttons {
         let is_visible = vis.get();
@@ -971,6 +1047,14 @@ fn update_sleep_deprivation(
     }
 }
 
+#[derive(SystemParam)]
+struct CameraEffectsParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    assets: Option<Res<'w, GameAssets>>,
+    sprint_shake: Option<ResMut<'w, SprintCameraShake>>,
+    exhausted_anim: Option<ResMut<'w, ExhaustedAnimation>>,
+}
+
 fn player_look_and_move(
     time: Res<Time>,
     phase: Res<GamePhase>,
@@ -982,6 +1066,7 @@ fn player_look_and_move(
     mut horror_focus: ResMut<HorrorCameraFocus>,
     mut stamina: ResMut<StaminaState>,
     mut intro_journey: ResMut<IntroJourney>,
+    mut effects: CameraEffectsParams,
     mut player_q: Query<(&mut PlayerRoot, &mut Transform)>,
     mut cam_q: Query<(&mut Transform, &mut Projection, &mut PlayerCamera), (Without<PlayerRoot>,)>,
     colliders: Query<(&Transform, &WallCollider), (Without<PlayerRoot>, Without<PlayerCamera>)>,
@@ -1212,6 +1297,60 @@ fn player_look_and_move(
         }
     }
 
+    // SprintCameraShake: hentakan langkah ~11.5 Hz, ayunan lateral & roll ritmis saat berlari
+    if let Some(ref mut shake) = effects.sprint_shake {
+        let target_intensity = if sprinting && is_moving {
+            velocity_ratio
+        } else {
+            0.0
+        };
+        let shake_blend = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
+        shake.intensity += (target_intensity - shake.intensity) * shake_blend;
+        if sprinting && is_moving {
+            shake.timer = (shake.timer + dt * 11.5 * TAU).rem_euclid(TAU * 4.0);
+        }
+        if shake.intensity > 0.002 {
+            cam_tf.translation.y += shake.timer.sin().abs() * 0.022 * shake.intensity;
+            cam_tf.translation.x += (shake.timer * 0.5).sin() * 0.014 * shake.intensity;
+            cam_tf.rotation = cam_tf.rotation
+                * Quat::from_rotation_z((shake.timer * 0.5).cos() * 0.018 * shake.intensity);
+        }
+    }
+
+    // ExhaustedAnimation: animasi terengah-engah & SFX napas saat napas habis hingga >= 25%
+    let mut exhaust_fov_offset = 0.0_f32;
+    if let Some(ref mut ex_anim) = effects.exhausted_anim {
+        ex_anim.active = stamina.exhausted_locked;
+        let target = if ex_anim.active { 1.0 } else { 0.0 };
+        let ex_blend = (1.0 - (-6.5 * dt).exp()).clamp(0.0, 1.0);
+        ex_anim.intensity += (target - ex_anim.intensity) * ex_blend;
+        if ex_anim.intensity > 0.002 {
+            ex_anim.timer = (ex_anim.timer + dt * 3.8).rem_euclid(TAU);
+            let heave = ex_anim.timer.sin();
+            cam_tf.translation.y += heave * 0.018 * ex_anim.intensity;
+            cam_tf.rotation = cam_tf.rotation
+                * Quat::from_rotation_x(heave * 0.024 * ex_anim.intensity);
+            exhaust_fov_offset = heave * 1.8_f32.to_radians() * ex_anim.intensity;
+        }
+        if ex_anim.active && *phase == GamePhase::Playing {
+            ex_anim.sfx_timer -= dt;
+            if ex_anim.sfx_timer <= 0.0 {
+                ex_anim.sfx_timer = 1.65;
+                if let Some(ref assets_res) = effects.assets {
+                    spawn_audio(
+                        &mut effects.commands,
+                        assets_res,
+                        "breath_heavy",
+                        PlaybackSettings::DESPAWN.with_volume(Volume::new(0.65)),
+                        None,
+                    );
+                }
+            }
+        } else {
+            ex_anim.sfx_timer = 0.0;
+        }
+    }
+
     stamina.breath_phase = (stamina.breath_phase
         + dt * if stamina.exhausted {
             3.5
@@ -1222,8 +1361,8 @@ fn player_look_and_move(
         })
     .rem_euclid(TAU);
     let fatigue = 1.0 - stamina.current;
-    let exhaust_sway = if stamina.exhausted {
-        stamina.breath_phase.sin() * 0.012
+    let exhaust_sway = if stamina.exhausted && !stamina.exhausted_locked {
+        stamina.breath_phase.sin() * 0.010
     } else {
         0.0
     };
@@ -1246,7 +1385,8 @@ fn player_look_and_move(
     let fov_blend = (1.0 - (-8.0 * dt).exp()).clamp(0.0, 1.0);
     camera.sprint_fov_alpha += ((if sprinting { 1.0 } else { 0.0 }) - camera.sprint_fov_alpha) * fov_blend;
     let dynamic_base_fov = 70.0_f32.to_radians()
-        + (82.0_f32.to_radians() - 70.0_f32.to_radians()) * camera.sprint_fov_alpha;
+        + (82.0_f32.to_radians() - 70.0_f32.to_radians()) * camera.sprint_fov_alpha
+        + exhaust_fov_offset;
 
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
     if let Projection::Perspective(perspective) = &mut *projection {

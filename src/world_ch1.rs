@@ -619,8 +619,8 @@ fn spawn_world_ch1(
     // 1. CAHAYA BULAN & LAMPU TERAS
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.70, 0.52, 0.47),
-            illuminance: 180.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            illuminance: 22_000.0,
             shadows_enabled: true,
             ..default()
         },
@@ -933,33 +933,7 @@ fn spawn_world_ch1(
         Vec3::new(0.24, 0.68, 1.34),
     );
 
-    // Sekat dapur di sisi kamar, juga menyisakan bukaan bersih untuk pintu.
-    let kitchen_gap_half = HOUSE_INTERIOR_DOOR_WIDTH * 0.5;
-    let kitchen_gap_start_z = KITCHEN_DOOR_CENTER_Z - kitchen_gap_half;
-    let kitchen_gap_end_z = KITCHEN_DOOR_CENTER_Z + kitchen_gap_half;
-    let kitchen_lower_width = kitchen_gap_start_z + 5.5;
-    let kitchen_upper_width = -1.6 - kitchen_gap_end_z;
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(KITCHEN_PARTITION_X, 0.0, (-5.5 + kitchen_gap_start_z) * 0.5),
-        Vec3::new(0.22, 3.0, kitchen_lower_width),
-    );
-    spawn_detailed_wall(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(KITCHEN_PARTITION_X, 0.0, (kitchen_gap_end_z - 1.6) * 0.5),
-        Vec3::new(0.22, 3.0, kitchen_upper_width),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_timber.clone(),
-        Vec3::new(KITCHEN_PARTITION_X, 2.66, KITCHEN_DOOR_CENTER_Z),
-        Vec3::new(0.26, 0.68, HOUSE_INTERIOR_DOOR_WIDTH),
-    );
+    // Kamar Belakang dibiarkan utuh tanpa sekat/pintu tambahan.
 
     // Plafon Kayu & Atap Limasan
     spawn_prop(
@@ -1026,23 +1000,13 @@ fn spawn_world_ch1(
         0.0,
         1.30,
     );
-    spawn_hinged_door(
-        &mut commands,
-        &mats,
-        side_door_mesh,
-        handle_mesh,
-        "Pintu Dapur",
-        Vec3::new(KITCHEN_PARTITION_X, floor_y, kitchen_gap_start_z),
-        -FRAC_PI_2,
-        -FRAC_PI_2 - FRAC_PI_2 * 0.88,
-        1.30,
-    );
+
     // Saklar fisik menempel rata pada permukaan dinding padat di ruang jaga, arsip, kamar, dan dapur.
     for (position, yaw, label) in [
         (Vec3::new(1.05, 1.25, 5.352), 0.0_f32, "Saklar Lampu Ruang Tamu"),
         (Vec3::new(-4.20, 1.25, 0.462), 0.0_f32, "Saklar Lampu Ruang Arsip"),
         (Vec3::new(1.738, 1.25, -1.85), -FRAC_PI_2, "Saklar Lampu Kamar Tidur"),
-        (Vec3::new(3.688, 1.25, -2.55), -FRAC_PI_2, "Saklar Lampu Dapur"),
+
     ] {
         commands
             .spawn((
@@ -1164,8 +1128,8 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         mats.aged_wood.clone(),
-        Vec3::new(2.575, floor_y + 0.008, -2.45),
-        Vec3::new(1.73, 0.016, 5.88),
+        Vec3::new(3.55, floor_y + 0.008, -2.45),
+        Vec3::new(3.68, 0.016, 5.88),
     );
 
     // 1. Kasur / Ranjang Kayu (1.05m x 1.95m, tinggi 0.52m, menempel rata sudut belakang-kiri)
@@ -1247,9 +1211,9 @@ fn spawn_world_ch1(
     );
     commands.spawn((
         PointLight {
-            color: Color::srgb(1.0, 0.78, 0.48),
-            intensity: 95.0,
-            range: 2.6,
+            color: Color::srgb(1.0, 0.90, 0.76),
+            intensity: 24_000.0,
+            range: 6.5,
             shadows_enabled: false,
             ..default()
         },
@@ -1264,44 +1228,16 @@ fn spawn_world_ch1(
         Vec3::new(-3.35, floor_y + 0.79, 2.58),
         Vec3::new(0.34, 0.12, 0.24),
     );
-    spawn_solid_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_iron.clone(),
-        Vec3::new(4.72, floor_y + 0.16, -2.35),
-        Vec3::new(0.72, 0.32, 0.48),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_iron.clone(),
-        Vec3::new(4.72, floor_y + 0.63, -2.35),
-        Vec3::new(0.48, 0.62, 0.34),
-    );
 
-    spawn_solid_prop(
-        &mut commands,
-        &mut meshes,
-        mats.aged_wood.clone(),
-        Vec3::new(4.72, floor_y + 0.48, -3.92),
-        Vec3::new(0.96, 0.96, 1.38),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_iron.clone(),
-        Vec3::new(4.72, floor_y + 1.00, -3.92),
-        Vec3::new(1.02, 0.10, 1.44),
-    );
 
-    // 6. LAMPU INTERIOR REMANG & BERKEDIP
+    // 6. LAMPU INTERIOR RUMAH DINAS (Terang Jelas & Hangat Natural)
     spawn_ceiling_bulb(
         &mut commands,
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, 6.35),
-        Color::srgb(1.0, 0.78, 0.48),
-        160.0,
+        Color::srgb(1.0, 0.93, 0.82),
+        125_000.0,
         5.5,
         0.0,
     );
@@ -1310,8 +1246,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, 3.0),
-        Color::srgb(1.0, 0.82, 0.55),
-        210.0,
+        Color::srgb(1.0, 0.93, 0.82),
+        180_000.0,
         3.2,
         1.7,
     );
@@ -1320,8 +1256,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, -2.5),
-        Color::srgb(0.95, 0.75, 0.46),
-        130.0,
+        Color::srgb(1.0, 0.93, 0.82),
+        145_000.0,
         7.8,
         3.9,
     );
@@ -1329,9 +1265,9 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(-3.8, 2.86, -3.0),
-        Color::srgb(1.0, 0.78, 0.48),
-        180.0,
+        Vec3::new(-3.6, 2.86, -2.6),
+        Color::srgb(1.0, 0.93, 0.82),
+        155_000.0,
         4.8,
         2.6,
     );
@@ -1339,9 +1275,9 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(-3.8, 2.86, 2.5),
-        Color::srgb(1.0, 0.78, 0.48),
-        180.0,
+        Vec3::new(-3.6, 2.86, 2.6),
+        Color::srgb(1.0, 0.93, 0.82),
+        165_000.0,
         5.6,
         0.9,
     );
@@ -1349,21 +1285,11 @@ fn spawn_world_ch1(
         &mut commands,
         &mut meshes,
         &mats,
-        Vec3::new(2.55, 2.86, -3.6),
-        Color::srgb(1.0, 0.82, 0.55),
-        180.0,
+        Vec3::new(3.4, 2.86, -2.6),
+        Color::srgb(1.0, 0.93, 0.82),
+        150_000.0,
         6.2,
         1.2,
-    );
-    spawn_ceiling_bulb(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(4.55, 2.86, -3.6),
-        Color::srgb(0.95, 0.75, 0.46),
-        180.0,
-        5.3,
-        4.1,
     );
 
     // 7. GENSET HALAMAN BELAKANG (z = -8.4)
@@ -2376,7 +2302,7 @@ fn spawn_ceiling_bulb(
         PointLight {
             color,
             intensity: 0.0,
-            range: 9.5,
+            range: 16.0,
             shadows_enabled: false,
             ..default()
         },

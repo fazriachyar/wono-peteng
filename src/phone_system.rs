@@ -237,6 +237,12 @@ struct QuestInfoBannerRoot;
 struct QuestInfoBannerText;
 
 #[derive(Component)]
+struct HudClockBannerRoot;
+
+#[derive(Component)]
+struct HudClockBannerText;
+
+#[derive(Component)]
 struct HudHealthText;
 
 #[derive(Component)]
@@ -334,6 +340,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.45)),
             BorderColor(Color::srgba(0.28, 0.36, 0.32, 0.40)),
             BorderRadius::all(Val::Px(6.0)),
+            PickingBehavior::IGNORE,
             HudTopBarPanel,
         ))
         .with_children(|p| {
@@ -352,6 +359,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     TextColor(Color::srgb(0.95, 0.72, 0.72)),
+                    PickingBehavior::IGNORE,
                     HudHealthText,
                 ));
                 row.spawn((
@@ -392,6 +400,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     TextColor(Color::srgb(0.76, 0.94, 0.88)),
+                    PickingBehavior::IGNORE,
                     HudStaminaText,
                 ));
                 row.spawn((
@@ -447,6 +456,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.93)),
+                PickingBehavior::IGNORE,
             ));
         });
 
@@ -479,6 +489,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.95, 0.88)),
+                PickingBehavior::IGNORE,
                 QuestToggleBtnText,
             ));
         });
@@ -501,6 +512,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.72)),
             BorderRadius::all(Val::Px(8.0)),
             Visibility::Hidden,
+            PickingBehavior::IGNORE,
             QuestDropdownPanel,
         ))
         .with_children(|panel| {
@@ -519,12 +531,56 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ));
         });
 
-    // 1d. Top-Center Auto-Hide Quest Info Banner (narasi cerita / inspeksi objek / HT)
+    // 1d-pre. Top-Center Day & Clock Indicator (DAY X • HH:MM)
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(30.0),
+                top: Val::Px(28.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+            PickingBehavior::IGNORE,
+            Visibility::Hidden,
+            HudClockBannerRoot,
+        ))
+        .with_children(|wrap| {
+            wrap.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.62)),
+                BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.55)),
+                BorderRadius::all(Val::Px(8.0)),
+                PickingBehavior::IGNORE,
+            ))
+            .with_children(|pill| {
+                pill.spawn((
+                    Text::new("DAY 1  •  08:00"),
+                    TextFont {
+                        font_size: 13.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.90, 0.96, 0.90)),
+                    PickingBehavior::IGNORE,
+                    HudClockBannerText,
+                ));
+            });
+        });
+
+    // 1d. Top-Center Auto-Hide Quest Info Banner (di bawah indikator waktu)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(64.0),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 justify_content: JustifyContent::Center,
@@ -1288,10 +1344,31 @@ fn update_quest_info_banner(
     paused: Res<GamePaused>,
     phone: Res<PhoneState>,
     mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
     mut banner: ResMut<QuestInfoBanner>,
-    mut root_q: Query<&mut Visibility, With<QuestInfoBannerRoot>>,
-    mut text_q: Query<&mut Text, With<QuestInfoBannerText>>,
+    mut root_q: Query<&mut Visibility, (With<QuestInfoBannerRoot>, Without<HudClockBannerRoot>)>,
+    mut text_q: Query<&mut Text, (With<QuestInfoBannerText>, Without<HudClockBannerText>)>,
+    mut clock_root_q: Query<&mut Visibility, (With<HudClockBannerRoot>, Without<QuestInfoBannerRoot>)>,
+    mut clock_text_q: Query<&mut Text, (With<HudClockBannerText>, Without<QuestInfoBannerText>)>,
 ) {
+    let show_clock = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
+    if let Ok(mut c_vis) = clock_root_q.get_single_mut() {
+        *c_vis = if show_clock {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if show_clock {
+        if let Ok(mut c_txt) = clock_text_q.get_single_mut() {
+            let day_num = cycle.as_ref().map_or(1, |c| c.day_number);
+            let clock_str = cycle
+                .as_ref()
+                .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
+            c_txt.0 = format!("DAY {}  •  {}", day_num, clock_str);
+        }
+    }
+
     if *phase == GamePhase::MainMenu {
         if let Ok(mut vis) = root_q.get_single_mut() {
             *vis = Visibility::Hidden;
@@ -2445,9 +2522,7 @@ fn sync_hud_overlay(
                     let q_foto = if mission.logging_evidence_reported { "x" } else { " " };
                     let q_solar = if mission.generator_fuel_checked { "x" } else { " " };
                     format!(
-                        "{} ({})\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3\n[{}] Cek solar genset & tidur di kasur",
-                        phase_banner,
-                        clock_label,
+                        "Misi Siang:\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3\n[{}] Cek solar genset & tidur di kasur",
                         q_sms,
                         q_patok,
                         mission.boundary_posts_inspected_count(),
@@ -2472,9 +2547,7 @@ fn sync_hud_overlay(
                         " "
                     };
                     format!(
-                        "{} ({})\n[{}] Nyalakan genset, lampu & HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur",
-                        phase_banner,
-                        clock_label,
+                        "Misi Malam:\n[{}] Nyalakan genset, lampu & HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur",
                         q_power,
                         q_cables,
                         mission.powered_hut_count(),

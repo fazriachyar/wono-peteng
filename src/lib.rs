@@ -1,4 +1,3 @@
-#[cfg(not(target_os = "android"))]
 use bevy::app::AppExit;
 use bevy::asset::AssetPlugin;
 use bevy::audio::SpatialListener;
@@ -289,7 +288,6 @@ enum MenuAction {
     StartGame,
     ContinueSave,
     OpenGraphics,
-    #[cfg(not(target_os = "android"))]
     QuitGame,
     BackToMain,
     CycleQuality,
@@ -306,7 +304,6 @@ impl MenuAction {
     fn belongs_to_page(self, page: MenuPage) -> bool {
         match self {
             Self::StartGame | Self::ContinueSave | Self::OpenGraphics => page == MenuPage::Main,
-            #[cfg(not(target_os = "android"))]
             Self::QuitGame => page == MenuPage::Main,
             Self::BackToMain
             | Self::CycleQuality
@@ -910,8 +907,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                                 MenuAction::OpenGraphics,
                                 true,
                             );
-                            #[cfg(not(target_os = "android"))]
-                            spawn_menu_button(panel, "Keluar", MenuAction::QuitGame, true);
+                            spawn_menu_button(panel, "Keluar Game", MenuAction::QuitGame, true);
                         });
 
                 });
@@ -1088,6 +1084,7 @@ fn spawn_menu_button(
                     ..default()
                 },
                 TextColor(text_col),
+                PickingBehavior::IGNORE,
             ));
         });
 }
@@ -1277,6 +1274,7 @@ fn spawn_stepper_button(parent: &mut ChildBuilder, symbol: &str, action: MenuAct
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.92)),
+                PickingBehavior::IGNORE,
             ));
         });
 }
@@ -1313,7 +1311,7 @@ fn handle_main_menu_interactions(
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut intro: Option<ResMut<IntroJourney>>,
     touches: Option<Res<Touches>>,
-    #[cfg(not(target_os = "android"))] mut exit_writer: EventWriter<AppExit>,
+    mut exit_writer: EventWriter<AppExit>,
     mut buttons: Query<
         (
             Entity,
@@ -1403,7 +1401,6 @@ fn handle_main_menu_interactions(
                         }
                     }
                     MenuAction::OpenGraphics => *page = MenuPage::Graphics,
-                    #[cfg(not(target_os = "android"))]
                     MenuAction::QuitGame => {
                         exit_writer.send(AppExit::Success);
                     }
@@ -1653,6 +1650,7 @@ fn spawn_pause_button(parent: &mut ChildBuilder, label: &str, action: PauseActio
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.92)),
+                PickingBehavior::IGNORE,
             ));
         });
 }
@@ -2075,6 +2073,7 @@ fn animate_horror_atmosphere(
     cycle: Option<Res<DayNightCycle>>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
+    player_q: Query<&Transform, With<player::PlayerRoot>>,
     mut fog_q: Query<&mut DistanceFog>,
     mut flicker_q: Query<(
         &mut PointLight,
@@ -2092,11 +2091,24 @@ fn animate_horror_atmosphere(
     };
     let day = 1.0 - night_progress;
 
+    let inside_house = !in_main_menu
+        && player_q.get_single().is_ok_and(|tf| {
+            tf.translation.x.abs() <= 5.6
+                && tf.translation.z >= -5.6
+                && tf.translation.z <= 7.2
+        });
+
     if let Ok(mut fog) = fog_q.get_single_mut() {
         if in_main_menu {
             fog.color = Color::srgb(0.26, 0.32, 0.40);
             fog.falloff = FogFalloff::Exponential {
                 density: 0.022 + (t * 0.28).sin() * 0.0005,
+            };
+        } else if inside_house {
+            fog.color = Color::srgb(0.03, 0.04, 0.05);
+            fog.falloff = FogFalloff::Linear {
+                start: 35.0,
+                end: 95.0,
             };
         } else {
             let night_density = if mission.generator_running {
@@ -2104,15 +2116,15 @@ fn animate_horror_atmosphere(
             } else {
                 settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
             };
-            let day_density = 0.0045;
+            let day_density = 0.0025;
             let transitioned_density = day_density + (night_density - day_density) * night_progress;
             fog.color = Color::srgb(
-                0.025 + day * 0.415,
-                0.035 + day * 0.565,
-                0.05 + day * 0.69,
+                0.02 + day * 0.42,
+                0.03 + day * 0.57,
+                0.06 + day * 0.68,
             );
             fog.falloff = FogFalloff::Exponential {
-                density: transitioned_density + (t * 0.28).sin() * 0.0006,
+                density: transitioned_density + (t * 0.28).sin() * 0.0004,
             };
         }
     }
@@ -2123,11 +2135,11 @@ fn animate_horror_atmosphere(
             light.illuminance = 780.0;
             light.color = Color::srgb(0.66, 0.72, 0.82);
         } else {
-            light.illuminance = 12.0 + day * 4_188.0;
+            light.illuminance = 480.0 + day * (22_000.0 - 480.0);
             light.color = Color::srgb(
-                0.48 + day * 0.52,
-                0.59 + day * 0.35,
-                0.82 + day * 0.02,
+                0.55 + day * 0.45,
+                0.68 + day * 0.28,
+                0.92 - day * 0.04,
             );
         }
     }
@@ -2151,7 +2163,7 @@ fn animate_horror_atmosphere(
             1.0
         };
         let base_intensity = if house_light.is_some() {
-            1_800.0
+            lamp.base_intensity.max(135_000.0)
         } else {
             lamp.base_intensity
         };
