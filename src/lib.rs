@@ -3,13 +3,12 @@ use bevy::asset::AssetPlugin;
 use bevy::audio::SpatialListener;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
-use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::camera::{Exposure, Hdr};
+use bevy::camera::Exposure;
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
 use bevy::ui_widgets::Button;
-use bevy_elements::ElementsCamera;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
 
 mod assets;
@@ -98,9 +97,9 @@ impl GraphicsQuality {
 
     fn fog_density(self) -> f32 {
         match self {
-            Self::Low => 0.050,
-            Self::Medium => 0.046,
-            Self::High => 0.042,
+            Self::Low => 0.018,
+            Self::Medium => 0.016,
+            Self::High => 0.014,
         }
     }
 
@@ -796,17 +795,14 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
 fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
     commands.spawn((
         Camera3d::default(),
-        Hdr,
-        AtmosphereSettings::default(),
-        ElementsCamera::default(),
         Msaa::Off,
         Exposure {
             ev100: settings.brightness.ev100(),
         },
         DistanceFog {
-            color: Color::srgb(0.26, 0.32, 0.40),
+            color: Color::srgb(0.30, 0.38, 0.48),
             falloff: FogFalloff::Exponential {
-                density: 0.022,
+                density: 0.014,
             },
             ..default()
         },
@@ -2088,6 +2084,8 @@ fn animate_horror_atmosphere(
     cycle: Option<Res<DayNightCycle>>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
+    mut clear_color: ResMut<ClearColor>,
+    mut ambient: ResMut<GlobalAmbientLight>,
     player_q: Query<&Transform, With<player::PlayerRoot>>,
     mut fog_q: Query<&mut DistanceFog>,
     mut flicker_q: Query<(
@@ -2113,33 +2111,52 @@ fn animate_horror_atmosphere(
                 && tf.translation.z <= 7.2
         });
 
+    if in_main_menu {
+        clear_color.0 = Color::srgb(0.30, 0.38, 0.48);
+        ambient.color = Color::srgb(0.62, 0.70, 0.82);
+        ambient.brightness = 180.0;
+    } else {
+        clear_color.0 = Color::srgb(
+            0.035 + day * 0.425,
+            0.055 + day * 0.625,
+            0.110 + day * 0.790,
+        );
+        ambient.color = Color::srgb(
+            0.36 + day * 0.42,
+            0.46 + day * 0.40,
+            0.68 + day * 0.28,
+        );
+        let night_amb = settings.brightness.ambient_brightness().max(32.0);
+        ambient.brightness = night_amb + day * (260.0 - night_amb);
+    }
+
     if let Ok(mut fog) = fog_q.single_mut() {
         if in_main_menu {
-            fog.color = Color::srgb(0.26, 0.32, 0.40);
+            fog.color = Color::srgb(0.30, 0.38, 0.48);
             fog.falloff = FogFalloff::Exponential {
-                density: 0.022 + (t * 0.28).sin() * 0.0005,
+                density: 0.014 + (t * 0.28).sin() * 0.0004,
             };
         } else if inside_house {
-            fog.color = Color::srgb(0.03, 0.04, 0.05);
+            fog.color = Color::srgb(0.03, 0.04, 0.06);
             fog.falloff = FogFalloff::Linear {
                 start: 35.0,
                 end: 95.0,
             };
         } else {
             let night_density = if mission.generator_running {
-                settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.0015
+                settings.quality.fog_density() + mission.powered_hut_count() as f32 * 0.001
             } else {
-                settings.quality.fog_density() * 1.24 + (mission.horror_tension - 0.18).max(0.0) * 0.004
+                settings.quality.fog_density() * 1.12 + (mission.horror_tension - 0.18).max(0.0) * 0.0025
             };
-            let day_density = 0.0025;
+            let day_density = 0.0022;
             let transitioned_density = day_density + (night_density - day_density) * night_progress;
             fog.color = Color::srgb(
-                0.02 + day * 0.42,
-                0.03 + day * 0.57,
-                0.06 + day * 0.68,
+                0.04 + day * 0.48,
+                0.06 + day * 0.64,
+                0.11 + day * 0.77,
             );
             fog.falloff = FogFalloff::Exponential {
-                density: transitioned_density + (t * 0.28).sin() * 0.0004,
+                density: transitioned_density + (t * 0.28).sin() * 0.0003,
             };
         }
     }
@@ -2147,14 +2164,14 @@ fn animate_horror_atmosphere(
     for mut light in &mut directional_q {
         light.shadow_maps_enabled = settings.quality.shadows_enabled();
         if in_main_menu {
-            light.illuminance = 780.0;
-            light.color = Color::srgb(0.66, 0.72, 0.82);
+            light.illuminance = 1_600.0;
+            light.color = Color::srgb(0.72, 0.78, 0.88);
         } else {
-            light.illuminance = 480.0 + day * (22_000.0 - 480.0);
+            light.illuminance = 1_150.0 + day * (22_000.0 - 1_150.0);
             light.color = Color::srgb(
-                0.55 + day * 0.45,
-                0.68 + day * 0.28,
-                0.92 - day * 0.04,
+                0.58 + day * 0.42,
+                0.70 + day * 0.26,
+                0.95 - day * 0.05,
             );
         }
     }

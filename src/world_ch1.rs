@@ -3202,7 +3202,7 @@ fn spawn_forest_foliage(
             continue;
         }
         let density = foliage_cluster_density(x, z);
-        if rng.gen::<f32>() > density {
+        if rng.gen_range(0.0_f32..1.0_f32) > density {
             continue;
         }
         let y = terrain_height_at(x, z) - 0.03;

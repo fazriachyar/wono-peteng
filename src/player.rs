@@ -24,14 +24,13 @@ use bevy::input::mouse::MouseMotion;
 use bevy::input::touch::{TouchInput, TouchPhase};
 #[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
-use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
-use bevy_elements::ElementsCamera;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy_grass::prelude::GrassInteractor;
 use bevy::picking::Pickable;
 use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Button;
 use bevy::prelude::*;
-use bevy::camera::{Exposure, Hdr};
+use bevy::camera::Exposure;
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorGrabMode, CursorOptions};
 use bevy::window::PrimaryWindow;
@@ -856,9 +855,6 @@ fn spawn_bima_player(
             player
                 .spawn((
                     Camera3d::default(),
-                    Hdr,
-                    AtmosphereSettings::default(),
-                    ElementsCamera::default(),
                     Projection::Perspective(PerspectiveProjection {
                         fov: 70.0_f32.to_radians(),
                         ..default()
@@ -870,8 +866,8 @@ fn spawn_bima_player(
                     SpatialListener::new(0.18),
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
-                        color: Color::srgb(0.03, 0.045, 0.065),
-                        falloff: FogFalloff::Exponential { density: 0.060 },
+                        color: Color::srgb(0.04, 0.06, 0.11),
+                        falloff: FogFalloff::Exponential { density: 0.016 },
                         ..default()
                     },
                     PlayerCamera {
