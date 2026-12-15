@@ -23,20 +23,13 @@ impl Plugin for PhonePlugin {
             .add_systems(Update, setup_phone_hud.run_if(crate::game_has_started))
             .add_systems(
                 Update,
-                handle_phone_ui_buttons
+                (
+                    handle_phone_ui_buttons,
+                    update_cutscene_and_phone_input,
+                    render_3d_phone_screen_texture,
+                )
+                    .chain()
                     .after(PlayerInputSet)
-                    .run_if(crate::game_has_started),
-            )
-            .add_systems(
-                Update,
-                update_cutscene_and_phone_input
-                    .after(handle_phone_ui_buttons)
-                    .run_if(crate::game_has_started),
-            )
-            .add_systems(
-                Update,
-                render_3d_phone_screen_texture
-                    .after(update_cutscene_and_phone_input)
                     .run_if(crate::game_has_started),
             )
             .add_systems(
@@ -3190,7 +3183,7 @@ mod tests {
         ));
         assert!(!is_target_framed(
             origin,
-            Vec3::Z,
+            -Vec3::Z,
             Vec3::new(0.0, 0.0, -3.0)
         ));
     }
