@@ -25,12 +25,14 @@ use bevy::input::touch::{TouchInput, TouchPhase};
 #[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
 use bevy::pbr::{DistanceFog, FogFalloff};
-use bevy_grass::prelude::GrassInteractor;
 use bevy::picking::Pickable;
 use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Button;
 use bevy::prelude::*;
-use bevy::camera::Exposure;
+use bevy::camera::{Exposure, Hdr};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::bloom::Bloom;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorGrabMode, CursorOptions};
 use bevy::window::PrimaryWindow;
@@ -812,7 +814,6 @@ fn spawn_bima_player(
         .spawn((
             Transform::from_xyz(start_x, start_y, start_z),
             Visibility::default(),
-            GrassInteractor::default(),
             PlayerRoot {
                 yaw: 0.0,
                 pitch: -0.04,
@@ -855,6 +856,37 @@ fn spawn_bima_player(
             player
                 .spawn((
                     Camera3d::default(),
+                    Hdr,
+                    Tonemapping::TonyMcMapface,
+                    Bloom {
+                        intensity: 0.10,
+                        ..Bloom::NATURAL
+                    },
+                    ColorGrading {
+                        global: ColorGradingGlobal {
+                            exposure: 0.0,
+                            temperature: -0.04,
+                            tint: 0.01,
+                            post_saturation: 0.94,
+                            ..default()
+                        },
+                        shadows: ColorGradingSection {
+                            saturation: 0.92,
+                            contrast: 1.06,
+                            gamma: 0.98,
+                            ..default()
+                        },
+                        midtones: ColorGradingSection {
+                            saturation: 0.95,
+                            contrast: 1.03,
+                            ..default()
+                        },
+                        highlights: ColorGradingSection {
+                            saturation: 0.90,
+                            gain: 0.96,
+                            ..default()
+                        },
+                    },
                     Projection::Perspective(PerspectiveProjection {
                         fov: 70.0_f32.to_radians(),
                         ..default()

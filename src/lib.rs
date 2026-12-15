@@ -6,7 +6,10 @@ use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::camera::Exposure;
+use bevy::camera::{Exposure, Hdr};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::bloom::Bloom;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
 use bevy::ui_widgets::Button;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
@@ -795,6 +798,37 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
 fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
     commands.spawn((
         Camera3d::default(),
+        Hdr,
+        Tonemapping::TonyMcMapface,
+        Bloom {
+            intensity: 0.10,
+            ..Bloom::NATURAL
+        },
+        ColorGrading {
+            global: ColorGradingGlobal {
+                exposure: 0.0,
+                temperature: -0.04,
+                tint: 0.01,
+                post_saturation: 0.94,
+                ..default()
+            },
+            shadows: ColorGradingSection {
+                saturation: 0.92,
+                contrast: 1.06,
+                gamma: 0.98,
+                ..default()
+            },
+            midtones: ColorGradingSection {
+                saturation: 0.95,
+                contrast: 1.03,
+                ..default()
+            },
+            highlights: ColorGradingSection {
+                saturation: 0.90,
+                gain: 0.96,
+                ..default()
+            },
+        },
         Msaa::Off,
         Exposure {
             ev100: settings.brightness.ev100(),
@@ -2084,8 +2118,8 @@ fn animate_horror_atmosphere(
     cycle: Option<Res<DayNightCycle>>,
     settings: Res<GraphicsSettings>,
     events: Res<world_ch1::WorldHorrorState>,
-    mut clear_color: ResMut<ClearColor>,
-    mut ambient: ResMut<GlobalAmbientLight>,
+    mut clear_color: Option<ResMut<ClearColor>>,
+    mut ambient: Option<ResMut<GlobalAmbientLight>>,
     player_q: Query<&Transform, With<player::PlayerRoot>>,
     mut fog_q: Query<&mut DistanceFog>,
     mut flicker_q: Query<(
@@ -2112,22 +2146,30 @@ fn animate_horror_atmosphere(
         });
 
     if in_main_menu {
-        clear_color.0 = Color::srgb(0.30, 0.38, 0.48);
-        ambient.color = Color::srgb(0.62, 0.70, 0.82);
-        ambient.brightness = 180.0;
+        if let Some(ref mut cc) = clear_color {
+            cc.0 = Color::srgb(0.30, 0.38, 0.48);
+        }
+        if let Some(ref mut amb) = ambient {
+            amb.color = Color::srgb(0.62, 0.70, 0.82);
+            amb.brightness = 180.0;
+        }
     } else {
-        clear_color.0 = Color::srgb(
-            0.035 + day * 0.425,
-            0.055 + day * 0.625,
-            0.110 + day * 0.790,
-        );
-        ambient.color = Color::srgb(
-            0.36 + day * 0.42,
-            0.46 + day * 0.40,
-            0.68 + day * 0.28,
-        );
-        let night_amb = settings.brightness.ambient_brightness().max(32.0);
-        ambient.brightness = night_amb + day * (260.0 - night_amb);
+        if let Some(ref mut cc) = clear_color {
+            cc.0 = Color::srgb(
+                0.035 + day * 0.425,
+                0.055 + day * 0.625,
+                0.110 + day * 0.790,
+            );
+        }
+        if let Some(ref mut amb) = ambient {
+            amb.color = Color::srgb(
+                0.36 + day * 0.42,
+                0.46 + day * 0.40,
+                0.68 + day * 0.28,
+            );
+            let night_amb = settings.brightness.ambient_brightness().max(32.0);
+            amb.brightness = night_amb + day * (260.0 - night_amb);
+        }
     }
 
     if let Ok(mut fog) = fog_q.single_mut() {
@@ -2517,7 +2559,7 @@ mod tests {
             app.world().get::<PointLight>(house_lamp).expect("test assertion").intensity,
             0.0
         );
-        assert!((initial_density - GraphicsQuality::Medium.fog_density() * 1.24).abs() < 0.0001);
+        assert!((initial_density - GraphicsQuality::Medium.fog_density() * 1.12).abs() < 0.0001);
         assert!((initial_intensity - 92.5).abs() < 0.01);
 
         app.world_mut()

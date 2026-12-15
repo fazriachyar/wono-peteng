@@ -373,7 +373,7 @@ pub fn build_door_handle_mesh(door_thickness: f32) -> Mesh {
     finalize_mesh(pos, norm, uv, col, idx)
 }
 
-/// Batang pohon organik dengan akar melebar di bawah & lekukan alami.
+/// Batang pohon organik dengan akar melebar di bawah, lekukan alami, & cabang utama.
 pub fn build_organic_tree_trunk_mesh(height: f32, base_radius: f32, bend: f32) -> Mesh {
     let mut pos = Vec::new();
     let mut norm = Vec::new();
@@ -381,31 +381,31 @@ pub fn build_organic_tree_trunk_mesh(height: f32, base_radius: f32, bend: f32) -
     let mut col = Vec::new();
     let mut idx = Vec::new();
 
-    let rings = 10u32;
-    let sides = 12u32;
+    let rings = 14u32;
+    let sides = 16u32;
 
     for ir in 0..=rings {
         let t = ir as f32 / rings as f32;
         let y = t * height;
-        let root_flare = (1.0 - t).powi(4) * base_radius * 0.65;
-        let r = base_radius * (1.0 - t * 0.68) + root_flare;
+        let root_flare = (1.0 - t).powi(4) * base_radius * 0.72;
+        let r = base_radius * (1.0 - t * 0.72) + root_flare;
         let offset_x = (t * PI).sin() * bend;
         let offset_z = (t * PI * 0.8).cos() * bend * 0.35;
 
         for is in 0..=sides {
             let frac = is as f32 / sides as f32;
             let ang = frac * TAU;
-            let buttress = if t < 0.25 {
-                1.0 + (ang * 5.0).sin() * 0.18 * (1.0 - t / 0.25)
+            let buttress = if t < 0.28 {
+                1.0 + (ang * 5.0).sin() * 0.22 * (1.0 - t / 0.28)
             } else {
-                1.0
+                1.0 + (ang * 3.0 + t * 4.0).sin() * 0.04
             };
             let nx = ang.cos();
             let nz = ang.sin();
             let vx = offset_x + nx * r * buttress;
             let vz = offset_z + nz * r * buttress;
 
-            let shade = 0.68 + t * 0.32;
+            let shade = 0.42 + t.powf(0.7) * 0.54;
             pos.push([vx, y, vz]);
             norm.push(Vec3::new(nx, 0.12, nz).normalize().to_array());
             uv.push([frac * 2.0, y * 0.65]);
@@ -424,10 +424,56 @@ pub fn build_organic_tree_trunk_mesh(height: f32, base_radius: f32, bend: f32) -
         }
     }
 
+    // 3 cabang utama organik pada bagian atas batang
+    let branch_specs = [
+        (0.58_f32, 0.4_f32, 1.55_f32, 0.38_f32),
+        (0.70_f32, 2.5_f32, 1.35_f32, 0.32_f32),
+        (0.81_f32, 4.4_f32, 1.15_f32, 0.28_f32),
+    ];
+    let b_rings = 4u32;
+    let b_sides = 7u32;
+    for (bt, b_yaw, b_len, r_ratio) in branch_specs {
+        let base_v = pos.len() as u32;
+        let ox = (bt * PI).sin() * bend;
+        let oz = (bt * PI * 0.8).cos() * bend * 0.35;
+        let oy = bt * height;
+        let dir = Vec3::new(b_yaw.cos(), 0.52, b_yaw.sin()).normalize();
+        let side_a = dir.cross(Vec3::Y).normalize_or_zero();
+        let side_b = dir.cross(side_a).normalize_or_zero();
+        let br0 = base_radius * r_ratio;
+
+        for ir in 0..=b_rings {
+            let s = ir as f32 / b_rings as f32;
+            let center = Vec3::new(ox, oy, oz) + dir * (b_len * s) + Vec3::Y * (s * s * 0.18);
+            let r = br0 * (1.0 - s * 0.72);
+            let ao = 0.56 + s * 0.36;
+            for is in 0..=b_sides {
+                let frac = is as f32 / b_sides as f32;
+                let ang = frac * TAU;
+                let radial = side_a * ang.cos() + side_b * ang.sin();
+                let p = center + radial * r;
+                pos.push(p.to_array());
+                norm.push(radial.normalize_or_zero().to_array());
+                uv.push([frac, s * 1.5]);
+                col.push([ao, ao, ao, 1.0]);
+            }
+        }
+        let b_stride = b_sides + 1;
+        for ir in 0..b_rings {
+            for is in 0..b_sides {
+                let a = base_v + ir * b_stride + is;
+                let b = a + 1;
+                let c = a + b_stride;
+                let d = c + 1;
+                idx.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+    }
+
     finalize_mesh(pos, norm, uv, col, idx)
 }
 
-/// Tajuk pohon berlapis organik.
+/// Tajuk pohon berlapis multi-sudut dengan vertex-baked self-shadowing AO.
 pub fn build_organic_canopy_mesh(seed: u32) -> Mesh {
     let mut pos = Vec::new();
     let mut norm = Vec::new();
@@ -435,37 +481,66 @@ pub fn build_organic_canopy_mesh(seed: u32) -> Mesh {
     let mut col = Vec::new();
     let mut idx = Vec::new();
 
-    let layers = [
-        (0.0, 2.4, 1.2, 0.65),
-        (1.1, 2.0, 1.1, 0.78),
-        (2.1, 1.5, 1.0, 0.90),
-        (3.0, 0.9, 0.9, 1.00),
+    // Tumpukan kartu dedaunan miring multi-sudut di 4 ketinggian mahkota pohon
+    let tiers = [
+        (0.2_f32, 2.35_f32, 7usize, 0.55_f32),
+        (1.2_f32, 2.00_f32, 7usize, 0.72_f32),
+        (2.1_f32, 1.55_f32, 6usize, 0.86_f32),
+        (2.9_f32, 1.00_f32, 5usize, 0.96_f32),
     ];
 
-    for (li, (ly, rad, h, ao)) in layers.iter().enumerate() {
-        let base = pos.len() as u32;
-        let segs = 12u32;
-        pos.push([0.0, ly + h, 0.0]);
-        norm.push([0.0, 1.0, 0.0]);
-        uv.push([0.5, 1.0]);
-        col.push([*ao, *ao, *ao, 1.0]);
+    for (ti, &(ty, radius, count, tier_ao)) in tiers.iter().enumerate() {
+        for ci in 0..count {
+            let phase = (seed as f32 * 0.73) + ti as f32 * 1.9 + ci as f32 * (TAU / count as f32);
+            let radial = radius * (0.58 + 0.34 * ((phase * 2.3).sin() * 0.5 + 0.5));
+            let cx = phase.cos() * radial * 0.52;
+            let cz = phase.sin() * radial * 0.52;
+            let cy = ty + (phase * 3.1).cos() * 0.24;
 
-        for s in 0..=segs {
-            let frac = s as f32 / segs as f32;
-            let ang = frac * TAU;
-            let jitter = 0.78 + 0.32 * ((ang * 3.0 + seed as f32 + li as f32).sin() * 0.5 + 0.5);
-            let r = rad * jitter;
-            let droop = ((ang * 5.0 + li as f32).cos()) * 0.22;
-            let vx = ang.cos() * r;
-            let vz = ang.sin() * r;
-            pos.push([vx, ly + droop, vz]);
-            norm.push(Vec3::new(ang.cos(), 0.35, ang.sin()).normalize().to_array());
-            uv.push([frac * 3.0, 0.0]);
-            col.push([ao * 0.78, ao * 0.84, ao * 0.78, 1.0]);
-        }
+            let card_w = radius * 1.15;
+            let card_h = radius * 0.88;
+            let yaw = phase + (ci as f32) * 0.45;
+            let pitch = 0.28 + 0.22 * (phase * 1.7).sin();
 
-        for s in 0..segs {
-            idx.extend_from_slice(&[base, base + 1 + s, base + 2 + s]);
+            let right = Vec3::new(yaw.cos(), 0.0, yaw.sin()) * (card_w * 0.5);
+            let up = Vec3::new(-yaw.sin() * pitch.sin(), pitch.cos(), yaw.cos() * pitch.sin())
+                * (card_h * 0.5);
+            let normal = right.cross(up).normalize_or_zero().to_array();
+
+            let base_v = pos.len() as u32;
+            let center = Vec3::new(cx, cy, cz);
+            let corners = [
+                center - right - up,
+                center + right - up,
+                center + right + up,
+                center - right + up,
+            ];
+            let card_uv = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+
+            // Inner self-shadowing (daun dalam lebih gelap daripada mahkota luar)
+            let inner_ao = (tier_ao * 0.58).clamp(0.28, 0.92);
+            let outer_ao = (tier_ao * 0.98).clamp(0.42, 1.0);
+            let cols = [
+                [inner_ao * 0.88, inner_ao * 0.94, inner_ao * 0.84, 1.0],
+                [inner_ao * 0.92, inner_ao * 0.96, inner_ao * 0.88, 1.0],
+                [outer_ao * 0.94, outer_ao, outer_ao * 0.90, 1.0],
+                [outer_ao * 0.92, outer_ao * 0.98, outer_ao * 0.88, 1.0],
+            ];
+
+            for k in 0..4 {
+                pos.push(corners[k].to_array());
+                norm.push(normal);
+                uv.push(card_uv[k]);
+                col.push(cols[k]);
+            }
+            idx.extend_from_slice(&[
+                base_v,
+                base_v + 1,
+                base_v + 2,
+                base_v,
+                base_v + 2,
+                base_v + 3,
+            ]);
         }
     }
 
@@ -517,7 +592,7 @@ pub fn build_grass_clump_mesh() -> Mesh {
     finalize_mesh(pos, norm, uv, col, idx)
 }
 
-/// Batu hutan alami tidak beraturan.
+/// Batu hutan berlumut dengan faset alami dan baked base AO.
 pub fn build_organic_rock_mesh(seed: f32) -> Mesh {
     let mut pos = Vec::new();
     let mut norm = Vec::new();
@@ -525,8 +600,8 @@ pub fn build_organic_rock_mesh(seed: f32) -> Mesh {
     let mut col = Vec::new();
     let mut idx = Vec::new();
 
-    let rings = 6u32;
-    let segs = 10u32;
+    let rings = 8u32;
+    let segs = 14u32;
     for r in 0..=rings {
         let v = r as f32 / rings as f32;
         let phi = v * PI;
@@ -535,18 +610,19 @@ pub fn build_organic_rock_mesh(seed: f32) -> Mesh {
             let theta = u * TAU;
             let raw = Vec3::new(
                 phi.sin() * theta.cos(),
-                phi.cos() * 0.72,
+                phi.cos() * 0.68,
                 phi.sin() * theta.sin(),
             );
-            let disp = 0.78
-                + 0.28 * (raw.x * 3.2 + seed).sin() * (raw.z * 2.9 - seed).cos()
-                + 0.12 * (raw.y * 5.0 + seed * 2.0).sin();
+            let disp = 0.76
+                + 0.26 * (raw.x * 3.4 + seed).sin() * (raw.z * 3.1 - seed).cos()
+                + 0.12 * (raw.y * 5.4 + seed * 2.1).sin()
+                + 0.06 * ((raw.x + raw.z) * 7.2 + seed * 1.4).cos();
             let p = raw * disp;
             pos.push(p.to_array());
             norm.push(p.normalize().to_array());
             uv.push([u * 2.0, v * 2.0]);
-            let ao = 0.65 + (p.y + 0.5).clamp(0.0, 1.0) * 0.35;
-            col.push([ao, ao, ao, 1.0]);
+            let ao = 0.38 + ((p.y + 0.55) / 1.1).clamp(0.0, 1.0) * 0.58;
+            col.push([ao, ao * 1.02, ao * 0.96, 1.0]);
         }
     }
 
@@ -959,6 +1035,8 @@ pub fn build_world_uv_box_mesh(size: Vec3, tile_meters: f32) -> Mesh {
         _ => return mesh,
     };
     let mut uvs = Vec::with_capacity(positions.len());
+    let mut colors = Vec::with_capacity(positions.len());
+    let half_y = (size.y * 0.5).max(0.05);
     for (p, n) in positions.iter().zip(normals.iter()) {
         let (u, v) = if n[0].abs() > 0.5 {
             ((p[2] + size.z * 0.5) / scale, (p[1] + size.y * 0.5) / scale)
@@ -968,7 +1046,21 @@ pub fn build_world_uv_box_mesh(size: Vec3, tile_meters: f32) -> Mesh {
             ((p[0] + size.x * 0.5) / scale, (p[1] + size.y * 0.5) / scale)
         };
         uvs.push([u, v]);
+
+        // Baked vertex AO di pertemuan dinding-lantai & sudut bawah atap
+        let y_norm = (p[1] / half_y).clamp(-1.0, 1.0);
+        let ao = if n[1].abs() > 0.5 {
+            0.90
+        } else if y_norm < -0.5 {
+            0.66
+        } else if y_norm > 0.5 {
+            0.76
+        } else {
+            0.98
+        };
+        colors.push([ao, ao, ao * 1.01, 1.0]);
     }
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }

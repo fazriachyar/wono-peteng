@@ -30,9 +30,7 @@ bevy = { version = "0.20", default-features = false, features = [
     "x11",
     "android-native-activity",
 ] }
-bevy_grass = { git = "https://github.com/GEMI/bevy-grass" }
 bevy_flora = { git = "https://github.com/bevy-coven/bevy_flora" }
-bevy_elements = { git = "https://github.com/dark-incorporated/bevy_elements" }
 rand = "0.8"
 
 [target.'cfg(target_os = "android")'.dependencies]

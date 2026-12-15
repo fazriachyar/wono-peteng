@@ -1,16 +1,17 @@
-use crate::assets::GameAssets;
-use bevy::asset::{AssetServer, LoadState};
+use std::f32::consts::TAU;
+
+use bevy::asset::{AssetServer, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+use crate::assets::GameAssets;
 
 pub struct ProceduralTexturesPlugin;
 
 impl Plugin for ProceduralTexturesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameAssets>()
-            .init_resource::<GameMaterials>()
+        app.init_resource::<GameMaterials>()
             .add_systems(Update, apply_external_textures);
     }
 }
@@ -28,6 +29,7 @@ pub struct GameMaterials {
     pub genset_body: Handle<StandardMaterial>,
     pub glass_window: Handle<StandardMaterial>,
     pub forest_soil: Handle<StandardMaterial>,
+    pub dirt_trail: Handle<StandardMaterial>,
     pub forest_leaf: Handle<StandardMaterial>,
     pub tree_bark: Handle<StandardMaterial>,
     pub pine_foliage: Handle<StandardMaterial>,
@@ -59,22 +61,23 @@ impl FromWorld for GameMaterials {
         let wainscot = build_plaster_pbr(&mut images, true);
         let ceramic = build_ceramic_tile_pbr(&mut images);
         let stone = build_stone_pbr(&mut images);
-        let wood = build_wood_pbr(&mut images, [92, 70, 52], [58, 44, 34], 0.94);
-        let dark_wood = build_wood_pbr(&mut images, [62, 48, 38], [38, 30, 24], 0.95);
-        let brass = build_metal_pbr(&mut images, [192, 156, 84], 0.26, 0.90);
-        let iron = build_metal_pbr(&mut images, [52, 56, 62], 0.52, 0.78);
-        let genset = build_metal_pbr(&mut images, [144, 48, 38], 0.44, 0.56);
+        let wood = build_wood_pbr(&mut images, [86, 65, 48], [52, 39, 30], 0.92);
+        let dark_wood = build_wood_pbr(&mut images, [56, 43, 34], [34, 26, 20], 0.94);
+        let brass = build_metal_pbr(&mut images, [176, 142, 78], 0.28, 0.90);
+        let iron = build_metal_pbr(&mut images, [48, 52, 58], 0.54, 0.78);
+        let genset = build_metal_pbr(&mut images, [132, 46, 36], 0.46, 0.58);
         let soil = build_forest_soil_pbr(&mut images);
+        let trail = build_dirt_trail_pbr(&mut images);
         let bark = build_bark_pbr(&mut images);
         let canopy = build_foliage_cluster_pbr(&mut images);
         let grass_tex = build_grass_blade_rgba(&mut images);
         let rock = build_rock_pbr(&mut images);
         let skin = build_skin_pbr(&mut images);
-        let uniform = build_fabric_or_skin_pbr(&mut images, [74, 78, 56], 0.94, true);
-        let trousers = build_fabric_or_skin_pbr(&mut images, [36, 42, 34], 0.88, true);
+        let uniform = build_fabric_or_skin_pbr(&mut images, [70, 74, 54], 0.94, true);
+        let trousers = build_fabric_or_skin_pbr(&mut images, [34, 40, 32], 0.88, true);
         let flashlight = build_metal_pbr(&mut images, [28, 30, 34], 0.36, 0.86);
-        let fabric = build_fabric_or_skin_pbr(&mut images, [118, 112, 102], 0.90, true);
-        let paper = build_fabric_or_skin_pbr(&mut images, [196, 184, 154], 0.85, false);
+        let fabric = build_fabric_or_skin_pbr(&mut images, [108, 102, 92], 0.90, true);
+        let paper = build_fabric_or_skin_pbr(&mut images, [184, 172, 144], 0.85, false);
 
         let initial_phone_img = create_rgba_image(
             256,
@@ -92,7 +95,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(plaster.0),
                 normal_map_texture: Some(plaster.1),
                 metallic_roughness_texture: Some(plaster.2),
-                perceptual_roughness: 0.86,
+                perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
             }),
@@ -100,7 +103,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wainscot.0),
                 normal_map_texture: Some(wainscot.1),
                 metallic_roughness_texture: Some(wainscot.2),
-                perceptual_roughness: 0.86,
+                perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
             }),
@@ -108,7 +111,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(ceramic.0),
                 normal_map_texture: Some(ceramic.1),
                 metallic_roughness_texture: Some(ceramic.2),
-                perceptual_roughness: 0.78,
+                perceptual_roughness: 0.80,
                 metallic: 0.0,
                 ..default()
             }),
@@ -124,7 +127,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wood.0),
                 normal_map_texture: Some(wood.1),
                 metallic_roughness_texture: Some(wood.2),
-                perceptual_roughness: 0.86,
+                perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
             }),
@@ -132,7 +135,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(dark_wood.0),
                 normal_map_texture: Some(dark_wood.1),
                 metallic_roughness_texture: Some(dark_wood.2),
-                perceptual_roughness: 0.86,
+                perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
             }),
@@ -161,7 +164,7 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             glass_window: materials.add(StandardMaterial {
-                base_color: Color::srgba(0.32, 0.42, 0.48, 0.28),
+                base_color: Color::srgba(0.30, 0.40, 0.46, 0.28),
                 perceptual_roughness: 0.12,
                 metallic: 0.1,
                 alpha_mode: AlphaMode::Blend,
@@ -171,13 +174,22 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(soil.0),
                 normal_map_texture: Some(soil.1),
                 metallic_roughness_texture: Some(soil.2),
-                perceptual_roughness: 0.95,
+                perceptual_roughness: 1.0,
+                metallic: 0.0,
+                ..default()
+            }),
+            dirt_trail: materials.add(StandardMaterial {
+                base_color_texture: Some(trail.0),
+                normal_map_texture: Some(trail.1),
+                metallic_roughness_texture: Some(trail.2),
+                perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
             }),
             forest_leaf: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.24, 0.22, 0.11),
-                perceptual_roughness: 0.96,
+                base_color: Color::srgb(0.22, 0.20, 0.10),
+                perceptual_roughness: 0.94,
+                metallic: 0.0,
                 ..default()
             }),
             tree_bark: materials.add(StandardMaterial {
@@ -193,17 +205,21 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(canopy.0),
                 normal_map_texture: Some(canopy.1),
                 metallic_roughness_texture: Some(canopy.2),
-                perceptual_roughness: 0.95,
+                alpha_mode: AlphaMode::Mask(0.45),
+                double_sided: true,
+                cull_mode: None,
+                perceptual_roughness: 0.82,
                 metallic: 0.0,
                 ..default()
             }),
             grass_foliage: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.74, 0.78, 0.66),
+                base_color: Color::srgb(0.70, 0.74, 0.62),
                 base_color_texture: Some(grass_tex),
                 alpha_mode: AlphaMode::Mask(0.42),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.90,
+                perceptual_roughness: 0.86,
+                metallic: 0.0,
                 ..default()
             }),
             rock_moss: materials.add(StandardMaterial {
@@ -300,19 +316,19 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             folder_cardboard: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.45, 0.34, 0.22),
+                base_color: Color::srgb(0.42, 0.32, 0.21),
                 perceptual_roughness: 0.90,
                 metallic: 0.0,
                 ..default()
             }),
             folder_dark_green: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.18, 0.28, 0.20),
+                base_color: Color::srgb(0.16, 0.25, 0.18),
                 perceptual_roughness: 0.90,
                 metallic: 0.0,
                 ..default()
             }),
             folder_dull_gray: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.32, 0.33, 0.34),
+                base_color: Color::srgb(0.30, 0.31, 0.32),
                 perceptual_roughness: 0.90,
                 metallic: 0.0,
                 ..default()
@@ -327,8 +343,6 @@ fn apply_external_textures(
     game_materials: Res<GameMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Tekstur dinding plester, tegel kolonial, kayu tua, dan tanah hutan menggunakan
-    // tekstur prosedural desaturated yang sudah dikalibrasi agar bebas tampilan plastik.
     apply_base_color_texture(
         &asset_server,
         assets.rusted_metal.as_ref(),
@@ -374,50 +388,105 @@ fn apply_base_color_texture(
     }
 }
 
+#[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
     let mut n = (x as u32)
-        .wrapping_mul(374761393)
-        .wrapping_add((y as u32).wrapping_mul(668265263))
-        .wrapping_add(seed.wrapping_mul(1442695041));
-    n = (n ^ (n >> 13)).wrapping_mul(1274126177);
-    ((n ^ (n >> 16)) as f32) / (u32::MAX as f32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((y as u32).wrapping_mul(668_265_263))
+        .wrapping_add(seed.wrapping_mul(1_442_695_041));
+    n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+    ((n ^ (n >> 16)) & 0x00ff_ffff) as f32 / 16_777_215.0
 }
 
-fn value_noise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
+#[inline]
+fn hash2_vec(x: i32, y: i32, seed: u32) -> (f32, f32) {
+    (
+        hash2(x, y, seed),
+        hash2(x.wrapping_add(17), y.wrapping_sub(31), seed.wrapping_add(97)),
+    )
+}
+
+#[inline]
+fn smooth_lerp(a: f32, b: f32, t: f32) -> f32 {
+    let s = t * t * (3.0 - 2.0 * t);
+    a + (b - a) * s
+}
+
+fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     let xi = x.floor() as i32;
     let yi = y.floor() as i32;
-    let xf = x - x.floor();
-    let yf = y - y.floor();
-    let u = xf * xf * (3.0 - 2.0 * xf);
-    let v = yf * yf * (3.0 - 2.0 * yf);
+    let xf = x - xi as f32;
+    let yf = y - yi as f32;
 
-    let x0 = xi.rem_euclid(period);
-    let x1 = (xi + 1).rem_euclid(period);
-    let y0 = yi.rem_euclid(period);
-    let y1 = (yi + 1).rem_euclid(period);
+    let v00 = hash2(xi, yi, seed);
+    let v10 = hash2(xi + 1, yi, seed);
+    let v01 = hash2(xi, yi + 1, seed);
+    let v11 = hash2(xi + 1, yi + 1, seed);
 
-    let a = hash2(x0, y0, seed);
-    let b = hash2(x1, y0, seed);
-    let c = hash2(x0, y1, seed);
-    let d = hash2(x1, y1, seed);
-
-    let ab = a + (b - a) * u;
-    let cd = c + (d - c) * u;
-    ab + (cd - ab) * v
+    let nx0 = smooth_lerp(v00, v10, xf);
+    let nx1 = smooth_lerp(v01, v11, xf);
+    smooth_lerp(nx0, nx1, yf)
 }
 
-fn fbm_tileable(u: f32, v: f32, base_freq: i32, octaves: u32, seed: u32) -> f32 {
-    let mut sum = 0.0;
-    let mut amp = 0.5;
-    let mut norm = 0.0;
-    let mut freq = base_freq;
+fn fbm(x: f32, y: f32, octaves: u32, seed: u32) -> f32 {
+    let mut sum = 0.0f32;
+    let mut amp = 0.5f32;
+    let mut freq = 1.0f32;
+    let mut norm = 0.0f32;
     for i in 0..octaves {
-        sum += amp * value_noise(u * freq as f32, v * freq as f32, freq, seed + i * 31);
+        sum += value_noise(x * freq, y * freq, seed.wrapping_add(i * 101)) * amp;
         norm += amp;
         amp *= 0.5;
-        freq *= 2;
+        freq *= 2.02;
     }
-    sum / norm
+    if norm > 0.0 {
+        sum / norm
+    } else {
+        0.5
+    }
+}
+
+fn domain_warped_fbm(x: f32, y: f32, octaves: u32, seed: u32, warp_strength: f32) -> f32 {
+    let wx = fbm(x + 1.7, y + 9.2, 3, seed.wrapping_add(13)) - 0.5;
+    let wy = fbm(x + 8.3, y + 2.8, 3, seed.wrapping_add(37)) - 0.5;
+    fbm(
+        x + wx * warp_strength,
+        y + wy * warp_strength,
+        octaves,
+        seed.wrapping_add(73),
+    )
+}
+
+/// Returns `(f1, edge_distance)` where `f1` is nearest cell center distance
+/// and `edge_distance = f2 - f1` highlights cracks and pebble boundaries.
+fn worley_cellular(x: f32, y: f32, seed: u32) -> (f32, f32) {
+    let xi = x.floor() as i32;
+    let yi = y.floor() as i32;
+    let mut f1 = 99.0_f32;
+    let mut f2 = 99.0_f32;
+
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let cx = xi + dx;
+            let cy = yi + dy;
+            let (ox, oy) = hash2_vec(cx, cy, seed);
+            let px = cx as f32 + ox;
+            let py = cy as f32 + oy;
+            let d = ((px - x) * (px - x) + (py - y) * (py - y)).sqrt();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+            } else if d < f2 {
+                f2 = d;
+            }
+        }
+    }
+    (f1.min(1.4), (f2 - f1).clamp(0.0, 1.4))
+}
+
+#[inline]
+fn to_u8(v: f32) -> u8 {
+    v.clamp(0.0, 255.0) as u8
 }
 
 fn create_rgba_image(
@@ -436,7 +505,7 @@ fn create_rgba_image(
         TextureDimension::D2,
         data,
         format,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::default(),
     );
     let mode = if repeat {
         ImageAddressMode::Repeat
@@ -451,54 +520,115 @@ fn create_rgba_image(
     img
 }
 
-fn height_to_normal_map(heights: &[f32], w: u32, h: u32, strength: f32) -> Vec<u8> {
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let xm = (x + w - 1) % w;
-            let xp = (x + 1) % w;
-            let ym = (y + h - 1) % h;
-            let yp = (y + 1) % h;
+/// 3x3 Sobel Tangent-Space Normal Generator parallelized across CPU threads.
+fn sobel_normal_map_parallel(heights: &[f32], w: u32, h: u32, strength: f32) -> Vec<u8> {
+    let total = (w * h * 4) as usize;
+    let mut out = vec![0u8; total];
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(2, 8);
+    let rows_per_band = ((h as usize) + threads - 1) / threads;
+    let row_bytes = (w * 4) as usize;
 
-            let hl = heights[(y * w + xm) as usize];
-            let hr = heights[(y * w + xp) as usize];
-            let hu = heights[(ym * w + x) as usize];
-            let hd = heights[(yp * w + x) as usize];
+    std::thread::scope(|scope| {
+        for (band_idx, band) in out.chunks_mut(rows_per_band * row_bytes).enumerate() {
+            let y_start = (band_idx * rows_per_band) as u32;
+            let y_count = (band.len() / row_bytes) as u32;
+            scope.spawn(move || {
+                let sample = |sx: u32, sy: u32| -> f32 {
+                    heights[(sy * w + sx) as usize]
+                };
+                for dy_local in 0..y_count {
+                    let y = y_start + dy_local;
+                    let ym = (y + h - 1) % h;
+                    let yp = (y + 1) % h;
+                    for x in 0..w {
+                        let xm = (x + w - 1) % w;
+                        let xp = (x + 1) % w;
 
-            let dx = (hl - hr) * strength;
-            let dy = (hu - hd) * strength;
-            let dz = 1.0f32;
-            let len = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let tl = sample(xm, ym);
+                        let tc = sample(x, ym);
+                        let tr = sample(xp, ym);
+                        let ml = sample(xm, y);
+                        let mr = sample(xp, y);
+                        let bl = sample(xm, yp);
+                        let bc = sample(x, yp);
+                        let br = sample(xp, yp);
 
-            let idx = ((y * w + x) * 4) as usize;
-            out[idx] = (((dx / len) * 0.5 + 0.5) * 255.0) as u8;
-            out[idx + 1] = (((dy / len) * 0.5 + 0.5) * 255.0) as u8;
-            out[idx + 2] = (((dz / len) * 0.5 + 0.5) * 255.0) as u8;
-            out[idx + 3] = 255;
+                        let gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+                        let gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
+
+                        let dx = -gx * strength * 0.25;
+                        let dy = -gy * strength * 0.25;
+                        let dz = 1.0_f32;
+                        let len = (dx * dx + dy * dy + dz * dz).sqrt();
+
+                        let idx = (dy_local as usize * w as usize + x as usize) * 4;
+                        band[idx] = to_u8(((dx / len) * 0.5 + 0.5) * 255.0);
+                        band[idx + 1] = to_u8(((dy / len) * 0.5 + 0.5) * 255.0);
+                        band[idx + 2] = to_u8(((dz / len) * 0.5 + 0.5) * 255.0);
+                        band[idx + 3] = 255;
+                    }
+                }
+            });
         }
-    }
+    });
+
     out
 }
 
-fn pack_pbr_bundle(
+fn generate_pbr_parallel<F>(
     images: &mut Assets<Image>,
     w: u32,
     h: u32,
-    albedo: Vec<u8>,
-    heights: Vec<f32>,
-    roughness: Vec<f32>,
-    metallic: Vec<f32>,
     normal_strength: f32,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let normal_bytes = height_to_normal_map(&heights, w, h, normal_strength);
-    let mut mr_bytes = vec![0u8; (w * h * 4) as usize];
-    for i in 0..(w * h) as usize {
-        mr_bytes[i * 4] = 255;
-        mr_bytes[i * 4 + 1] = (roughness[i].clamp(0.04, 1.0) * 255.0) as u8;
-        mr_bytes[i * 4 + 2] = (metallic[i].clamp(0.0, 1.0) * 255.0) as u8;
-        mr_bytes[i * 4 + 3] = 255;
-    }
+    pixel_fn: F,
+) -> (Handle<Image>, Handle<Image>, Handle<Image>)
+where
+    F: Fn(u32, u32, u32, u32) -> ([u8; 4], f32, f32, f32) + Sync,
+{
+    let n = (w * h) as usize;
+    let mut albedo = vec![0u8; n * 4];
+    let mut heights = vec![0.0_f32; n];
+    let mut mr_bytes = vec![0u8; n * 4];
 
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |c| c.get())
+        .clamp(2, 8);
+    let rows_per_band = ((h as usize) + threads - 1) / threads;
+    let w_usize = w as usize;
+
+    std::thread::scope(|scope| {
+        let a_chunks = albedo.chunks_mut(rows_per_band * w_usize * 4);
+        let h_chunks = heights.chunks_mut(rows_per_band * w_usize);
+        let mr_chunks = mr_bytes.chunks_mut(rows_per_band * w_usize * 4);
+
+        for (band_idx, ((a_band, h_band), mr_band)) in
+            a_chunks.zip(h_chunks).zip(mr_chunks).enumerate()
+        {
+            let y_start = (band_idx * rows_per_band) as u32;
+            let y_count = (h_band.len() / w_usize) as u32;
+            let fn_ref = &pixel_fn;
+            scope.spawn(move || {
+                for dy in 0..y_count {
+                    let y = y_start + dy;
+                    for x in 0..w {
+                        let (rgba, height, rough, metal) = fn_ref(x, y, w, h);
+                        let p = dy as usize * w_usize + x as usize;
+                        let p4 = p * 4;
+                        a_band[p4..p4 + 4].copy_from_slice(&rgba);
+                        h_band[p] = height;
+                        mr_band[p4] = 255;
+                        mr_band[p4 + 1] = to_u8(rough.clamp(0.04, 1.0) * 255.0);
+                        mr_band[p4 + 2] = to_u8(metal.clamp(0.0, 1.0) * 255.0);
+                        mr_band[p4 + 3] = 255;
+                    }
+                }
+            });
+        }
+    });
+
+    let normal_bytes = sobel_normal_map_parallel(&heights, w, h, normal_strength);
     let a_h = images.add(create_rgba_image(
         w,
         h,
@@ -525,347 +655,338 @@ fn pack_pbr_bundle(
 
 fn build_plaster_pbr(
     images: &mut Assets<Image>,
-    is_wainscot: bool,
+    wainscot_dark: bool,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 512u32;
+    let h = 512u32;
+    generate_pbr_parallel(images, w, h, 3.8, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
+        let coarse = domain_warped_fbm(u * 7.5, v * 7.5, 4, 11, 1.35);
+        let fine = fbm(u * 38.0, v * 38.0, 3, 29);
+        let (_, crack) = worley_cellular(u * 10.0, v * 10.0, 41);
+        let crack_line = (1.0 - (crack * 14.0).clamp(0.0, 1.0)).powf(2.4);
 
-            let coarse = fbm_tileable(u, v, 4, 4, 101);
-            let fine = fbm_tileable(u, v, 24, 3, 202);
-            let damp_noise = fbm_tileable(u * 0.6, v * 0.6, 3, 3, 303);
-            let bottom_band = ((1.0 - v) - 0.12).max(0.0).min(0.45) / 0.45;
-            let moss_patch = (damp_noise * 0.65 + bottom_band * 0.55 - 0.52).clamp(0.0, 1.0);
+        // Damp stain gradient toward bottom of wall
+        let damp_band = ((v - 0.62) / 0.38).clamp(0.0, 1.0);
+        let damp_noise = fbm(u * 6.0, v * 4.5, 3, 53);
+        let damp = (damp_band * (0.45 + damp_noise * 0.75)).clamp(0.0, 0.85);
 
-            heights[idx] = coarse * 0.42 + fine * 0.58;
+        let base = if wainscot_dark {
+            [72.0_f32, 82.0, 74.0]
+        } else {
+            [138.0_f32, 134.0, 122.0]
+        };
+        let tone = (0.76 + coarse * 0.28 + fine * 0.12 - crack_line * 0.16)
+            * (1.0 - damp * 0.34);
 
-            // Putih-krem kapur kusam kolonial tua (desaturated), bukan kontras tajam
-            let (base_r, base_g, base_b) = if is_wainscot {
-                (72.0, 78.0, 68.0)
-            } else {
-                (172.0, 166.0, 152.0)
-            };
+        let r = to_u8(base[0] * tone - damp * 14.0);
+        let g = to_u8(base[1] * tone - damp * 8.0);
+        let b = to_u8(base[2] * tone - damp * 16.0);
 
-            let lime_var = 0.90 + (coarse - 0.5) * 0.10 + (fine - 0.5) * 0.08;
-            let damp_darken = 1.0 - bottom_band * 0.16 * damp_noise;
-            let r = base_r * lime_var * damp_darken * (1.0 - moss_patch * 0.22);
-            let g = base_g * lime_var * damp_darken * (1.0 - moss_patch * 0.10);
-            let b = base_b * lime_var * damp_darken * (1.0 - moss_patch * 0.28);
-
-            albedo[idx * 4] = r.clamp(24.0, 215.0) as u8;
-            albedo[idx * 4 + 1] = g.clamp(24.0, 212.0) as u8;
-            albedo[idx * 4 + 2] = b.clamp(22.0, 202.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-
-            rough[idx] = (0.94 + fine * 0.06).clamp(0.90, 1.0);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 1.8)
+        let height = 0.5 + (coarse - 0.5) * 0.45 + (fine - 0.5) * 0.28 - crack_line * 0.32;
+        let rough = (0.86 + (1.0 - coarse) * 0.08 - damp * 0.16).clamp(0.64, 0.96);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
 }
 
-fn build_ceramic_tile_pbr(
-    images: &mut Assets<Image>,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_ceramic_tile_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
     let w = 256u32;
     let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    let tiles = 2.0f32;
-    for y in 0..h {
+    generate_pbr_parallel(images, w, h, 3.6, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        let tv = (v * tiles).fract();
-        let tile_y = (v * tiles).floor() as i32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let tu = (u * tiles).fract();
-            let tile_x = (u * tiles).floor() as i32;
-            let idx = (y * w + x) as usize;
+        let tx = (u * 4.0).fract();
+        let ty = (v * 4.0).fract();
+        let tile_id_x = (u * 4.0).floor() as i32;
+        let tile_id_y = (v * 4.0).floor() as i32;
 
-            let edge_dist = tu.min(1.0 - tu).min(tv.min(1.0 - tv));
-            let is_grout = edge_dist < 0.028;
-            let bevel = ((edge_dist - 0.028) / 0.035).clamp(0.0, 1.0);
+        let grout = tx < 0.036 || tx > 0.964 || ty < 0.036 || ty > 0.964;
+        let grime = domain_warped_fbm(u * 14.0, v * 14.0, 4, 83, 1.1);
+        let tile_var = hash2(tile_id_x, tile_id_y, 51) * 0.08 - 0.04;
 
-            let speckle = fbm_tileable(u, v, 28, 3, 505);
-            let dirt = fbm_tileable(u, v, 4, 3, 606);
-            let tile_var = hash2(tile_x, tile_y, 707) * 0.05;
-
-            if is_grout {
-                heights[idx] = 0.06 + speckle * 0.06;
-                let g = (38.0 + speckle * 14.0) as u8;
-                albedo[idx * 4] = g;
-                albedo[idx * 4 + 1] = g.saturating_sub(2);
-                albedo[idx * 4 + 2] = g.saturating_sub(4);
-                albedo[idx * 4 + 3] = 255;
-                rough[idx] = 1.0;
-            } else {
-                // Tegel kolonial kusam dengan motif garis tepi halus
-                let border_band = if edge_dist > 0.09 && edge_dist < 0.13 {
-                    0.92
-                } else {
-                    1.0
-                };
-                heights[idx] = 0.55 + bevel * 0.25 + (speckle - 0.5) * 0.06;
-                let shade = (0.86 + tile_var - dirt * 0.14 + (speckle - 0.5) * 0.05) * border_band;
-                albedo[idx * 4] = (144.0 * shade).clamp(38.0, 188.0) as u8;
-                albedo[idx * 4 + 1] = (140.0 * shade).clamp(38.0, 184.0) as u8;
-                albedo[idx * 4 + 2] = (128.0 * shade).clamp(36.0, 174.0) as u8;
-                albedo[idx * 4 + 3] = 255;
-                rough[idx] = (0.92 + dirt * 0.08).clamp(0.88, 1.0);
-            }
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.2)
+        let rgba = if grout {
+            let g = 46.0 + grime * 22.0;
+            [to_u8(g), to_u8(g - 3.0), to_u8(g - 5.0), 255]
+        } else {
+            let shade = 0.80 + grime * 0.24 + tile_var;
+            [to_u8(128.0 * shade), to_u8(124.0 * shade), to_u8(114.0 * shade), 255]
+        };
+        let height = if grout { 0.18 } else { 0.78 + grime * 0.10 };
+        let rough = if grout { 0.94 } else { 0.56 + grime * 0.22 };
+        (rgba, height, rough, 0.0)
+    })
 }
 
 fn build_stone_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
     let w = 256u32;
     let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    generate_pbr_parallel(images, w, h, 4.4, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let n1 = fbm_tileable(u, v, 8, 4, 811);
-            let n2 = fbm_tileable(u, v, 24, 2, 812);
-            let moss = (fbm_tileable(u, v, 4, 3, 813) - 0.58).max(0.0) * 2.2;
-            heights[idx] = n1 * 0.7 + n2 * 0.3;
+        let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 131, 1.2);
+        let (_, edge) = worley_cellular(u * 7.5, v * 7.5, 149);
+        let moss = fbm(u * 6.0, v * 6.0, 3, 163);
+        let moss_mask = ((moss - 0.58) * 3.2).clamp(0.0, 0.55);
 
-            let base = 86.0 + n1 * 48.0 + (n2 - 0.5) * 20.0;
-            albedo[idx * 4] = (base * (1.0 - moss * 0.35)).clamp(20.0, 190.0) as u8;
-            albedo[idx * 4 + 1] = (base * (1.0 + moss * 0.15)).clamp(20.0, 195.0) as u8;
-            albedo[idx * 4 + 2] = (base * 0.94 * (1.0 - moss * 0.4)).clamp(20.0, 180.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = (0.78 + n2 * 0.16).clamp(0.55, 0.96);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.2)
+        let stone_v = 74.0 + n * 42.0 - (1.0 - (edge * 8.0).clamp(0.0, 1.0)) * 18.0;
+        let r = to_u8(stone_v * (1.0 - moss_mask) + 46.0 * moss_mask);
+        let g = to_u8((stone_v + 2.0) * (1.0 - moss_mask) + 64.0 * moss_mask);
+        let b = to_u8((stone_v + 4.0) * (1.0 - moss_mask) + 38.0 * moss_mask);
+        (
+            [r, g, b, 255],
+            n * 0.7 + edge * 0.25,
+            0.80 + (1.0 - n) * 0.15,
+            0.0,
+        )
+    })
 }
 
 fn build_wood_pbr(
     images: &mut Assets<Image>,
-    c_light: [u8; 3],
-    c_dark: [u8; 3],
-    base_rough: f32,
+    base_rgb: [u8; 3],
+    dark_rgb: [u8; 3],
+    base_roughness: f32,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 512u32;
+    let h = 512u32;
+    let seed_base = (base_rgb[0] as u32).wrapping_mul(31).wrapping_add(base_rgb[1] as u32);
+    generate_pbr_parallel(images, w, h, 4.2, move |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
 
-            // Serat kayu jati/meranti memanjang sepanjang sumbu V, bebas pola gelombang berulang
-            let plank_id = (u * 4.0).floor() as i32;
-            let plank_u = (u * 4.0).fract();
-            let seam = if plank_u < 0.025 || plank_u > 0.975 {
-                0.65
-            } else {
-                1.0
+        let plank_count = 6.0_f32;
+        let plank_u = (u * plank_count).fract();
+        let plank_id = (u * plank_count).floor() as i32;
+        let plank_seam = plank_u < 0.022 || plank_u > 0.978;
+
+        let plank_shift = hash2(plank_id, 7, seed_base) * 3.5;
+        let grain_warp = domain_warped_fbm(u * 14.0, v * 3.5 + plank_shift, 4, seed_base + 19, 1.4);
+        let ring = ((u * 26.0 + grain_warp * 5.2).sin() * 0.5 + 0.5).powf(1.3);
+        let micro = fbm(u * 48.0, v * 12.0, 3, seed_base + 77);
+        let plank_tone = 0.88 + hash2(plank_id, 13, seed_base) * 0.24;
+
+        let damp_bottom = ((v - 0.70) / 0.30).clamp(0.0, 1.0) * 0.38;
+        let blend = (ring * 0.72 + micro * 0.28).clamp(0.0, 1.0);
+
+        let rgba = if plank_seam {
+            [
+                to_u8(dark_rgb[0] as f32 * 0.45),
+                to_u8(dark_rgb[1] as f32 * 0.45),
+                to_u8(dark_rgb[2] as f32 * 0.45),
+                255,
+            ]
+        } else {
+            let mix = |a: u8, b: u8| -> u8 {
+                let c = (b as f32 + (a as f32 - b as f32) * blend) * plank_tone * (1.0 - damp_bottom);
+                to_u8(c)
             };
-            let plank_tone = 0.92 + hash2(plank_id, 11, 905) * 0.14;
+            [
+                mix(base_rgb[0], dark_rgb[0]),
+                mix(base_rgb[1], dark_rgb[1]),
+                mix(base_rgb[2], dark_rgb[2]),
+                255,
+            ]
+        };
 
-            let fiber_long = fbm_tileable(u * 10.0, v * 0.45, 8, 4, 901);
-            let fiber_fine = fbm_tileable(u * 22.0, v * 1.2, 16, 2, 902);
-            let weather = fbm_tileable(u * 2.0, v * 1.5, 4, 3, 903);
-            let grain = (fiber_long * 0.65 + fiber_fine * 0.35).clamp(0.0, 1.0);
-
-            heights[idx] = grain * seam;
-            for ch in 0..3 {
-                let l = c_light[ch] as f32;
-                let d = c_dark[ch] as f32;
-                let base = d + (l - d) * grain;
-                let weathered = base * plank_tone * seam * (0.90 + weather * 0.14);
-                albedo[idx * 4 + ch] = weathered.clamp(12.0, 200.0) as u8;
-            }
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = (base_rough + (1.0 - grain) * 0.06).clamp(0.88, 1.0);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 2.0)
+        let height = if plank_seam {
+            0.12
+        } else {
+            0.45 + ring * 0.35 + micro * 0.20
+        };
+        let rough = if plank_seam {
+            0.96
+        } else {
+            (base_roughness - ring * 0.10 - damp_bottom * 0.22).clamp(0.62, 0.97)
+        };
+        (rgba, height, rough, 0.0)
+    })
 }
 
 fn build_metal_pbr(
     images: &mut Assets<Image>,
-    tint: [u8; 3],
-    base_rough: f32,
+    base_rgb: [u8; 3],
+    base_roughness: f32,
     metallic_val: f32,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 128u32;
-    let h = 128u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![metallic_val; n];
-
-    for y in 0..h {
-        let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let brush = fbm_tileable(u * 0.5, v * 4.0, 16, 2, 1001);
-            let wear = fbm_tileable(u, v, 4, 3, 1002);
-            heights[idx] = brush * 0.6 + wear * 0.4;
-            let s = 0.78 + brush * 0.26 - wear * 0.14;
-            for ch in 0..3 {
-                albedo[idx * 4 + ch] = ((tint[ch] as f32) * s).clamp(10.0, 250.0) as u8;
-            }
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = (base_rough + wear * 0.22).clamp(0.14, 0.85);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 1.8)
-}
-
-fn build_forest_soil_pbr(
-    images: &mut Assets<Image>,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
     let w = 256u32;
     let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let seed = (base_rgb[0] as u32).wrapping_mul(17);
+    generate_pbr_parallel(images, w, h, 2.2, move |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let clods = fbm_tileable(u, v, 10, 4, 1101);
-            let grit = fbm_tileable(u, v, 28, 2, 1102);
-            let damp = fbm_tileable(u * 1.4, v * 1.4, 4, 3, 1104);
+        let brush = fbm(u * 52.0, v * 6.0, 3, seed + 5);
+        let rust = domain_warped_fbm(u * 9.0, v * 9.0, 4, seed + 41, 1.3);
+        let rust_mask = ((rust - 0.62) * 3.0).clamp(0.0, 0.72);
 
-            heights[idx] = clods * 0.65 + grit * 0.35;
-            let moisture = 0.84 + damp * 0.22;
-            let soil_r = (44.0 + clods * 22.0 + grit * 8.0) * moisture;
-            let soil_g = (36.0 + clods * 18.0 + grit * 6.0) * moisture;
-            let soil_b = (26.0 + clods * 13.0 + grit * 4.0) * moisture;
+        let shade = 0.82 + brush * 0.30;
+        let r = to_u8(base_rgb[0] as f32 * shade * (1.0 - rust_mask) + 92.0 * rust_mask);
+        let g = to_u8(base_rgb[1] as f32 * shade * (1.0 - rust_mask) + 46.0 * rust_mask);
+        let b = to_u8(base_rgb[2] as f32 * shade * (1.0 - rust_mask) + 32.0 * rust_mask);
 
-            albedo[idx * 4] = soil_r.clamp(14.0, 110.0) as u8;
-            albedo[idx * 4 + 1] = soil_g.clamp(12.0, 96.0) as u8;
-            albedo[idx * 4 + 2] = soil_b.clamp(10.0, 78.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = (0.94 + grit * 0.06).clamp(0.90, 1.0);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.2)
+        let height = brush * 0.55 + rust * 0.45;
+        let rough = (base_roughness + rust_mask * 0.48).clamp(0.18, 0.96);
+        let metal = (metallic_val * (1.0 - rust_mask * 0.85)).clamp(0.0, 1.0);
+        ([r, g, b, 255], height, rough, metal)
+    })
+}
+
+fn build_forest_soil_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+    let w = 512u32;
+    let h = 512u32;
+    generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+        let macro_n = domain_warped_fbm(u * 7.0, v * 7.0, 5, 401, 1.5);
+        let micro_n = fbm(u * 42.0, v * 42.0, 3, 409);
+        let (pebble_f1, pebble_edge) = worley_cellular(u * 22.0, v * 22.0, 419);
+        let pebble = (1.0 - (pebble_f1 * 2.1).clamp(0.0, 1.0)).powf(2.0);
+        let leaf_litter = ((fbm(u * 18.0, v * 18.0, 3, 431) - 0.60) * 3.5).clamp(0.0, 0.65);
+
+        // Moisture map: low roughness (0.60) on damp mud patches, up to 0.95 on dry litter/soil
+        let moisture_raw = domain_warped_fbm(u * 4.5, v * 4.5, 4, 443, 1.2);
+        let moisture = ((moisture_raw - 0.42) * 2.4).clamp(0.0, 1.0);
+
+        let base_r = 38.0 + macro_n * 28.0 + micro_n * 14.0 + pebble * 22.0;
+        let base_g = 33.0 + macro_n * 24.0 + micro_n * 12.0 + pebble * 18.0;
+        let base_b = 24.0 + macro_n * 16.0 + micro_n * 9.0 + pebble * 14.0;
+
+        let wet_darken = 1.0 - moisture * 0.28;
+        let r = to_u8((base_r * (1.0 - leaf_litter) + 64.0 * leaf_litter) * wet_darken);
+        let g = to_u8((base_g * (1.0 - leaf_litter) + 52.0 * leaf_litter) * wet_darken);
+        let b = to_u8((base_b * (1.0 - leaf_litter) + 28.0 * leaf_litter) * wet_darken);
+
+        let height = macro_n * 0.48 + micro_n * 0.27 + pebble * 0.20 + pebble_edge * 0.05;
+        let rough = (0.95 - moisture * 0.35 + leaf_litter * 0.05).clamp(0.60, 0.96);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
+}
+
+fn build_dirt_trail_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+    let w = 512u32;
+    let h = 512u32;
+    generate_pbr_parallel(images, w, h, 4.8, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+
+        // Subtle compacted wheel/foot ruts along U = 0.25 and 0.75
+        let rut_l = (-((u - 0.28) * 9.0).powi(2)).exp();
+        let rut_r = (-((u - 0.72) * 9.0).powi(2)).exp();
+        let rut = (rut_l + rut_r).clamp(0.0, 1.0);
+
+        let soil_n = domain_warped_fbm(u * 9.0, v * 9.0, 5, 503, 1.3);
+        let grit = fbm(u * 48.0, v * 48.0, 3, 521);
+        let (pebble_f1, _) = worley_cellular(u * 26.0, v * 26.0, 541);
+        let pebble = (1.0 - (pebble_f1 * 2.2).clamp(0.0, 1.0)).powf(2.2);
+
+        let puddle = (rut * 0.65 + (1.0 - soil_n) * 0.35).clamp(0.0, 1.0);
+        let wet = ((puddle - 0.48) * 2.6).clamp(0.0, 1.0);
+        let wet_darken = 1.0 - wet * 0.30;
+
+        let r = to_u8((58.0 + soil_n * 32.0 + grit * 14.0 + pebble * 26.0) * wet_darken);
+        let g = to_u8((46.0 + soil_n * 26.0 + grit * 12.0 + pebble * 22.0) * wet_darken);
+        let b = to_u8((34.0 + soil_n * 18.0 + grit * 8.0 + pebble * 18.0) * wet_darken);
+
+        let height = soil_n * 0.45 + grit * 0.25 + pebble * 0.22 - rut * 0.18;
+        let rough = (0.93 - wet * 0.33).clamp(0.60, 0.95);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
 }
 
 fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 512u32;
+    let h = 512u32;
+    generate_pbr_parallel(images, w, h, 6.5, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let furrow = fbm_tileable(u * 2.5, v * 0.35, 12, 4, 1201);
-            let moss = (fbm_tileable(u, v, 4, 3, 1202) - 0.60).max(0.0) * 2.4;
-            heights[idx] = furrow;
 
-            let b = 34.0 + furrow * 48.0;
-            albedo[idx * 4] = (b * (1.0 - moss * 0.35)).clamp(14.0, 145.0) as u8;
-            albedo[idx * 4 + 1] = (b * 0.86 + moss * 36.0).clamp(14.0, 150.0) as u8;
-            albedo[idx * 4 + 2] = (b * 0.72 * (1.0 - moss * 0.4)).clamp(12.0, 125.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = 0.90;
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 4.8)
+        // Deep vertical bark furrows using domain-warped FBM + anisotropic Worley cells
+        let warp = domain_warped_fbm(u * 12.0, v * 4.0, 4, 601, 1.45);
+        let (_, ridge_edge) = worley_cellular(u * 16.0 + warp * 1.4, v * 3.8, 613);
+        let furrow = (ridge_edge * 2.6).clamp(0.0, 1.0);
+        let micro = fbm(u * 44.0, v * 18.0, 3, 631);
+
+        let moss_noise = domain_warped_fbm(u * 6.5, v * 5.0, 4, 647, 1.1);
+        let moss_mask = ((moss_noise - 0.56) * 2.8 * (0.45 + (1.0 - furrow) * 0.55)).clamp(0.0, 0.72);
+
+        let bark_shade = 0.42 + furrow * 0.46 + micro * 0.16;
+        let bark_r = 56.0 * bark_shade;
+        let bark_g = 46.0 * bark_shade;
+        let bark_b = 38.0 * bark_shade;
+
+        let r = to_u8(bark_r * (1.0 - moss_mask) + 36.0 * moss_mask);
+        let g = to_u8(bark_g * (1.0 - moss_mask) + 54.0 * moss_mask);
+        let b = to_u8(bark_b * (1.0 - moss_mask) + 30.0 * moss_mask);
+
+        let height = furrow * 0.72 + micro * 0.22 + warp * 0.06;
+        let rough = (0.88 + (1.0 - furrow) * 0.08).clamp(0.88, 0.96);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
 }
 
 fn build_foliage_cluster_pbr(
     images: &mut Assets<Image>,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 128u32;
-    let h = 128u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let rough = vec![0.82f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 512u32;
+    let h = 512u32;
+    generate_pbr_parallel(images, w, h, 3.4, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let needles = fbm_tileable(u, v, 16, 3, 1301);
-            heights[idx] = needles;
-            albedo[idx * 4] = (22.0 + needles * 24.0) as u8;
-            albedo[idx * 4 + 1] = (38.0 + needles * 44.0) as u8;
-            albedo[idx * 4 + 2] = (24.0 + needles * 22.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.0)
+        let dx = u - 0.5;
+        let dy = v - 0.5;
+        let radial = (dx * dx + dy * dy).sqrt();
+
+        // Central twig + side branchlets + dense cellular leaf silhouettes
+        let stem = (dx.abs() < 0.022 && v > 0.15)
+            || ((dy - dx.abs() * 0.75 + 0.05).abs() < 0.014 && radial < 0.36);
+
+        let (leaf_f1, _) = worley_cellular(u * 13.0, v * 13.0, 701);
+        let (leaf_f1_fine, _) = worley_cellular(u * 23.0 + 3.1, v * 23.0 + 1.7, 719);
+        let noise = domain_warped_fbm(u * 10.0, v * 10.0, 4, 733, 1.25);
+
+        let canopy_mask = (1.0 - (radial * 2.05).clamp(0.0, 1.0)).powf(0.65);
+        let leaf_density = (1.0 - leaf_f1 * 1.15) * 0.65 + (1.0 - leaf_f1_fine * 1.1) * 0.35;
+        let alpha_val = if stem {
+            1.0
+        } else {
+            ((canopy_mask * (0.45 + leaf_density * 0.85) + (noise - 0.5) * 0.22 - 0.36) * 4.5)
+                .clamp(0.0, 1.0)
+        };
+
+        let alpha = to_u8(alpha_val * 255.0);
+        let rgba = if stem {
+            [52, 42, 32, alpha]
+        } else {
+            // Desaturated moss / dark olive tones (avoid neon green)
+            let tone = 0.62 + noise * 0.44 + leaf_density * 0.18;
+            let r = to_u8(42.0 * tone);
+            let g = to_u8(64.0 * tone);
+            let b = to_u8(32.0 * tone);
+            [r, g, b, alpha]
+        };
+
+        let height = if stem { 0.35 } else { 0.45 + leaf_density * 0.45 };
+        (rgba, height, 0.82, 0.0)
+    })
 }
 
 fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
-    let w = 128u32;
-    let h = 128u32;
+    let w = 256u32;
+    let h = 256u32;
     let mut data = vec![0u8; (w * h * 4) as usize];
-
     for y in 0..h {
-        let v = y as f32 / h as f32;
-        let height_t = 1.0 - v;
         for x in 0..w {
             let u = x as f32 / w as f32;
+            let v = y as f32 / h as f32;
+            let n = fbm(u * 16.0, v * 8.0, 3, 809);
+            let blade_wave = ((u * TAU * 3.0 + v * 2.2).sin() * 0.5 + 0.5).powf(0.7);
+            let alpha = ((1.0 - v) * 0.3 + blade_wave * 0.9 - 0.22 + (n - 0.5) * 0.2)
+                .clamp(0.0, 1.0);
             let idx = ((y * w + x) * 4) as usize;
-
-            let mut alpha = 0u8;
-            let blades = [0.18f32, 0.36, 0.52, 0.68, 0.84];
-            for (bi, &bx) in blades.iter().enumerate() {
-                let sway = (height_t * 2.2 + bi as f32).sin() * 0.04 * height_t;
-                let max_h = 0.72 + (bi as f32 * 0.07) % 0.26;
-                if height_t <= max_h {
-                    let half_w = 0.042 * (1.0 - height_t / max_h).powf(0.65);
-                    if (u - (bx + sway)).abs() <= half_w {
-                        alpha = 255;
-                    }
-                }
-            }
-
-            let shade = 0.45 + height_t * 0.55;
-            data[idx] = (34.0 * shade) as u8;
-            data[idx + 1] = (68.0 * shade + height_t * 18.0) as u8;
-            data[idx + 2] = (30.0 * shade) as u8;
-            data[idx + 3] = alpha;
+            data[idx] = to_u8(38.0 + n * 30.0);
+            data[idx + 1] = to_u8(62.0 + n * 38.0);
+            data[idx + 2] = to_u8(28.0 + n * 22.0);
+            data[idx + 3] = to_u8(alpha * 255.0);
         }
     }
     images.add(create_rgba_image(
@@ -878,102 +999,62 @@ fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
 }
 
 fn build_rock_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 128u32;
-    let h = 128u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let rough = vec![0.88f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 256u32;
+    let h = 256u32;
+    generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let crag = fbm_tileable(u, v, 8, 4, 1401);
-            let moss = (fbm_tileable(u, v, 4, 2, 1402) - 0.5).max(0.0) * 1.8;
-            heights[idx] = crag;
-            let g = 58.0 + crag * 46.0;
-            albedo[idx * 4] = (g * (1.0 - moss * 0.3)) as u8;
-            albedo[idx * 4 + 1] = (g + moss * 34.0).min(170.0) as u8;
-            albedo[idx * 4 + 2] = (g * 0.95 * (1.0 - moss * 0.35)) as u8;
-            albedo[idx * 4 + 3] = 255;
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 3.8)
+        let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 907, 1.35);
+        let (_, crack) = worley_cellular(u * 9.0, v * 9.0, 919);
+        let moss = fbm(u * 6.5, v * 6.5, 3, 937);
+        let moss_mask = ((moss - 0.52) * 2.8).clamp(0.0, 0.72);
+
+        let rock_v = 68.0 + n * 38.0 - (1.0 - (crack * 10.0).clamp(0.0, 1.0)) * 18.0;
+        let r = to_u8(rock_v * (1.0 - moss_mask) + 42.0 * moss_mask);
+        let g = to_u8((rock_v + 2.0) * (1.0 - moss_mask) + 60.0 * moss_mask);
+        let b = to_u8((rock_v + 4.0) * (1.0 - moss_mask) + 34.0 * moss_mask);
+        ([r, g, b, 255], n * 0.75 + crack * 0.25, 0.88 - moss_mask * 0.08, 0.0)
+    })
 }
 
 fn build_fabric_or_skin_pbr(
     images: &mut Assets<Image>,
-    tint: [u8; 3],
-    base_rough: f32,
-    woven: bool,
+    base_rgb: [u8; 3],
+    base_roughness: f32,
+    weave: bool,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 128u32;
-    let h = 128u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    let w = 256u32;
+    let h = 256u32;
+    let seed = (base_rgb[0] as u32).wrapping_add(19);
+    generate_pbr_parallel(images, w, h, 2.0, move |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-            let micro = if woven {
-                ((x % 2) ^ (y % 2)) as f32 * 0.35 + fbm_tileable(u, v, 16, 2, 1501) * 0.65
-            } else {
-                fbm_tileable(u, v, 24, 3, 1502)
-            };
-            heights[idx] = micro;
-            let s = 0.88 + micro * 0.22;
-            for ch in 0..3 {
-                albedo[idx * 4 + ch] = ((tint[ch] as f32) * s).clamp(10.0, 245.0) as u8;
-            }
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = base_rough;
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 1.4)
+        let n = fbm(u * 14.0, v * 14.0, 4, seed);
+        let wv = if weave {
+            ((u * TAU * 32.0).sin() * (v * TAU * 32.0).cos()) * 0.06
+        } else {
+            0.0
+        };
+        let shade = 0.88 + n * 0.22 + wv;
+        let r = to_u8(base_rgb[0] as f32 * shade);
+        let g = to_u8(base_rgb[1] as f32 * shade);
+        let b = to_u8(base_rgb[2] as f32 * shade);
+        ([r, g, b, 255], 0.5 + n * 0.25 + wv, base_roughness, 0.0)
+    })
 }
 
 fn build_skin_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
     let w = 256u32;
     let h = 256u32;
-    let n = (w * h) as usize;
-    let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0f32; n];
-    let mut rough = vec![0.0f32; n];
-    let metal = vec![0.0f32; n];
-
-    for y in 0..h {
+    generate_pbr_parallel(images, w, h, 1.1, |x, y, w, h| {
+        let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let idx = (y * w + x) as usize;
-
-            // Rona kulit sawo matang natural hangat + variasi lembut buku jari & pori frekuensi tinggi
-            let tone_var = fbm_tileable(u, v, 4, 3, 1601);
-            let pores = fbm_tileable(u, v, 48, 2, 1602);
-            let micro_crease = fbm_tileable(u * 2.0, v * 0.8, 24, 2, 1603);
-            let warmth = (tone_var - 0.5) * 0.08;
-            let pore_contrast = (pores - 0.5) * 0.055 + (micro_crease - 0.5) * 0.03;
-
-            heights[idx] = 0.5 + (pores - 0.5) * 0.25 + (micro_crease - 0.5) * 0.15;
-
-            let r = 164.0 * (1.0 + warmth * 1.15 + pore_contrast);
-            let g = 114.0 * (1.0 + warmth * 0.85 + pore_contrast);
-            let b = 82.0 * (1.0 + warmth * 0.65 + pore_contrast);
-
-            albedo[idx * 4] = r.clamp(80.0, 210.0) as u8;
-            albedo[idx * 4 + 1] = g.clamp(55.0, 165.0) as u8;
-            albedo[idx * 4 + 2] = b.clamp(38.0, 130.0) as u8;
-            albedo[idx * 4 + 3] = 255;
-            rough[idx] = (0.96 + (pores - 0.5) * 0.04).clamp(0.92, 1.0);
-        }
-    }
-    pack_pbr_bundle(images, w, h, albedo, heights, rough, metal, 0.9)
+        let pore = fbm(u * 38.0, v * 38.0, 3, 991);
+        let tone = fbm(u * 5.0, v * 5.0, 2, 997);
+        let shade = 0.94 + tone * 0.08 + (pore - 0.5) * 0.04;
+        let r = to_u8(152.0 * shade);
+        let g = to_u8(116.0 * shade);
+        let b = to_u8(90.0 * shade);
+        ([r, g, b, 255], 0.5 + (pore - 0.5) * 0.14, 0.68, 0.0)
+    })
 }
