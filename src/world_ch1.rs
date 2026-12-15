@@ -75,7 +75,7 @@ impl Plugin for WorldCh1Plugin {
         #[cfg(target_os = "android")]
         let shadow_map_size = 2048;
         #[cfg(not(target_os = "android"))]
-        let shadow_map_size = 4096;
+        let shadow_map_size = 2048;
 
         app.insert_resource(DirectionalLightShadowMap {
             size: shadow_map_size,
@@ -622,12 +622,12 @@ fn spawn_world_ch1(
     #[cfg(target_os = "android")]
     let num_cascades = 2;
     #[cfg(not(target_os = "android"))]
-    let num_cascades = 4;
+    let num_cascades = 3;
     let cascade_shadow_config: CascadeShadowConfig = CascadeShadowConfigBuilder {
         num_cascades,
         minimum_distance: 0.1,
-        first_cascade_far_bound: 10.0,
-        maximum_distance: 85.0,
+        first_cascade_far_bound: 9.0,
+        maximum_distance: 65.0,
         overlap_proportion: 0.25,
     }
     .into();

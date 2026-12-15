@@ -5,7 +5,7 @@ use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
-use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight};
+use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, ShadowFilteringMethod};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::picking::Pickable;
 use bevy::post_process::bloom::Bloom;
@@ -834,6 +834,7 @@ pub fn main() {
         .add_systems(
             Startup,
             (
+                configure_cluster_settings,
                 setup_loading_screen,
                 setup_pause_overlay,
                 #[cfg(target_os = "android")]
@@ -862,6 +863,14 @@ pub fn main() {
                 .chain(),
         )
         .run();
+}
+
+fn configure_cluster_settings(
+    cluster_settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>,
+) {
+    if let Some(mut settings) = cluster_settings {
+        settings.gpu_clustering = None;
+    }
 }
 
 fn setup_loading_screen(mut commands: Commands) {
@@ -1066,6 +1075,10 @@ fn spawn_main_menu_ui_and_camera(
         Msaa::Off,
         #[cfg(not(target_os = "android"))]
         Msaa::Sample4,
+        #[cfg(target_os = "android")]
+        ShadowFilteringMethod::Hardware2x2,
+        #[cfg(not(target_os = "android"))]
+        ShadowFilteringMethod::Gaussian,
         Exposure {
             ev100: settings.brightness.ev100(),
         },

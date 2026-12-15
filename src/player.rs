@@ -31,7 +31,7 @@ use bevy::ui_widgets::Button;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::EnvironmentMapLight;
+use bevy::light::{EnvironmentMapLight, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 #[cfg(not(target_os = "android"))]
@@ -894,6 +894,10 @@ fn spawn_bima_player(
                     Msaa::Off,
                     #[cfg(not(target_os = "android"))]
                     Msaa::Sample4,
+                    #[cfg(target_os = "android")]
+                    ShadowFilteringMethod::Hardware2x2,
+                    #[cfg(not(target_os = "android"))]
+                    ShadowFilteringMethod::Gaussian,
                     Exposure {
                         ev100: settings.brightness.ev100(),
                     },

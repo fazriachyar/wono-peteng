@@ -59,31 +59,120 @@ pub struct GameMaterials {
     pub folder_dull_gray: Handle<StandardMaterial>,
 }
 
+enum GeneratedTex {
+    Pbr(Image, Image, Image),
+    Single(Image),
+}
+
 impl FromWorld for GameMaterials {
     fn from_world(world: &mut World) -> Self {
-        let mut images = world.resource_mut::<Assets<Image>>();
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
 
-        let plaster = build_plaster_pbr(&mut images, false);
-        let wainscot = build_plaster_pbr(&mut images, true);
-        let ceramic = build_ceramic_tile_pbr(&mut images);
-        let stone = build_stone_pbr(&mut images);
-        let wood = build_wood_pbr(&mut images, [86, 65, 48], [52, 39, 30], 0.92);
-        let dark_wood = build_wood_pbr(&mut images, [56, 43, 34], [34, 26, 20], 0.94);
-        let brass = build_metal_pbr(&mut images, [176, 142, 78], 0.28, 0.90);
-        let iron = build_metal_pbr(&mut images, [48, 52, 58], 0.54, 0.78);
-        let genset = build_metal_pbr(&mut images, [132, 46, 36], 0.46, 0.58);
-        let soil = build_forest_soil_pbr(&mut images);
-        let trail = build_dirt_trail_pbr(&mut images);
-        let bark = build_bark_pbr(&mut images);
-        let grass_tex = build_grass_blade_rgba(&mut images);
-        let grass_fiber_texture = build_grass_fiber_rgba(&mut images);
-        let rock = build_rock_pbr(&mut images);
-        let skin = build_skin_pbr(&mut images);
-        let uniform = build_fabric_or_skin_pbr(&mut images, [70, 74, 54], 0.94, true);
-        let trousers = build_fabric_or_skin_pbr(&mut images, [34, 40, 32], 0.88, true);
-        let flashlight = build_metal_pbr(&mut images, [28, 30, 34], 0.36, 0.86);
-        let fabric = build_fabric_or_skin_pbr(&mut images, [108, 102, 92], 0.90, true);
-        let paper = build_fabric_or_skin_pbr(&mut images, [184, 172, 144], 0.85, false);
+        // Schedule heavy 512x512 textures first (LPT) across worker threads in one scope.
+        let job_order: [usize; 21] = [
+            0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets
+            2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, // 256x256 PBR sets
+            12, 13, // grass alpha & fiber
+        ];
+        let next_idx = AtomicUsize::new(0);
+        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(21));
+        let worker_count = std::thread::available_parallelism()
+            .map_or(4, |c| c.get())
+            .clamp(2, 8)
+            .min(job_order.len());
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    loop {
+                        let slot = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if slot >= job_order.len() {
+                            break;
+                        }
+                        let id = job_order[slot];
+                        let tex = match id {
+                            0 => build_plaster_pbr(false),
+                            1 => build_plaster_pbr(true),
+                            2 => build_ceramic_tile_pbr(),
+                            3 => build_stone_pbr(),
+                            4 => build_wood_pbr([86, 65, 48], [52, 39, 30], 0.92),
+                            5 => build_wood_pbr([56, 43, 34], [34, 26, 20], 0.94),
+                            6 => build_metal_pbr([176, 142, 78], 0.28, 0.90),
+                            7 => build_metal_pbr([48, 52, 58], 0.54, 0.78),
+                            8 => build_metal_pbr([132, 46, 36], 0.46, 0.58),
+                            9 => build_forest_soil_pbr(),
+                            10 => build_dirt_trail_pbr(),
+                            11 => build_bark_pbr(),
+                            12 => GeneratedTex::Single(build_grass_blade_rgba()),
+                            13 => GeneratedTex::Single(build_grass_fiber_rgba()),
+                            14 => build_rock_pbr(),
+                            15 => build_skin_pbr(),
+                            16 => build_fabric_or_skin_pbr([70, 74, 54], 0.94, true),
+                            17 => build_fabric_or_skin_pbr([34, 40, 32], 0.88, true),
+                            18 => build_metal_pbr([28, 30, 34], 0.36, 0.86),
+                            19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true),
+                            _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false),
+                        };
+                        if let Ok(mut guard) = results.lock() {
+                            guard.push((id, tex));
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let mut pbr_handles: [Option<(Handle<Image>, Handle<Image>, Handle<Image>)>; 21] =
+            std::array::from_fn(|_| None);
+        let mut grass_tex_opt: Option<Handle<Image>> = None;
+        let mut grass_fiber_opt: Option<Handle<Image>> = None;
+
+        if let Ok(mut list) = results.into_inner() {
+            for (id, tex) in list.drain(..) {
+                match tex {
+                    GeneratedTex::Pbr(a, n, mr) => {
+                        pbr_handles[id] = Some((images.add(a), images.add(n), images.add(mr)));
+                    }
+                    GeneratedTex::Single(img) => {
+                        let h = images.add(img);
+                        if id == 12 {
+                            grass_tex_opt = Some(h);
+                        } else if id == 13 {
+                            grass_fiber_opt = Some(h);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut take_pbr = |id: usize| -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+            pbr_handles[id]
+                .take()
+                .unwrap_or_else(|| (Handle::default(), Handle::default(), Handle::default()))
+        };
+
+        let plaster = take_pbr(0);
+        let wainscot = take_pbr(1);
+        let ceramic = take_pbr(2);
+        let stone = take_pbr(3);
+        let wood = take_pbr(4);
+        let dark_wood = take_pbr(5);
+        let brass = take_pbr(6);
+        let iron = take_pbr(7);
+        let genset = take_pbr(8);
+        let soil = take_pbr(9);
+        let trail = take_pbr(10);
+        let bark = take_pbr(11);
+        let grass_tex = grass_tex_opt.unwrap_or_default();
+        let grass_fiber_texture = grass_fiber_opt.unwrap_or_default();
+        let rock = take_pbr(14);
+        let skin = take_pbr(15);
+        let uniform = take_pbr(16);
+        let trousers = take_pbr(17);
+        let flashlight = take_pbr(18);
+        let fabric = take_pbr(19);
+        let paper = take_pbr(20);
 
         let initial_phone_img = create_rgba_image(
             256,
@@ -219,6 +308,9 @@ impl FromWorld for GameMaterials {
             grass_foliage: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.70, 0.74, 0.62),
                 base_color_texture: Some(grass_tex),
+                #[cfg(not(target_os = "android"))]
+                alpha_mode: AlphaMode::AlphaToCoverage,
+                #[cfg(target_os = "android")]
                 alpha_mode: AlphaMode::Mask(0.45),
                 double_sided: true,
                 cull_mode: None,
@@ -371,7 +463,7 @@ fn apply_external_textures(
                         mag_filter: ImageFilterMode::Linear,
                         min_filter: ImageFilterMode::Linear,
                         mipmap_filter: ImageFilterMode::Linear,
-                        anisotropy_clamp: 4,
+                        anisotropy_clamp: 16,
                         ..Default::default()
                     });
                 }
@@ -579,156 +671,119 @@ fn create_rgba_image_with_usage(
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: mode,
         address_mode_v: mode,
-        mipmap_filter: ImageFilterMode::Nearest,
-        anisotropy_clamp: 1,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
         ..ImageSamplerDescriptor::linear()
     });
     img
 }
 
-/// 3x3 Sobel Tangent-Space Normal Generator parallelized across CPU threads.
-fn sobel_normal_map_parallel(heights: &[f32], w: u32, h: u32, strength: f32) -> Vec<u8> {
-    let total = (w * h * 4) as usize;
-    let mut out = vec![0u8; total];
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .clamp(2, 8);
-    let rows_per_band = ((h as usize) + threads - 1) / threads;
-    let row_bytes = (w * 4) as usize;
+/// Cache-friendly row-major 3x3 Sobel Tangent-Space Normal Generator.
+fn sobel_normal_map(heights: &[f32], w: u32, h: u32, strength: f32) -> Vec<u8> {
+    let w_usize = w as usize;
+    let h_usize = h as usize;
+    let mut out = vec![0u8; w_usize * h_usize * 4];
+    let scale = strength * 0.25;
 
-    std::thread::scope(|scope| {
-        for (band_idx, band) in out.chunks_mut(rows_per_band * row_bytes).enumerate() {
-            let y_start = (band_idx * rows_per_band) as u32;
-            let y_count = (band.len() / row_bytes) as u32;
-            scope.spawn(move || {
-                let sample = |sx: u32, sy: u32| -> f32 {
-                    heights[(sy * w + sx) as usize]
-                };
-                for dy_local in 0..y_count {
-                    let y = y_start + dy_local;
-                    let ym = (y + h - 1) % h;
-                    let yp = (y + 1) % h;
-                    for x in 0..w {
-                        let xm = (x + w - 1) % w;
-                        let xp = (x + 1) % w;
+    for y in 0..h_usize {
+        let ym = if y == 0 { h_usize - 1 } else { y - 1 };
+        let yp = if y + 1 == h_usize { 0 } else { y + 1 };
+        let row_m = ym * w_usize;
+        let row_0 = y * w_usize;
+        let row_p = yp * w_usize;
 
-                        let tl = sample(xm, ym);
-                        let tc = sample(x, ym);
-                        let tr = sample(xp, ym);
-                        let ml = sample(xm, y);
-                        let mr = sample(xp, y);
-                        let bl = sample(xm, yp);
-                        let bc = sample(x, yp);
-                        let br = sample(xp, yp);
+        for x in 0..w_usize {
+            let xm = if x == 0 { w_usize - 1 } else { x - 1 };
+            let xp = if x + 1 == w_usize { 0 } else { x + 1 };
 
-                        let gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
-                        let gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
+            let tl = heights[row_m + xm];
+            let tc = heights[row_m + x];
+            let tr = heights[row_m + xp];
+            let ml = heights[row_0 + xm];
+            let mr = heights[row_0 + xp];
+            let bl = heights[row_p + xm];
+            let bc = heights[row_p + x];
+            let br = heights[row_p + xp];
 
-                        let dx = -gx * strength * 0.25;
-                        let dy = -gy * strength * 0.25;
-                        let dz = 1.0_f32;
-                        let len = (dx * dx + dy * dy + dz * dz).sqrt();
+            let gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+            let gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
 
-                        let idx = (dy_local as usize * w as usize + x as usize) * 4;
-                        band[idx] = to_u8(((dx / len) * 0.5 + 0.5) * 255.0);
-                        band[idx + 1] = to_u8(((dy / len) * 0.5 + 0.5) * 255.0);
-                        band[idx + 2] = to_u8(((dz / len) * 0.5 + 0.5) * 255.0);
-                        band[idx + 3] = 255;
-                    }
-                }
-            });
+            let dx = -gx * scale;
+            let dy = -gy * scale;
+            let dz = 1.0_f32;
+            let inv_len = 1.0_f32 / (dx * dx + dy * dy + dz * dz).sqrt();
+
+            let idx = (row_0 + x) * 4;
+            out[idx] = to_u8(((dx * inv_len) * 0.5 + 0.5) * 255.0);
+            out[idx + 1] = to_u8(((dy * inv_len) * 0.5 + 0.5) * 255.0);
+            out[idx + 2] = to_u8(((dz * inv_len) * 0.5 + 0.5) * 255.0);
+            out[idx + 3] = 255;
         }
-    });
+    }
 
     out
 }
 
-fn generate_pbr_parallel<F>(
-    images: &mut Assets<Image>,
-    w: u32,
-    h: u32,
-    normal_strength: f32,
-    pixel_fn: F,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>)
+fn generate_pbr_raw<F>(w: u32, h: u32, normal_strength: f32, pixel_fn: F) -> GeneratedTex
 where
-    F: Fn(u32, u32, u32, u32) -> ([u8; 4], f32, f32, f32) + Sync,
+    F: Fn(u32, u32, u32, u32) -> ([u8; 4], f32, f32, f32),
 {
     let n = (w * h) as usize;
     let mut albedo = vec![0u8; n * 4];
     let mut heights = vec![0.0_f32; n];
     let mut mr_bytes = vec![0u8; n * 4];
-
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |c| c.get())
-        .clamp(2, 8);
-    let rows_per_band = ((h as usize) + threads - 1) / threads;
     let w_usize = w as usize;
 
-    std::thread::scope(|scope| {
-        let a_chunks = albedo.chunks_mut(rows_per_band * w_usize * 4);
-        let h_chunks = heights.chunks_mut(rows_per_band * w_usize);
-        let mr_chunks = mr_bytes.chunks_mut(rows_per_band * w_usize * 4);
-
-        for (band_idx, ((a_band, h_band), mr_band)) in
-            a_chunks.zip(h_chunks).zip(mr_chunks).enumerate()
-        {
-            let y_start = (band_idx * rows_per_band) as u32;
-            let y_count = (h_band.len() / w_usize) as u32;
-            let fn_ref = &pixel_fn;
-            scope.spawn(move || {
-                for dy in 0..y_count {
-                    let y = y_start + dy;
-                    for x in 0..w {
-                        let (rgba, height, rough, metal) = fn_ref(x, y, w, h);
-                        let p = dy as usize * w_usize + x as usize;
-                        let p4 = p * 4;
-                        a_band[p4..p4 + 4].copy_from_slice(&rgba);
-                        h_band[p] = height;
-                        mr_band[p4] = 255;
-                        mr_band[p4 + 1] = to_u8(rough.clamp(0.04, 1.0) * 255.0);
-                        mr_band[p4 + 2] = to_u8(metal.clamp(0.0, 1.0) * 255.0);
-                        mr_band[p4 + 3] = 255;
-                    }
-                }
-            });
+    for y in 0..h {
+        let row = y as usize * w_usize;
+        for x in 0..w {
+            let (rgba, height, rough, metal) = pixel_fn(x, y, w, h);
+            let p = row + x as usize;
+            let p4 = p * 4;
+            albedo[p4..p4 + 4].copy_from_slice(&rgba);
+            heights[p] = height;
+            mr_bytes[p4] = 255;
+            mr_bytes[p4 + 1] = to_u8(rough.clamp(0.04, 1.0) * 255.0);
+            mr_bytes[p4 + 2] = to_u8(metal.clamp(0.0, 1.0) * 255.0);
+            mr_bytes[p4 + 3] = 255;
         }
-    });
+    }
 
-    let normal_bytes = sobel_normal_map_parallel(&heights, w, h, normal_strength);
-    let a_h = images.add(create_rgba_image_with_usage(
-        w,
-        h,
-        albedo,
-        TextureFormat::Rgba8UnormSrgb,
-        true,
-        RenderAssetUsages::RENDER_WORLD,
-    ));
-    let n_h = images.add(create_rgba_image_with_usage(
-        w,
-        h,
-        normal_bytes,
-        TextureFormat::Rgba8Unorm,
-        true,
-        RenderAssetUsages::RENDER_WORLD,
-    ));
-    let mr_h = images.add(create_rgba_image_with_usage(
-        w,
-        h,
-        mr_bytes,
-        TextureFormat::Rgba8Unorm,
-        true,
-        RenderAssetUsages::RENDER_WORLD,
-    ));
-    (a_h, n_h, mr_h)
+    let normal_bytes = sobel_normal_map(&heights, w, h, normal_strength);
+    drop(heights);
+
+    GeneratedTex::Pbr(
+        create_rgba_image_with_usage(
+            w,
+            h,
+            albedo,
+            TextureFormat::Rgba8UnormSrgb,
+            true,
+            RenderAssetUsages::RENDER_WORLD,
+        ),
+        create_rgba_image_with_usage(
+            w,
+            h,
+            normal_bytes,
+            TextureFormat::Rgba8Unorm,
+            true,
+            RenderAssetUsages::RENDER_WORLD,
+        ),
+        create_rgba_image_with_usage(
+            w,
+            h,
+            mr_bytes,
+            TextureFormat::Rgba8Unorm,
+            true,
+            RenderAssetUsages::RENDER_WORLD,
+        ),
+    )
 }
 
-fn build_plaster_pbr(
-    images: &mut Assets<Image>,
-    wainscot_dark: bool,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_plaster_pbr(wainscot_dark: bool) -> GeneratedTex {
     let w = pbr_tex_size(512);
     let h = w;
-    generate_pbr_parallel(images, w, h, 3.8, |x, y, w, h| {
+    generate_pbr_raw(w, h, 3.8, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let coarse = domain_warped_fbm(u * 7.5, v * 7.5, 4, 11, 1.35);
@@ -759,10 +814,10 @@ fn build_plaster_pbr(
     })
 }
 
-fn build_ceramic_tile_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_ceramic_tile_pbr() -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
-    generate_pbr_parallel(images, w, h, 3.6, |x, y, w, h| {
+    generate_pbr_raw(w, h, 3.6, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let tx = (u * 4.0).fract();
@@ -787,10 +842,10 @@ fn build_ceramic_tile_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<
     })
 }
 
-fn build_stone_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_stone_pbr() -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
-    generate_pbr_parallel(images, w, h, 4.4, |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.4, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 131, 1.2);
@@ -812,15 +867,14 @@ fn build_stone_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>,
 }
 
 fn build_wood_pbr(
-    images: &mut Assets<Image>,
     base_rgb: [u8; 3],
     dark_rgb: [u8; 3],
     base_roughness: f32,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+) -> GeneratedTex {
     let w = pbr_tex_size(512);
     let h = w;
     let seed_base = (base_rgb[0] as u32).wrapping_mul(31).wrapping_add(base_rgb[1] as u32);
-    generate_pbr_parallel(images, w, h, 4.2, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.2, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -873,15 +927,14 @@ fn build_wood_pbr(
 }
 
 fn build_metal_pbr(
-    images: &mut Assets<Image>,
     base_rgb: [u8; 3],
     base_roughness: f32,
     metallic_val: f32,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+) -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
     let seed = (base_rgb[0] as u32).wrapping_mul(17);
-    generate_pbr_parallel(images, w, h, 2.2, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 2.2, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let brush = fbm(u * 52.0, v * 6.0, 3, seed + 5);
@@ -900,10 +953,10 @@ fn build_metal_pbr(
     })
 }
 
-fn build_forest_soil_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_forest_soil_pbr() -> GeneratedTex {
     let w = pbr_tex_size(512);
     let h = w;
-    generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
+    generate_pbr_raw(w, h, 5.2, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let macro_n = domain_warped_fbm(u * 7.0, v * 7.0, 5, 401, 1.5);
@@ -931,10 +984,10 @@ fn build_forest_soil_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<I
     })
 }
 
-fn build_dirt_trail_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_dirt_trail_pbr() -> GeneratedTex {
     let w = pbr_tex_size(512);
     let h = w;
-    generate_pbr_parallel(images, w, h, 4.8, |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.8, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -962,10 +1015,10 @@ fn build_dirt_trail_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Im
     })
 }
 
-fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_bark_pbr() -> GeneratedTex {
     let w = pbr_tex_size(512);
     let h = w;
-    generate_pbr_parallel(images, w, h, 6.5, |x, y, w, h| {
+    generate_pbr_raw(w, h, 6.5, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -993,7 +1046,7 @@ fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, 
     })
 }
 
-fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
+fn build_grass_blade_rgba() -> Image {
     let w = pbr_tex_size(256);
     let h = w;
     let mut data = vec![0u8; (w * h * 4) as usize];
@@ -1012,18 +1065,18 @@ fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
             data[idx + 3] = to_u8(alpha * 255.0);
         }
     }
-    images.add(create_rgba_image_with_usage(
+    create_rgba_image_with_usage(
         w,
         h,
         data,
         TextureFormat::Rgba8UnormSrgb,
         false,
         RenderAssetUsages::RENDER_WORLD,
-    ))
+    )
 }
 
 /// Longitudinal opaque grass-blade fiber texture (veins + tip sheen) for tapered 3D grass meshes.
-fn build_grass_fiber_rgba(images: &mut Assets<Image>) -> Handle<Image> {
+fn build_grass_fiber_rgba() -> Image {
     let w = pbr_tex_size(64);
     let h = pbr_tex_size(128);
     let mut data = vec![0u8; (w * h * 4) as usize];
@@ -1042,20 +1095,20 @@ fn build_grass_fiber_rgba(images: &mut Assets<Image>) -> Handle<Image> {
             data[idx + 3] = 255;
         }
     }
-    images.add(create_rgba_image_with_usage(
+    create_rgba_image_with_usage(
         w,
         h,
         data,
         TextureFormat::Rgba8UnormSrgb,
         false,
         RenderAssetUsages::RENDER_WORLD,
-    ))
+    )
 }
 
-fn build_rock_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_rock_pbr() -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
-    generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
+    generate_pbr_raw(w, h, 5.2, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 907, 1.35);
@@ -1072,15 +1125,14 @@ fn build_rock_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, 
 }
 
 fn build_fabric_or_skin_pbr(
-    images: &mut Assets<Image>,
     base_rgb: [u8; 3],
     base_roughness: f32,
     weave: bool,
-) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+) -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
     let seed = (base_rgb[0] as u32).wrapping_add(19);
-    generate_pbr_parallel(images, w, h, 2.0, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 2.0, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = fbm(u * 14.0, v * 14.0, 4, seed);
@@ -1097,10 +1149,10 @@ fn build_fabric_or_skin_pbr(
     })
 }
 
-fn build_skin_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+fn build_skin_pbr() -> GeneratedTex {
     let w = pbr_tex_size(256);
     let h = w;
-    generate_pbr_parallel(images, w, h, 1.1, |x, y, w, h| {
+    generate_pbr_raw(w, h, 1.1, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let pore = fbm(u * 38.0, v * 38.0, 3, 991);

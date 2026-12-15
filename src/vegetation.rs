@@ -2,7 +2,6 @@ use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::VisibilityRange;
 use bevy::light::NotShadowCaster;
 use bevy::math::Vec3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -19,7 +18,7 @@ use bevy_flora::{
 };
 
 use crate::meshes::terrain_height_at;
-use crate::player::PlayerRoot;
+use crate::player::{PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{Tree, WallCollider};
 use crate::{GamePhase, GameplayVegetationState};
@@ -27,13 +26,13 @@ use crate::{GamePhase, GameplayVegetationState};
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
 pub const FOREST_RADIUS_METERS: f32 = 75.0;
 #[cfg(target_os = "android")]
-pub const GRASS_SHOW_RADIUS: f32 = 23.0;
+pub const GRASS_SHOW_RADIUS: f32 = 18.0;
 #[cfg(not(target_os = "android"))]
-pub const GRASS_SHOW_RADIUS: f32 = 34.0;
+pub const GRASS_SHOW_RADIUS: f32 = 24.0;
 #[cfg(target_os = "android")]
-pub const GRASS_HIDE_RADIUS: f32 = 26.0;
+pub const GRASS_HIDE_RADIUS: f32 = 21.0;
 #[cfg(not(target_os = "android"))]
-pub const GRASS_HIDE_RADIUS: f32 = 38.0;
+pub const GRASS_HIDE_RADIUS: f32 = 27.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
 pub struct GrassWindExtension {}
@@ -82,6 +81,13 @@ pub struct ForestFloraEntity;
 pub struct VegetationChunk {
     pub center: Vec2,
     pub is_grass: bool,
+}
+
+#[derive(Component)]
+pub struct FloraCullable {
+    pub center: Vec2,
+    pub max_dist_sq: f32,
+    pub is_tall_tree: bool,
 }
 
 struct PreparedGrassMeshData {
@@ -429,18 +435,18 @@ fn bridson_poisson_region(
 /// Uses flat i32 sentinel grid and SplitMix64 FastRng for maximum throughput.
 fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<(f32, f32)> {
     let min_dist = if cfg!(target_os = "android") {
-        0.19_f32
+        0.22_f32
     } else {
-        0.145_f32
+        0.185_f32
     };
     let min_dist_sq = min_dist * min_dist;
     let cell_size = min_dist / std::f32::consts::SQRT_2;
     let grid_dim = (CHUNK_SIZE_METERS / cell_size).ceil() as usize + 1;
     let mut grid: Vec<i32> = vec![-1; grid_dim * grid_dim];
     let max_samples = if cfg!(target_os = "android") {
-        850_usize
+        650_usize
     } else {
-        1_500_usize
+        950_usize
     };
     let mut samples: Vec<(f32, f32)> = Vec::with_capacity(max_samples);
     let mut active: Vec<usize> = Vec::with_capacity(256);
@@ -556,12 +562,8 @@ fn build_grass_chunk_mesh(
         return None;
     }
 
-    let blades_per_clump = if cfg!(target_os = "android") {
-        2_usize
-    } else {
-        3_usize
-    };
-    let two_segment = cfg!(target_os = "android");
+    let blades_per_clump = 2_usize;
+    let two_segment = true;
     let verts_per_blade = if two_segment { 5_usize } else { 7_usize };
     let tris_per_blade = if two_segment { 9_usize } else { 15_usize };
 
@@ -592,7 +594,7 @@ fn build_grass_chunk_mesh(
             let right_z = dir_x;
 
             let blade_h = rng.range_f32(0.28, 0.72);
-            let blade_w = rng.range_f32(0.032, 0.060);
+            let blade_w = rng.range_f32(0.042, 0.072);
             let bend = rng.range_f32(0.06, 0.22);
             let dry_tint = rng.next_f32();
             let lush_tint = rng.next_f32();
@@ -754,9 +756,9 @@ fn tall_tree_lod_settings() -> LodSettings {
     };
     #[cfg(not(target_os = "android"))]
     let distances = LodDistances {
-        lod1: 18.0,
-        lod2: 36.0,
-        impostor: 58.0,
+        lod1: 8.0,
+        lod2: 16.0,
+        impostor: 24.0,
     };
     LodSettings {
         distances,
@@ -980,7 +982,6 @@ fn spawn_forest_vegetation(
         .map(|tf| Vec2::new(tf.translation.x, tf.translation.z))
         .unwrap_or(Vec2::new(0.0, 74.0));
     let hide_sq = GRASS_HIDE_RADIUS * GRASS_HIDE_RADIUS;
-    let vis_range = VisibilityRange::abrupt(0.0, GRASS_HIDE_RADIUS);
 
     for chunk in &preload.prepared_grass {
         let vis = if chunk.center.distance_squared(player_xz) <= hide_sq {
@@ -993,7 +994,6 @@ fn spawn_forest_vegetation(
             MeshMaterial3d(grass_mat.0.clone()),
             NotShadowCaster,
             chunk.aabb,
-            vis_range.clone(),
             Transform::from_xyz(chunk.center.x, 0.0, chunk.center.y),
             vis,
             VegetationChunk {
@@ -1072,9 +1072,9 @@ pub fn spawn_forest_flora_on_enter(
 
     // 1. Dense tall canopy forest via Bridson's Poisson Disk Sampling + GPU-instanced TreePool
     let tree_spacing = if cfg!(target_os = "android") {
-        3.8_f32
+        4.2_f32
     } else {
-        3.1_f32
+        3.6_f32
     };
     let tree_candidates =
         bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, 1_800);
@@ -1105,7 +1105,7 @@ pub fn spawn_forest_flora_on_enter(
         let scale_y = (target_height / 8.8_f32).clamp(0.62, 1.52);
         let scale_xz = scale_y * tree_rng.range_f32(0.85, 1.18);
 
-        commands.spawn((
+        let mut tree_cmd = commands.spawn((
             PooledTree {
                 pool,
                 variant: idx as u32,
@@ -1121,13 +1121,22 @@ pub fn spawn_forest_flora_on_enter(
             },
             ForestFloraEntity,
         ));
+        let tree_max_dist = if cfg!(target_os = "android") { 48.0_f32 } else { 62.0_f32 };
+        tree_cmd.insert(FloraCullable {
+            center: pos,
+            max_dist_sq: tree_max_dist * tree_max_dist,
+            is_tall_tree: true,
+        });
+        if pos.length_squared() > 28.0 * 28.0 {
+            tree_cmd.insert(NotShadowCaster);
+        }
     }
 
     // 2. Dense understory shrubs & forest ferns around trees and clearings (instanced, no shadow cost)
     let understory_limit = if cfg!(target_os = "android") {
-        280_usize
+        220_usize
     } else {
-        720_usize
+        420_usize
     };
     let mut understory_count = 0_usize;
     for (t_idx, tree_pos) in placed_trees.iter().enumerate() {
@@ -1181,6 +1190,11 @@ pub fn spawn_forest_flora_on_enter(
                     .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
                     .with_scale(Vec3::new(s_xz, s_y, s_xz)),
                 Visibility::Inherited,
+                FloraCullable {
+                    center: Vec2::new(bx, bz),
+                    max_dist_sq: 38.0 * 38.0,
+                    is_tall_tree: false,
+                },
                 ForestFloraEntity,
             ));
             understory_count += 1;
@@ -1218,35 +1232,56 @@ pub fn spawn_forest_flora_on_enter(
                     .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
                     .with_scale(Vec3::new(s_xz, s_y, s_xz)),
                 Visibility::Inherited,
+                FloraCullable {
+                    center: Vec2::new(x, z),
+                    max_dist_sq: 38.0 * 38.0,
+                    is_tall_tree: false,
+                },
                 ForestFloraEntity,
             ));
         }
     }
 }
 
-/// Zero-allocation distance-squared hysteresis culling for grass chunks.
-/// Skips iteration completely unless the player has moved >= 0.75m since the last check.
+/// Distance-squared + camera view-cone culling for grass chunks and understory flora.
+/// Only renders vegetation in front of the player's camera (plus a 7m safety bubble around the player).
 fn update_vegetation_chunk_lod(
     phase: Res<GamePhase>,
     player_q: Query<&Transform, With<PlayerRoot>>,
-    mut last_player_xz: Local<Option<Vec2>>,
-    mut chunks_q: Query<(&VegetationChunk, &mut Visibility)>,
+    cam_q: Query<&GlobalTransform, With<PlayerCamera>>,
+    mut last_state: Local<Option<(Vec2, Vec2)>>,
+    mut chunks_q: Query<(&VegetationChunk, &mut Visibility), Without<FloraCullable>>,
+    mut flora_q: Query<(&FloraCullable, &mut Visibility), Without<VegetationChunk>>,
 ) {
     if !phase.is_in_gameplay() {
-        *last_player_xz = None;
+        *last_state = None;
         return;
     }
     let Ok(player_tf) = player_q.single() else {
         return;
     };
     let player_xz = Vec2::new(player_tf.translation.x, player_tf.translation.z);
-    if let Some(prev) = *last_player_xz {
-        if player_xz.distance_squared(prev) < 0.5625 {
+    let cam_fwd_xz = cam_q
+        .single()
+        .map(|gt| {
+            let f = gt.forward();
+            Vec2::new(f.x, f.z).normalize_or_zero()
+        })
+        .unwrap_or_else(|_| {
+            let f = player_tf.forward();
+            Vec2::new(f.x, f.z).normalize_or_zero()
+        });
+
+    if let Some((prev_pos, prev_fwd)) = *last_state {
+        let moved_sq = player_xz.distance_squared(prev_pos);
+        let turned = prev_fwd.dot(cam_fwd_xz) < 0.996;
+        if moved_sq < 0.25 && !turned {
             return;
         }
     }
-    *last_player_xz = Some(player_xz);
+    *last_state = Some((player_xz, cam_fwd_xz));
 
+    let near_bubble_sq = 7.5_f32 * 7.5_f32;
     let show_sq = GRASS_SHOW_RADIUS * GRASS_SHOW_RADIUS;
     let hide_sq = GRASS_HIDE_RADIUS * GRASS_HIDE_RADIUS;
 
@@ -1254,11 +1289,38 @@ fn update_vegetation_chunk_lod(
         if !chunk.is_grass {
             continue;
         }
-        let dist_sq = chunk.center.distance_squared(player_xz);
-        if dist_sq <= show_sq && *vis != Visibility::Inherited {
-            *vis = Visibility::Inherited;
-        } else if dist_sq > hide_sq && *vis != Visibility::Hidden {
+        let offset = chunk.center - player_xz;
+        let dist_sq = offset.length_squared();
+        let in_cone = dist_sq <= near_bubble_sq
+            || cam_fwd_xz == Vec2::ZERO
+            || offset.normalize_or_zero().dot(cam_fwd_xz) >= -0.22;
+
+        if in_cone && dist_sq <= show_sq {
+            if *vis != Visibility::Inherited {
+                *vis = Visibility::Inherited;
+            }
+        } else if (!in_cone || dist_sq > hide_sq) && *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
+        }
+    }
+
+    let tall_bubble_sq = 22.0_f32 * 22.0_f32;
+    for (flora, mut vis) in &mut flora_q {
+        let offset = flora.center - player_xz;
+        let dist_sq = offset.length_squared();
+        let bubble = if flora.is_tall_tree { tall_bubble_sq } else { near_bubble_sq };
+        let cone_dot = if flora.is_tall_tree { -0.35 } else { -0.25 };
+        let visible = dist_sq <= flora.max_dist_sq
+            && (dist_sq <= bubble
+                || cam_fwd_xz == Vec2::ZERO
+                || offset.normalize_or_zero().dot(cam_fwd_xz) >= cone_dot);
+        let target = if visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target {
+            *vis = target;
         }
     }
 }
