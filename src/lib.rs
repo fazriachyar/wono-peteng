@@ -1062,7 +1062,10 @@ fn spawn_main_menu_ui_and_camera(
                 ..default()
             },
         },
+        #[cfg(target_os = "android")]
         Msaa::Off,
+        #[cfg(not(target_os = "android"))]
+        Msaa::Sample4,
         Exposure {
             ev100: settings.brightness.ev100(),
         },
@@ -1981,6 +1984,9 @@ fn handle_pause_interactions(
         ),
         (With<Button>, Without<PauseAction>),
     >,
+    player_root_q: Query<Entity, With<player::PlayerRoot>>,
+    menu_root_q: Query<Entity, (With<MainMenuRoot>, Without<MainMenuPanel>)>,
+    menu_camera_q: Query<Entity, With<MainMenuCamera>>,
 ) {
     if *phase == GamePhase::MainMenu || !paused.0 {
         return;
@@ -2023,6 +2029,15 @@ fn handle_pause_interactions(
                         *pause_page = PausePage::Menu;
                     }
                     PauseAction::ReturnToMainMenu => {
+                        for player_entity in &player_root_q {
+                            commands.entity(player_entity).despawn();
+                        }
+                        for root in &menu_root_q {
+                            commands.entity(root).despawn();
+                        }
+                        for cam in &menu_camera_q {
+                            commands.entity(cam).despawn();
+                        }
                         paused.0 = false;
                         *pause_page = PausePage::Menu;
                         phone.is_open = false;
@@ -2254,34 +2269,9 @@ fn sync_android_immersive_fullscreen(mut focus_events: MessageReader<WindowFocus
 
 fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
-    phase: Option<Res<GamePhase>>,
-    cycle: Option<Res<DayNightCycle>>,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    mut clear_color: ResMut<ClearColor>,
     mut camera_q: Query<&mut Exposure, Or<(With<player::PlayerCamera>, With<MainMenuCamera>)>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
-    if in_main_menu {
-        ambient.brightness = settings.brightness.ambient_brightness() * 2.5;
-        ambient.color = Color::srgb(0.68, 0.74, 0.82);
-        clear_color.0 = Color::srgb(0.26, 0.32, 0.40);
-    } else {
-        let night = cycle.as_ref().map_or(1.0, |c| c.night_factor());
-        let day = 1.0 - night;
-        ambient.brightness = settings.brightness.ambient_brightness() * (1.0 + day * 3.2);
-        ambient.color = Color::srgb(
-            0.42 + day * 0.50,
-            0.50 + day * 0.44,
-            0.68 + day * 0.28,
-        );
-        clear_color.0 = Color::srgb(
-            0.03 + day * 0.43,
-            0.045 + day * 0.61,
-            0.07 + day * 0.77,
-        );
-    }
-
     if !settings.is_changed() {
         return;
     }
@@ -2370,6 +2360,7 @@ fn animate_horror_atmosphere(
     mut clear_color: Option<ResMut<ClearColor>>,
     mut ambient: Option<ResMut<GlobalAmbientLight>>,
     player_q: Query<&Transform, With<player::PlayerRoot>>,
+    mut env_map_q: Query<&mut EnvironmentMapLight, With<player::PlayerCamera>>,
     mut fog_q: Query<&mut DistanceFog>,
     mut flicker_q: Query<(
         &mut PointLight,
@@ -2380,12 +2371,40 @@ fn animate_horror_atmosphere(
 ) {
     let t = time.elapsed_secs();
     let in_main_menu = phase.as_ref().is_some_and(|p| **p == GamePhase::MainMenu);
+    let hour = cycle
+        .as_ref()
+        .map_or(21.0, |c| c.hour_of_day.rem_euclid(24.0));
     let night_progress = if in_main_menu {
         0.55
     } else {
         cycle.as_ref().map_or(1.0, |c| c.night_factor())
     };
     let day = 1.0 - night_progress;
+
+    // Smooth sun/moon elevation arcs & twilight golden-hour factor
+    let is_sun_up = (6.0..18.0).contains(&hour);
+    let sun_arc = if is_sun_up {
+        (((hour - 6.0) / 12.0) * std::f32::consts::PI).sin().max(0.0)
+    } else {
+        0.0
+    };
+    let moon_arc = if !is_sun_up {
+        let night_t = if hour >= 18.0 {
+            (hour - 18.0) / 12.0
+        } else {
+            (hour + 6.0) / 12.0
+        };
+        (night_t * std::f32::consts::PI).sin().max(0.0)
+    } else {
+        0.0
+    };
+    let twilight = if in_main_menu {
+        0.15
+    } else {
+        let dawn = (1.0 - ((hour - 6.5).abs() / 1.4)).clamp(0.0, 1.0);
+        let dusk = (1.0 - ((hour - 17.5).abs() / 1.4)).clamp(0.0, 1.0);
+        dawn.max(dusk)
+    };
 
     let inside_house = !in_main_menu
         && player_q.single().is_ok_and(|tf| {
@@ -2396,39 +2415,44 @@ fn animate_horror_atmosphere(
 
     if in_main_menu {
         if let Some(ref mut cc) = clear_color {
-            cc.0 = Color::srgb(0.30, 0.38, 0.48);
+            cc.0 = Color::srgb(0.20, 0.26, 0.34);
         }
         if let Some(ref mut amb) = ambient {
-            amb.color = Color::srgb(0.62, 0.70, 0.82);
-            amb.brightness = 180.0;
+            amb.color = Color::srgb(0.58, 0.66, 0.78);
+            amb.brightness = 140.0;
         }
     } else {
+        let sky_r = 0.010 + day * 0.410 + twilight * 0.18;
+        let sky_g = 0.014 + day * 0.606 + twilight * 0.08;
+        let sky_b = 0.024 + day * 0.836 + twilight * 0.04;
         if let Some(ref mut cc) = clear_color {
-            cc.0 = Color::srgb(
-                0.035 + day * 0.425,
-                0.055 + day * 0.625,
-                0.110 + day * 0.790,
-            );
+            cc.0 = Color::srgb(sky_r.min(1.0), sky_g.min(1.0), sky_b.min(1.0));
         }
         if let Some(ref mut amb) = ambient {
             amb.color = Color::srgb(
-                0.36 + day * 0.42,
-                0.46 + day * 0.40,
-                0.68 + day * 0.28,
+                0.28 + day * 0.60 + twilight * 0.10,
+                0.34 + day * 0.56 + twilight * 0.02,
+                0.48 + day * 0.46 - twilight * 0.06,
             );
-            let night_amb = settings.brightness.ambient_brightness().max(32.0);
+            let night_amb = (settings.brightness.ambient_brightness() * 0.75).clamp(10.0, 24.0);
             amb.brightness = night_amb + day * (260.0 - night_amb);
         }
     }
 
+    for mut env in &mut env_map_q {
+        env.intensity = 22.0 + day * 123.0;
+    }
+
     if let Ok(mut fog) = fog_q.single_mut() {
         if in_main_menu {
-            fog.color = Color::srgb(0.30, 0.38, 0.48);
+            fog.color = Color::srgb(0.20, 0.26, 0.34);
+            fog.directional_light_color = Color::srgba(0.45, 0.52, 0.65, 0.30);
             fog.falloff = FogFalloff::Exponential {
                 density: 0.014 + (t * 0.28).sin() * 0.0004,
             };
         } else if inside_house {
-            fog.color = Color::srgb(0.03, 0.04, 0.06);
+            fog.color = Color::srgb(0.012, 0.016, 0.024);
+            fog.directional_light_color = Color::srgba(0.06, 0.08, 0.12, 0.10);
             fog.falloff = FogFalloff::Linear {
                 start: 35.0,
                 end: 95.0,
@@ -2442,9 +2466,15 @@ fn animate_horror_atmosphere(
             let day_density = 0.0022;
             let transitioned_density = day_density + (night_density - day_density) * night_progress;
             fog.color = Color::srgb(
-                0.04 + day * 0.48,
-                0.06 + day * 0.64,
-                0.11 + day * 0.77,
+                (0.012 + day * 0.488 + twilight * 0.18).min(1.0),
+                (0.016 + day * 0.664 + twilight * 0.08).min(1.0),
+                (0.026 + day * 0.834 + twilight * 0.03).min(1.0),
+            );
+            fog.directional_light_color = Color::srgba(
+                0.10 + day * 0.45 + twilight * 0.25,
+                0.14 + day * 0.44 + twilight * 0.10,
+                0.22 + day * 0.48,
+                0.14 + day * 0.28,
             );
             fog.falloff = FogFalloff::Exponential {
                 density: transitioned_density + (t * 0.28).sin() * 0.0003,
@@ -2456,14 +2486,20 @@ fn animate_horror_atmosphere(
         light.shadow_maps_enabled = settings.quality.shadows_enabled();
         if in_main_menu {
             light.illuminance = 1_600.0;
-            light.color = Color::srgb(0.72, 0.78, 0.88);
-        } else {
-            light.illuminance = 1_150.0 + day * (22_000.0 - 1_150.0);
+            light.color = Color::srgb(0.76, 0.80, 0.88);
+        } else if is_sun_up {
+            // Smooth sun illuminance & golden-hour warmth near horizon
+            let warmth = (1.0 - (sun_arc / 0.45).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            light.illuminance = 1_800.0 + sun_arc * 22_500.0;
             light.color = Color::srgb(
-                0.58 + day * 0.42,
-                0.70 + day * 0.26,
-                0.95 - day * 0.05,
+                1.0,
+                0.96 - warmth * 0.30,
+                0.90 - warmth * 0.52,
             );
+        } else {
+            // Natural silver-blue moonlight without overexposing or inverting darks
+            light.illuminance = 75.0 + moon_arc * 165.0;
+            light.color = Color::srgb(0.62, 0.72, 0.88);
         }
     }
 
@@ -2472,14 +2508,11 @@ fn animate_horror_atmosphere(
             light.intensity = 0.0;
             continue;
         }
-        let wave = (t * lamp.speed + lamp.phase).sin() * 0.5 + 0.5;
-        let irregular = (t * lamp.speed * 2.73 + lamp.phase * 5.31).sin() * 0.5 + 0.5;
-        let pulse = ((t * lamp.speed * 4.7 + lamp.phase * 2.1).sin())
-            .max(0.0)
-            .powi(10);
-        let instability = if mission.generator_running { 1.15 } else { 1.0 };
-        let fluctuation = 0.55 * (1.0 - wave) + 0.45 * (1.0 - irregular) + 0.2 * pulse;
-        let factor = (1.0 - lamp.variation * instability * fluctuation).clamp(0.88, 1.0);
+        let wave = (t * lamp.speed * 0.65 + lamp.phase).sin() * 0.5 + 0.5;
+        let irregular = (t * lamp.speed * 1.35 + lamp.phase * 3.17).sin() * 0.5 + 0.5;
+        let instability = if mission.generator_running { 1.05 } else { 1.0 };
+        let fluctuation = 0.60 * (1.0 - wave) + 0.40 * (1.0 - irregular);
+        let factor = (1.0 - lamp.variation * 0.45 * instability * fluctuation).clamp(0.95, 1.0);
         let event_flicker = if events.porch_flicker_remaining > 0.0 {
             world_ch1::porch_flicker_factor(t)
         } else {

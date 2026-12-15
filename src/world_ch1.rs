@@ -636,8 +636,8 @@ fn spawn_world_ch1(
             color: Color::srgb(1.0, 0.94, 0.84),
             illuminance: 22_000.0,
             shadow_maps_enabled: true,
-            shadow_depth_bias: DirectionalLight::DEFAULT_SHADOW_DEPTH_BIAS,
-            shadow_normal_bias: 1.0,
+            shadow_depth_bias: 0.04,
+            shadow_normal_bias: 1.4,
             ..default()
         },
         cascade_shadow_config,
@@ -3064,8 +3064,8 @@ fn enforce_world_lighting_and_fog(
             .map_or(21.0, |c| c.hour_of_day.rem_euclid(24.0));
         if (6.0..18.0).contains(&hour) {
             let day_t = (hour - 6.0) / 12.0;
-            let elev = (16.0 + (day_t * std::f32::consts::PI).sin() * 42.0).to_radians();
-            let az = -0.85 + day_t * 1.70;
+            let elev = (5.0 + (day_t * std::f32::consts::PI).sin() * 56.0).to_radians();
+            let az = -1.25 + day_t * 2.50;
             (az, elev)
         } else {
             let night_t = if hour >= 18.0 {
@@ -3073,8 +3073,8 @@ fn enforce_world_lighting_and_fog(
             } else {
                 (hour + 6.0) / 12.0
             };
-            let elev = (22.0 + (night_t * std::f32::consts::PI).sin() * 24.0).to_radians();
-            let az = 0.45 + night_t * 0.95;
+            let elev = (8.0 + (night_t * std::f32::consts::PI).sin() * 40.0).to_radians();
+            let az = -0.95 + night_t * 1.90;
             (az, elev)
         }
     };

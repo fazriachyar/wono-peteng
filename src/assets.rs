@@ -146,6 +146,9 @@ impl GameAssets {
         }
 
         for audio in self.audio.values() {
+            if audio.is_procedural {
+                continue;
+            }
             for handle in [&audio.ogg, &audio.wav_fallback] {
                 if let Some(h) = handle {
                     total += 1;
@@ -167,6 +170,7 @@ fn is_settled_state(state: Option<LoadState>) -> bool {
 pub struct AudioAsset {
     pub ogg: Option<Handle<AudioSource>>,
     pub wav_fallback: Option<Handle<AudioSource>>,
+    pub(crate) is_procedural: bool,
 }
 
 impl FromWorld for GameAssets {
@@ -230,6 +234,7 @@ impl FromWorld for GameAssets {
                     AudioAsset {
                         ogg: load_optional(asset_server, ogg),
                         wav_fallback: load_optional(asset_server, wav),
+                        is_procedural: false,
                     },
                 )
             })
@@ -253,6 +258,7 @@ impl FromWorld for GameAssets {
             AudioAsset {
                 ogg: None,
                 wav_fallback: Some(stinger_handle),
+                is_procedural: true,
             },
         );
         let breath_handle = audio_assets.add(build_heavy_breath_wav());
@@ -261,6 +267,7 @@ impl FromWorld for GameAssets {
             AudioAsset {
                 ogg: None,
                 wav_fallback: Some(breath_handle),
+                is_procedural: true,
             },
         );
 

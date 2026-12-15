@@ -798,12 +798,11 @@ fn spawn_bima_player(
     mats: Res<GameMaterials>,
     settings: Res<GraphicsSettings>,
     phase: Res<GamePhase>,
-    mut player_spawned: Local<bool>,
+    existing_player: Query<(), With<PlayerRoot>>,
 ) {
-    if phase.is_pregame() || *player_spawned {
+    if phase.is_pregame() || !existing_player.is_empty() {
         return;
     }
-    *player_spawned = true;
 
     let start_x = 0.0;
     let start_z = INTRO_START_Z;
@@ -891,7 +890,10 @@ fn spawn_bima_player(
                         fov: 70.0_f32.to_radians(),
                         ..default()
                     }),
+                    #[cfg(target_os = "android")]
                     Msaa::Off,
+                    #[cfg(not(target_os = "android"))]
+                    Msaa::Sample4,
                     Exposure {
                         ev100: settings.brightness.ev100(),
                     },
@@ -971,8 +973,8 @@ fn spawn_bima_player(
                                     inner_angle: 0.24,
                                     outer_angle: 0.56,
                                     shadow_maps_enabled: settings.quality.shadows_enabled(),
-                                    shadow_depth_bias: 0.015,
-                                    shadow_normal_bias: 0.6,
+                                    shadow_depth_bias: 0.03,
+                                    shadow_normal_bias: 1.0,
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 0.0, -0.16),

@@ -59,8 +59,11 @@ impl Plugin for PhonePlugin {
             )
             .add_systems(
                 Update,
+                sync_hud_overlay.after(render_3d_phone_screen_texture),
+            )
+            .add_systems(
+                Update,
                 (
-                    sync_hud_overlay,
                     sync_quest_panel_collapse,
                     update_quest_info_banner,
                     handle_phone_chat_scroll,
