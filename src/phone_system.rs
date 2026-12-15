@@ -1,6 +1,8 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
-use crate::player::{ContextualTarget, IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState};
+use crate::player::{
+    ContextualTarget, IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState,
+};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, MissionState};
@@ -11,6 +13,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Button;
+use std::collections::HashSet;
 
 pub struct PhonePlugin;
 
@@ -380,6 +383,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.20, 0.05, 0.05, 0.85)),
+                    Pickable::IGNORE,
                 ))
                 .with_children(|track| {
                     track.spawn((
@@ -390,6 +394,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.68, 0.14, 0.14)),
+                        Pickable::IGNORE,
                         HudHealthBarFill,
                     ));
                 });
@@ -420,6 +425,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.05, 0.12, 0.13, 0.85)),
+                    Pickable::IGNORE,
                 ))
                 .with_children(|track| {
                     track.spawn((
@@ -430,6 +436,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.24, 0.78, 0.66)),
+                        Pickable::IGNORE,
                         HudStaminaBarFill,
                     ));
                 });
@@ -454,6 +461,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             },
             BackgroundColor(Color::srgba(0.04, 0.07, 0.06, 0.82)),
             BorderColor::all(Color::srgba(0.36, 0.56, 0.44, 0.78)),
+            Pickable::default(),
             HudPauseButton,
             PhoneUiAction::PauseGame,
         ))
@@ -487,6 +495,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             },
             BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.82)),
             BorderColor::all(Color::srgba(0.36, 0.64, 0.46, 0.80)),
+            Pickable::default(),
             HudQuestToggleButton,
             PhoneUiAction::ToggleQuestPanel,
         ))
@@ -536,6 +545,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.92, 0.87)),
+                Pickable::IGNORE,
                 HudTopBarText,
             ));
         });
@@ -781,6 +791,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     PhoneScrollContainer,
                     BackgroundColor(Color::srgba(0.05, 0.09, 0.07, 0.92)),
                     BorderColor::all(Color::srgba(0.22, 0.44, 0.30, 0.65)),
+                    Pickable::IGNORE,
                 ))
                 .with_children(|body| {
                     body.spawn((
@@ -1220,7 +1231,10 @@ fn handle_phone_ui_buttons(
     genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
     stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
-    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), (With<PhoneScrollContainer>, Without<PhoneBodyText>)>,
+    mut scroll_q: Query<
+        (&mut ScrollPosition, &ComputedNode),
+        (With<PhoneScrollContainer>, Without<PhoneBodyText>),
+    >,
     body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
     interactions: Query<(
         Entity,
@@ -1241,7 +1255,7 @@ fn handle_phone_ui_buttons(
     if paused.0 {
         return;
     }
-    let mut fired_entities = std::collections::HashSet::new();
+    let mut fired_entities = HashSet::new();
     for (entity, interaction, action, gt, computed, vis) in &interactions {
         let inv_scale = computed.inverse_scale_factor();
         let center = gt.affine().translation * inv_scale;
@@ -1821,13 +1835,23 @@ fn detect_framed_target(
         }
     }
     if let Ok(stump_gt) = stump_q.single() {
-        if is_target_framed_range(cam_pos, cam_fwd, stump_gt.translation() + Vec3::Y * 0.25, 6.0) {
+        if is_target_framed_range(
+            cam_pos,
+            cam_fwd,
+            stump_gt.translation() + Vec3::Y * 0.25,
+            6.0,
+        ) {
             return Some(CameraTargetKind::LoggingStump);
         }
     }
     for (anom_gt, vis) in anomaly_q {
         if *vis == Visibility::Visible
-            && is_target_framed_range(cam_pos, cam_fwd, anom_gt.translation() + Vec3::Y * 1.1, 22.0)
+            && is_target_framed_range(
+                cam_pos,
+                cam_fwd,
+                anom_gt.translation() + Vec3::Y * 1.1,
+                22.0,
+            )
         {
             return Some(CameraTargetKind::NightAnomaly);
         }
@@ -1974,7 +1998,7 @@ fn render_3d_phone_screen_texture(
     if !phone.dirty_screen {
         return;
     }
-    let Some(mut img) = images.get_mut(&mats.phone_screen_image) else {
+    let Some(img) = images.get_mut(&mats.phone_screen_image) else {
         return;
     };
     let Some(data) = img.data.as_mut() else {
@@ -2563,7 +2587,9 @@ fn sync_hud_overlay(
 
     let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
     let stamina_locked = stamina.as_ref().is_some_and(|s| s.exhausted_locked);
-    let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted || s.exhausted_locked);
+    let stamina_exhausted = stamina
+        .as_ref()
+        .is_some_and(|s| s.exhausted || s.exhausted_locked);
     if let Ok(mut st_txt) = hud.stamina_text_q.single_mut() {
         st_txt.0 = if stamina_locked {
             "Napas: LELAH!".to_string()
@@ -2582,18 +2608,16 @@ fn sync_hud_overlay(
         };
     }
 
-    let phase_banner = cycle
-        .as_ref()
-        .map_or_else(
-            || {
-                if mission.is_daytime {
-                    "HARI 1 - SIANG".to_string()
-                } else {
-                    "HARI 1 - MALAM".to_string()
-                }
-            },
-            |c| c.phase_banner(),
-        );
+    let phase_banner = cycle.as_ref().map_or_else(
+        || {
+            if mission.is_daytime {
+                "HARI 1 - SIANG".to_string()
+            } else {
+                "HARI 1 - MALAM".to_string()
+            }
+        },
+        |c| c.phase_banner(),
+    );
     let clock_label = cycle
         .as_ref()
         .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
@@ -2608,10 +2632,26 @@ fn sync_hud_overlay(
             GamePhase::Playing => {
                 let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
                 if is_day {
-                    let q_sms = if intro_journey.briefing_complete { "x" } else { " " };
-                    let q_patok = if mission.boundary_patrol_complete() { "x" } else { " " };
-                    let q_foto = if mission.logging_evidence_reported { "x" } else { " " };
-                    let q_solar = if mission.generator_fuel_checked { "x" } else { " " };
+                    let q_sms = if intro_journey.briefing_complete {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    let q_patok = if mission.boundary_patrol_complete() {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    let q_foto = if mission.logging_evidence_reported {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    let q_solar = if mission.generator_fuel_checked {
+                        "x"
+                    } else {
+                        " "
+                    };
                     format!(
                         "Misi Siang:\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3\n[{}] Cek solar genset & tidur di kasur",
                         q_sms,
@@ -2629,7 +2669,11 @@ fn sync_hud_overlay(
                     } else {
                         " "
                     };
-                    let q_cables = if mission.powered_hut_count() == 3 { "x" } else { " " };
+                    let q_cables = if mission.powered_hut_count() == 3 {
+                        "x"
+                    } else {
+                        " "
+                    };
                     let q_archive = if mission.archive_investigation_complete()
                         && mission.kitchen_window_checked
                     {
@@ -2775,7 +2819,8 @@ fn sync_hud_overlay(
             *b_col = BorderColor::all(bracket_col);
         }
         if let Ok(mut meta_txt) = phone_ui.vf_meta_q.single_mut() {
-            let pos = hud.player_q
+            let pos = hud
+                .player_q
                 .single()
                 .map_or(Vec3::ZERO, |tf| tf.translation);
             let flash_str = if phone.camera_flash_timer > 0.0 {
@@ -2785,10 +2830,7 @@ fn sync_hud_overlay(
             };
             meta_txt.0 = format!(
                 "{} | X: {:.1}  Z: {:.1} | FLASH: {}",
-                clock_label,
-                pos.x,
-                pos.z,
-                flash_str
+                clock_label, pos.x, pos.z, flash_str
             );
         }
         if let Ok(mut status_txt) = phone_ui.vf_status_q.single_mut() {
@@ -2817,10 +2859,7 @@ fn sync_hud_overlay(
         if let Ok(mut status_txt) = phone_ui.phone_status_q.single_mut() {
             status_txt.0 = format!(
                 "{} | {} | Sinyal {}/2 | Baterai {}%",
-                phase_banner,
-                clock_label,
-                phone.signal_bars,
-                battery_percent
+                phase_banner, clock_label, phone.signal_bars, battery_percent
             );
         }
         if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.single_mut() {
