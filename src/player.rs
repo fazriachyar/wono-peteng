@@ -15,7 +15,7 @@ use crate::world_ch1::{
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{ChapterObjective, DayNightCycle, GamePhase, GraphicsSettings, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -460,7 +460,7 @@ fn setup_mobile_controls(
         52.0,
     );
     // 4. Compact HP Button (Top-Right)
-    spawn_mobile_action_button(&mut commands, "HP", MobileAction::Phone, 20.0, 18.0, 62.0, 44.0);
+    spawn_mobile_action_button(&mut commands, "HP", MobileAction::Phone, 62.0, 28.0, 52.0, 38.0);
 }
 
 #[cfg(target_os = "android")]
@@ -652,6 +652,7 @@ fn collect_mobile_controls(
 #[cfg(target_os = "android")]
 fn sync_mobile_controls(
     phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
     phone: Res<PhoneState>,
     contextual: Res<ContextualTarget>,
     mut action_q: Query<(&MobileActionButton, &mut Visibility), Without<MobileJoystickVisual>>,
@@ -661,27 +662,25 @@ fn sync_mobile_controls(
         (With<MobileJoystickVisual>, Without<MobileActionButton>),
     >,
 ) {
-    let in_camera_mode =
-        *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
-    let active = *phase == GamePhase::Playing && (!phone.is_open || in_camera_mode);
+    let active = *phase == GamePhase::Playing && !phone.is_open && !paused.0;
     for (button, mut visibility) in &mut action_q {
         *visibility = match button.0 {
             MobileAction::Phone => {
-                if *phase == GamePhase::Playing && !phone.is_open {
+                if active {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
                 }
             }
             MobileAction::Sprint => {
-                if active && !in_camera_mode {
+                if active {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
                 }
             }
             MobileAction::Interact => {
-                if active && !in_camera_mode && contextual.label.is_some() {
+                if active && contextual.label.is_some() {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
@@ -904,26 +903,28 @@ fn spawn_bima_player(
 #[cfg(not(target_os = "android"))]
 fn manage_cursor_lock(
     phase: Res<GamePhase>,
+    mut paused: ResMut<GamePaused>,
     phone: Res<PhoneState>,
     mouse_btn: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
+    if *phase == GamePhase::Playing && !phone.is_open && keys.just_pressed(KeyCode::Escape) {
+        paused.0 = !paused.0;
+    }
     let Ok(mut window) = windows.get_single_mut() else {
         return;
     };
 
-    let should_unlock =
-        *phase != GamePhase::Playing || (phone.is_open && phone.active_tab != PhoneTab::Camera);
+    let should_unlock = *phase != GamePhase::Playing
+        || paused.0
+        || (phone.is_open && phone.active_tab != PhoneTab::Camera);
     if should_unlock {
         window.cursor_options.grab_mode = CursorGrabMode::None;
         window.cursor_options.visible = true;
     } else if mouse_btn.just_pressed(MouseButton::Left) {
         window.cursor_options.grab_mode = CursorGrabMode::Locked;
         window.cursor_options.visible = false;
-    } else if keys.just_pressed(KeyCode::Escape) {
-        window.cursor_options.grab_mode = CursorGrabMode::None;
-        window.cursor_options.visible = true;
     }
 }
 
@@ -932,11 +933,15 @@ fn update_sleep_deprivation(
     assets: Res<GameAssets>,
     time: Res<Time>,
     phase: Res<GamePhase>,
+    paused: Option<Res<GamePaused>>,
     cycle: Option<Res<DayNightCycle>>,
     mut mission: ResMut<MissionState>,
     mut stamina: ResMut<StaminaState>,
     mut breath_sfx_timer: Local<f32>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     let dt = time.delta_secs();
     let sleep_deprived = *phase == GamePhase::Playing
         && cycle
@@ -969,6 +974,7 @@ fn update_sleep_deprivation(
 fn player_look_and_move(
     time: Res<Time>,
     phase: Res<GamePhase>,
+    paused: Option<Res<GamePaused>>,
     phone: Res<PhoneState>,
     controls: Res<PlayerControls>,
     settings: Option<Res<GraphicsSettings>>,
@@ -982,6 +988,9 @@ fn player_look_and_move(
     doors: Query<&HingedDoor>,
     carried_cable_q: Query<(), With<CarriedCable>>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     let dt = time.delta_secs();
     let Ok((mut player, mut p_tf)) = player_q.get_single_mut() else {
         return;

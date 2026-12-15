@@ -1810,7 +1810,11 @@ fn update_chapter_horror_events(
     mut scare_timer: Local<f32>,
     mut scare_cooldown: Local<f32>,
     mut rng_seed: Local<u32>,
+    paused: Option<Res<crate::GamePaused>>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     let dt = time.delta_secs();
     events.porch_flicker_remaining = (events.porch_flicker_remaining - dt).max(0.0);
     *scare_cooldown = (*scare_cooldown - dt).max(0.0);
@@ -1908,7 +1912,11 @@ fn update_horror_appearance(
     trees: Query<&Transform, (With<Tree>, Without<HorrorEntity>)>,
     mut entity_q: Query<(&mut Transform, &mut Visibility, &mut HorrorEntity)>,
     mut mission: ResMut<MissionState>,
+    paused: Option<Res<crate::GamePaused>>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     let Ok((mut transform, mut visibility, mut horror)) = entity_q.get_single_mut() else {
         return;
     };
@@ -2031,7 +2039,11 @@ fn update_kitchen_knock_sequence(
     mut mission: ResMut<MissionState>,
     mut events: ResMut<WorldHorrorState>,
     window_q: Query<&Transform, With<KitchenWindowInteractable>>,
+    paused: Option<Res<crate::GamePaused>>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     if *phase != GamePhase::Playing || mission.is_daytime
         || !mission.kitchen_knocks_started
         || mission.kitchen_knocks_completed
@@ -2078,7 +2090,11 @@ fn update_world_anomaly(
     mut anomaly: ResMut<WorldAnomalyState>,
     player_q: Query<&GlobalTransform, With<PlayerRoot>>,
     generator_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
+    paused: Option<Res<crate::GamePaused>>,
 ) {
+    if paused.as_ref().is_some_and(|p| p.0) {
+        return;
+    }
     if *phase != GamePhase::Playing || mission.is_daytime {
         return;
     }

@@ -3,6 +3,7 @@ use bevy::app::AppExit;
 use bevy::asset::AssetPlugin;
 use bevy::audio::SpatialListener;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::camera::Exposure;
@@ -33,6 +34,30 @@ pub enum GamePhase {
 
 pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
     *phase != GamePhase::MainMenu
+}
+
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamePaused(pub bool);
+
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+enum PausePage {
+    #[default]
+    Menu,
+    Settings,
+}
+
+#[derive(Component)]
+struct PauseOverlayRoot;
+
+#[derive(Component)]
+struct PauseOverlayPanel(PausePage);
+
+#[derive(Component, Clone, Copy)]
+enum PauseAction {
+    ResumeGame,
+    OpenSettings,
+    BackToPauseMenu,
+    ReturnToMainMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -718,8 +743,10 @@ pub fn main() {
             brightness: 18.0,
         })
         .init_resource::<GamePhase>()
+        .init_resource::<GamePaused>()
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
+        .init_resource::<PausePage>()
         .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
         .add_plugins((
@@ -732,6 +759,7 @@ pub fn main() {
             Startup,
             (
                 setup_main_menu,
+                setup_pause_overlay,
                 #[cfg(target_os = "android")]
                 enable_android_immersive_fullscreen,
             ),
@@ -741,8 +769,10 @@ pub fn main() {
             (
                 animate_main_menu_camera,
                 handle_main_menu_interactions,
-                handle_settings_scroll,
+                handle_pause_interactions,
+                scroll_settings_panel_system,
                 sync_main_menu_panels,
+                sync_pause_overlay,
                 sync_graphics_labels,
                 update_day_night_cycle,
                 apply_graphics_settings,
@@ -756,6 +786,10 @@ pub fn main() {
 }
 
 fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
+    spawn_main_menu_ui_and_camera(&mut commands, &settings);
+}
+
+fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
     commands.spawn((
         Camera3d::default(),
         Msaa::Off,
@@ -948,73 +982,7 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
                             TextColor(Color::srgb(0.88, 0.94, 0.89)),
                         ));
 
-                        // Scrollable settings list
-                        panel
-                            .spawn((
-                                Node {
-                                    flex_grow: 1.0,
-                                    flex_shrink: 1.0,
-                                    min_height: Val::Px(0.0),
-                                    width: Val::Percent(100.0),
-                                    overflow: Overflow::scroll_y(),
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: Val::Px(10.0),
-                                    ..default()
-                                },
-                                ScrollPosition::default(),
-                                SettingsScrollContainer,
-                            ))
-                            .with_children(|scroll_box| {
-                                scroll_box
-                                    .spawn((
-                                        Node {
-                                            width: Val::Percent(100.0),
-                                            flex_direction: FlexDirection::Column,
-                                            row_gap: Val::Px(10.0),
-                                            flex_shrink: 0.0,
-                                            ..default()
-                                        },
-                                        SettingsScrollContent,
-                                    ))
-                                    .with_children(|list| {
-                                        spawn_setting_row(
-                                            list,
-                                            "Sensitivitas Kamera",
-                                            "Kecepatan putaran kamera saat menggeser layar.",
-                                            settings.camera_sensitivity.label(),
-                                            MenuAction::PrevSensitivity,
-                                            MenuAction::CycleSensitivity,
-                                            GraphicsLabel::Sensitivity,
-                                        );
-                                        spawn_setting_row(
-                                            list,
-                                            "Kualitas Grafis",
-                                            "Atur detail bayangan, kabut hutan, dan rintik hujan.",
-                                            settings.quality.label(),
-                                            MenuAction::PrevQuality,
-                                            MenuAction::CycleQuality,
-                                            GraphicsLabel::Quality,
-                                        );
-                                        spawn_setting_row(
-                                            list,
-                                            "Kecerahan Layar",
-                                            "Sesuaikan tingkat pencahayaan dan eksposur malam.",
-                                            settings.brightness.label(),
-                                            MenuAction::PrevBrightness,
-                                            MenuAction::CycleBrightness,
-                                            GraphicsLabel::Brightness,
-                                        );
-                                        spawn_setting_row(
-                                            list,
-                                            "Mode Layar",
-                                            "Pilih sinkronisasi otomatis atau mode hemat daya.",
-                                            settings.display_mode.label(),
-                                            MenuAction::PrevDisplayMode,
-                                            MenuAction::CycleDisplayMode,
-                                            GraphicsLabel::DisplayMode,
-                                        );
-                                    });
-                            });
+                        spawn_settings_scroll_list(panel, settings);
 
                         // Pinned footer button
                         panel
@@ -1124,6 +1092,75 @@ fn spawn_menu_button(
         });
 }
 
+fn spawn_settings_scroll_list(panel: &mut ChildBuilder, settings: &GraphicsSettings) {
+    panel
+        .spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+                min_height: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                overflow: Overflow::scroll_y(),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                ..default()
+            },
+            ScrollPosition::default(),
+            SettingsScrollContainer,
+        ))
+        .with_children(|scroll_box| {
+            scroll_box
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    SettingsScrollContent,
+                ))
+                .with_children(|list| {
+                    spawn_setting_row(
+                        list,
+                        "Sensitivitas Kamera",
+                        "Kecepatan putaran kamera saat menggeser layar.",
+                        settings.camera_sensitivity.label(),
+                        MenuAction::PrevSensitivity,
+                        MenuAction::CycleSensitivity,
+                        GraphicsLabel::Sensitivity,
+                    );
+                    spawn_setting_row(
+                        list,
+                        "Kualitas Grafis",
+                        "Atur detail bayangan, kabut hutan, dan rintik hujan.",
+                        settings.quality.label(),
+                        MenuAction::PrevQuality,
+                        MenuAction::CycleQuality,
+                        GraphicsLabel::Quality,
+                    );
+                    spawn_setting_row(
+                        list,
+                        "Kecerahan Layar",
+                        "Sesuaikan tingkat pencahayaan dan eksposur malam.",
+                        settings.brightness.label(),
+                        MenuAction::PrevBrightness,
+                        MenuAction::CycleBrightness,
+                        GraphicsLabel::Brightness,
+                    );
+                    spawn_setting_row(
+                        list,
+                        "Mode Layar",
+                        "Pilih sinkronisasi otomatis atau mode hemat daya.",
+                        settings.display_mode.label(),
+                        MenuAction::PrevDisplayMode,
+                        MenuAction::CycleDisplayMode,
+                        GraphicsLabel::DisplayMode,
+                    );
+                });
+        });
+}
+
 fn spawn_setting_row(
     parent: &mut ChildBuilder,
     title: &str,
@@ -1138,6 +1175,7 @@ fn spawn_setting_row(
             Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
                 row_gap: Val::Px(6.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.0)),
@@ -1402,30 +1440,37 @@ fn handle_main_menu_interactions(
     }
 }
 
-fn handle_settings_scroll(
+#[derive(Default)]
+struct SettingsTouchDrag {
+    finger: Option<u64>,
+    last_y: f32,
+}
+
+fn scroll_settings_panel_system(
     phase: Res<GamePhase>,
     page: Res<MenuPage>,
+    paused: Res<GamePaused>,
+    pause_page: Res<PausePage>,
     mut wheel_ev: EventReader<MouseWheel>,
-    touches: Option<Res<Touches>>,
-    mut drag_finger: Local<Option<u64>>,
+    mut touch_ev: EventReader<TouchInput>,
+    mut drag: Local<SettingsTouchDrag>,
     mut scroll_q: Query<
-        (&mut ScrollPosition, &ComputedNode, &GlobalTransform),
+        (&mut ScrollPosition, &ComputedNode, &GlobalTransform, &InheritedVisibility),
         (With<SettingsScrollContainer>, Without<SettingsScrollContent>),
     >,
-    content_q: Query<&ComputedNode, (With<SettingsScrollContent>, Without<SettingsScrollContainer>)>,
+    content_q: Query<
+        (&ComputedNode, &InheritedVisibility),
+        (With<SettingsScrollContent>, Without<SettingsScrollContainer>),
+    >,
 ) {
-    if *phase != GamePhase::MainMenu || *page != MenuPage::Graphics {
+    let settings_active = (*phase == GamePhase::MainMenu && *page == MenuPage::Graphics)
+        || (*phase != GamePhase::MainMenu && paused.0 && *pause_page == PausePage::Settings);
+    if !settings_active {
         wheel_ev.clear();
-        *drag_finger = None;
+        touch_ev.clear();
+        drag.finger = None;
         return;
     }
-    let Ok((mut scroll, computed, gt)) = scroll_q.get_single_mut() else {
-        wheel_ev.clear();
-        *drag_finger = None;
-        return;
-    };
-    let content_h = content_q.get_single().map_or(0.0, |c| c.size().y);
-    let max_y = (content_h - computed.size().y).max(0.0);
 
     let mut wheel_delta = 0.0_f32;
     for ev in wheel_ev.read() {
@@ -1434,35 +1479,369 @@ fn handle_settings_scroll(
             MouseScrollUnit::Pixel => ev.y,
         };
     }
-    if wheel_delta.abs() > 0.01 {
-        scroll.offset_y = (scroll.offset_y - wheel_delta).clamp(0.0, max_y);
-    }
 
-    if let Some(touches_res) = touches {
+    let touch_events: Vec<TouchInput> = touch_ev.read().copied().collect();
+    let content_h = content_q
+        .iter()
+        .find(|(_, vis)| vis.get())
+        .map_or(0.0, |(c, _)| c.size().y);
+
+    for (mut scroll_pos, computed, gt, vis) in &mut scroll_q {
+        if !vis.get() {
+            continue;
+        }
+        let max_y = (content_h - computed.size().y).max(0.0);
+        if wheel_delta.abs() > 0.01 {
+            scroll_pos.offset_y = (scroll_pos.offset_y - wheel_delta).clamp(0.0, max_y);
+        }
+
         let center = gt.translation().truncate();
         let half = computed.size() * 0.5;
-        if let Some(fid) = *drag_finger {
-            if let Some(touch) = touches_res.get_pressed(fid) {
-                let dy = touch.delta().y;
-                if dy.abs() > 0.01 {
-                    scroll.offset_y = (scroll.offset_y - dy).clamp(0.0, max_y);
+        for ev in &touch_events {
+            match ev.phase {
+                TouchPhase::Started => {
+                    let p = ev.position;
+                    if drag.finger.is_none()
+                        && (p.x - center.x).abs() <= half.x
+                        && (p.y - center.y).abs() <= half.y
+                    {
+                        drag.finger = Some(ev.id);
+                        drag.last_y = p.y;
+                    }
                 }
-            } else {
-                *drag_finger = None;
+                TouchPhase::Moved => {
+                    if drag.finger == Some(ev.id) {
+                        let dy = ev.position.y - drag.last_y;
+                        drag.last_y = ev.position.y;
+                        if dy.abs() > 0.01 {
+                            scroll_pos.offset_y = (scroll_pos.offset_y - dy).clamp(0.0, max_y);
+                        }
+                    }
+                }
+                TouchPhase::Ended | TouchPhase::Canceled => {
+                    if drag.finger == Some(ev.id) {
+                        drag.finger = None;
+                    }
+                }
             }
         }
-        if drag_finger.is_none() {
-            for touch in touches_res.iter_just_pressed() {
-                let p = touch.position();
-                if (p.x - center.x).abs() <= half.x && (p.y - center.y).abs() <= half.y {
-                    *drag_finger = Some(touch.id());
-                    break;
+        scroll_pos.offset_y = scroll_pos.offset_y.clamp(0.0, max_y);
+    }
+}
+
+fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.005, 0.010, 0.014, 0.80)),
+            GlobalZIndex(130),
+            Visibility::Hidden,
+            PauseOverlayRoot,
+        ))
+        .with_children(|root| {
+            // Pause Menu card
+            root.spawn((
+                Node {
+                    width: Val::Percent(88.0),
+                    max_width: Val::Px(340.0),
+                    padding: UiRect::all(Val::Px(18.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Stretch,
+                    row_gap: Val::Px(10.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
+                BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                BorderRadius::all(Val::Px(12.0)),
+                PauseOverlayPanel(PausePage::Menu),
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    Text::new("PERMAINAN DIJEDA"),
+                    TextFont {
+                        font_size: 18.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.88, 0.94, 0.89)),
+                ));
+                spawn_pause_button(card, "Lanjutkan", PauseAction::ResumeGame);
+                spawn_pause_button(card, "Pengaturan", PauseAction::OpenSettings);
+                spawn_pause_button(card, "Keluar ke Main Menu", PauseAction::ReturnToMainMenu);
+            });
+
+            // Pause Settings card (reuses responsive scrollable settings list)
+            root.spawn((
+                Node {
+                    width: Val::Percent(90.0),
+                    max_width: Val::Px(520.0),
+                    max_height: Val::Vh(76.0),
+                    padding: UiRect::all(Val::Px(16.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
+                BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                BorderRadius::all(Val::Px(12.0)),
+                PauseOverlayPanel(PausePage::Settings),
+                Visibility::Hidden,
+            ))
+            .with_children(|panel| {
+                panel.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    Text::new("PENGATURAN"),
+                    TextFont {
+                        font_size: 18.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.88, 0.94, 0.89)),
+                ));
+                spawn_settings_scroll_list(panel, &settings);
+                panel
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_shrink: 0.0,
+                        padding: UiRect::top(Val::Px(4.0)),
+                        ..default()
+                    })
+                    .with_children(|footer| {
+                        spawn_pause_button(footer, "Simpan & Kembali", PauseAction::BackToPauseMenu);
+                    });
+            });
+        });
+}
+
+fn spawn_pause_button(parent: &mut ChildBuilder, label: &str, action: PauseAction) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(44.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90)),
+            BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.82)),
+            BorderRadius::all(Val::Px(8.0)),
+            action,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: 15.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.96, 0.92)),
+            ));
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_pause_interactions(
+    mut commands: Commands,
+    mut phase: ResMut<GamePhase>,
+    mut page: ResMut<MenuPage>,
+    mut paused: ResMut<GamePaused>,
+    mut pause_page: ResMut<PausePage>,
+    mut settings: ResMut<GraphicsSettings>,
+    mut phone: ResMut<phone_system::PhoneState>,
+    touches: Option<Res<Touches>>,
+    mut pause_buttons: Query<
+        (
+            Ref<Interaction>,
+            &PauseAction,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Option<&GlobalTransform>,
+            Option<&ComputedNode>,
+            Option<&InheritedVisibility>,
+        ),
+        (With<Button>, Without<MenuAction>),
+    >,
+    mut setting_buttons: Query<
+        (
+            Ref<Interaction>,
+            &MenuAction,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Option<&GlobalTransform>,
+            Option<&ComputedNode>,
+            Option<&InheritedVisibility>,
+        ),
+        (With<Button>, Without<PauseAction>),
+    >,
+) {
+    if *phase == GamePhase::MainMenu || !paused.0 {
+        return;
+    }
+
+    for (interaction, action, mut bg, mut border, gt_opt, computed_opt, vis_opt) in &mut pause_buttons {
+        if !vis_opt.is_none_or(|v| v.get()) {
+            continue;
+        }
+        let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
+            (Some(touches_res), Some(gt), Some(computed)) => {
+                let center = gt.translation().truncate();
+                let half = computed.size() * 0.5;
+                touches_res.iter_just_pressed().any(|t| {
+                    let p = t.position();
+                    (p.x - center.x).abs() <= half.x + 14.0
+                        && (p.y - center.y).abs() <= half.y + 14.0
+                })
+            }
+            _ => false,
+        };
+        let effective = if touch_pressed {
+            Interaction::Pressed
+        } else if interaction.is_changed() {
+            *interaction
+        } else {
+            continue;
+        };
+        match effective {
+            Interaction::Pressed => {
+                match action {
+                    PauseAction::ResumeGame => {
+                        paused.0 = false;
+                        *pause_page = PausePage::Menu;
+                    }
+                    PauseAction::OpenSettings => {
+                        *pause_page = PausePage::Settings;
+                    }
+                    PauseAction::BackToPauseMenu => {
+                        *pause_page = PausePage::Menu;
+                    }
+                    PauseAction::ReturnToMainMenu => {
+                        paused.0 = false;
+                        *pause_page = PausePage::Menu;
+                        phone.is_open = false;
+                        *page = MenuPage::Main;
+                        *phase = GamePhase::MainMenu;
+                        spawn_main_menu_ui_and_camera(&mut commands, &settings);
+                    }
                 }
+                *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
+                *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
+            }
+            Interaction::Hovered => {
+                *bg = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
+                *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
+            }
+            Interaction::None => {
+                *bg = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90));
+                *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.82));
             }
         }
     }
 
-    scroll.offset_y = scroll.offset_y.clamp(0.0, max_y);
+    if *pause_page == PausePage::Settings {
+        for (interaction, action, mut bg, mut border, gt_opt, computed_opt, vis_opt) in
+            &mut setting_buttons
+        {
+            if !action.belongs_to_page(MenuPage::Graphics) || !vis_opt.is_none_or(|v| v.get()) {
+                continue;
+            }
+            let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
+                (Some(touches_res), Some(gt), Some(computed)) => {
+                    let center = gt.translation().truncate();
+                    let half = computed.size() * 0.5;
+                    touches_res.iter_just_pressed().any(|t| {
+                        let p = t.position();
+                        (p.x - center.x).abs() <= half.x + 14.0
+                            && (p.y - center.y).abs() <= half.y + 14.0
+                    })
+                }
+                _ => false,
+            };
+            let effective = if touch_pressed {
+                Interaction::Pressed
+            } else if interaction.is_changed() {
+                *interaction
+            } else {
+                continue;
+            };
+            match effective {
+                Interaction::Pressed => {
+                    match action {
+                        MenuAction::CycleQuality => settings.quality = settings.quality.next(),
+                        MenuAction::PrevQuality => settings.quality = settings.quality.prev(),
+                        MenuAction::CycleBrightness => {
+                            settings.brightness = settings.brightness.next()
+                        }
+                        MenuAction::PrevBrightness => {
+                            settings.brightness = settings.brightness.prev()
+                        }
+                        MenuAction::CycleDisplayMode => {
+                            settings.display_mode = settings.display_mode.next()
+                        }
+                        MenuAction::PrevDisplayMode => {
+                            settings.display_mode = settings.display_mode.prev()
+                        }
+                        MenuAction::CycleSensitivity => {
+                            settings.camera_sensitivity = settings.camera_sensitivity.next()
+                        }
+                        MenuAction::PrevSensitivity => {
+                            settings.camera_sensitivity = settings.camera_sensitivity.prev()
+                        }
+                        _ => {}
+                    }
+                    *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
+                    *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
+                }
+                Interaction::Hovered => {
+                    *bg = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
+                    *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
+                }
+                Interaction::None => {
+                    *bg = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88));
+                    *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78));
+                }
+            }
+        }
+    }
+}
+
+fn sync_pause_overlay(
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
+    pause_page: Res<PausePage>,
+    mut root_q: Query<(&mut Node, &mut Visibility), (With<PauseOverlayRoot>, Without<PauseOverlayPanel>)>,
+    mut panels_q: Query<
+        (&PauseOverlayPanel, &mut Node, &mut Visibility),
+        (With<PauseOverlayPanel>, Without<PauseOverlayRoot>),
+    >,
+) {
+    let show = *phase != GamePhase::MainMenu && paused.0;
+    if let Ok((mut node, mut vis)) = root_q.get_single_mut() {
+        node.display = if show { Display::Flex } else { Display::None };
+        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
+    }
+    for (panel, mut node, mut vis) in &mut panels_q {
+        let active = show && panel.0 == *pause_page;
+        node.display = if active { Display::Flex } else { Display::None };
+        *vis = if active { Visibility::Visible } else { Visibility::Hidden };
+    }
 }
 
 fn sync_main_menu_panels(
@@ -1518,11 +1897,12 @@ fn sync_graphics_labels(
 fn update_day_night_cycle(
     time: Res<Time>,
     phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
     mut cycle: ResMut<DayNightCycle>,
     mut mission: ResMut<MissionState>,
     mut prev_daytime: Local<Option<bool>>,
 ) {
-    if *phase == GamePhase::Playing {
+    if *phase == GamePhase::Playing && !paused.0 {
         cycle.advance(time.delta_secs());
     }
     let is_day = cycle.is_daytime();

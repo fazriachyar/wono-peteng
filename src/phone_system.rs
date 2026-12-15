@@ -3,7 +3,7 @@ use crate::audio::spawn_audio;
 use crate::player::{ContextualTarget, IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
-use crate::{ChapterObjective, DayNightCycle, GamePhase, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, MissionState};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
@@ -15,6 +15,7 @@ impl Plugin for PhonePlugin {
         app.init_resource::<GameAssets>()
             .init_resource::<PhoneState>()
             .init_resource::<IntroJourney>()
+            .init_resource::<QuestInfoBanner>()
             .add_systems(Update, setup_phone_hud.run_if(crate::game_has_started))
             .add_systems(
                 Update,
@@ -24,6 +25,7 @@ impl Plugin for PhonePlugin {
                     render_3d_phone_screen_texture,
                     sync_hud_overlay,
                     sync_quest_panel_collapse,
+                    update_quest_info_banner,
                     handle_phone_chat_scroll,
                 )
                     .chain()
@@ -167,7 +169,7 @@ impl Default for PhoneState {
             camera_target_kind: None,
             unread_messages: 0,
             dirty_screen: true,
-            quest_collapsed: false,
+            quest_collapsed: true,
             scroll_to_bottom: true,
             typing_active: false,
             typing_elapsed: 0.0,
@@ -196,18 +198,43 @@ const INTRO_DIALOGUE_LINES: [&str; 6] = [
     "Jaga diri baik-baik, Bim. Kalau ada suara memanggil dari balik hutan, jangan pernah disahuti.",
 ];
 
-#[cfg(target_os = "android")]
-const CONTROL_HINT: &str =
-    "Kontrol: Joystick jalan | Geser layar lihat | Tombol HP / Kamera / Senter / Pakai";
-#[cfg(not(target_os = "android"))]
-const CONTROL_HINT: &str =
-    "Kontrol: [WASD] Jalan | [E] Interaksi | [F] Senter | [H/Tab] HP | [C] Kamera HP";
-
 #[derive(Component)]
 struct HudTopBarText;
 
+#[derive(Resource)]
+pub struct QuestInfoBanner {
+    pub timer: Timer,
+    pub last_text: String,
+}
+
+impl Default for QuestInfoBanner {
+    fn default() -> Self {
+        let mut timer = Timer::from_seconds(4.5, TimerMode::Once);
+        timer.set_elapsed(timer.duration());
+        Self {
+            timer,
+            last_text: String::new(),
+        }
+    }
+}
+
 #[derive(Component)]
 struct HudTopBarPanel;
+
+#[derive(Component)]
+struct HudPauseButton;
+
+#[derive(Component)]
+struct HudQuestToggleButton;
+
+#[derive(Component)]
+struct QuestDropdownPanel;
+
+#[derive(Component)]
+struct QuestInfoBannerRoot;
+
+#[derive(Component)]
+struct QuestInfoBannerText;
 
 #[derive(Component)]
 struct HudHealthText;
@@ -281,6 +308,7 @@ enum PhoneUiAction {
     ScrollUp,
     ScrollDown,
     ToggleQuestPanel,
+    PauseGame,
 }
 
 fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
@@ -289,24 +317,23 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     }
     *hud_spawned = true;
 
-    // 1. Top-Left Vertical HUD: Bar Nyawa, Bar Napas, & Daftar Quest Aktif
+    // 1. Top-Left Compact HUD: Bar Nyawa & Bar Napas (hemat ruang layar HP)
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(18.0),
+                left: Val::Px(16.0),
                 top: Val::Px(28.0),
-                width: Val::Px(390.0),
-                max_width: Val::Percent(48.0),
-                padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                width: Val::Px(138.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
+                row_gap: Val::Px(4.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.78)),
-            BorderColor(Color::srgba(0.28, 0.36, 0.32, 0.55)),
-            BorderRadius::all(Val::Px(8.0)),
+            BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.45)),
+            BorderColor(Color::srgba(0.28, 0.36, 0.32, 0.40)),
+            BorderRadius::all(Val::Px(6.0)),
             HudTopBarPanel,
         ))
         .with_children(|p| {
@@ -314,35 +341,27 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(3.0),
+                row_gap: Val::Px(2.0),
                 ..default()
             })
             .with_children(|row| {
-                row.spawn(Node {
-                    width: Val::Percent(100.0),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("Nyawa: 100/100"),
-                        TextFont {
-                            font_size: 12.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.95, 0.72, 0.72)),
-                        HudHealthText,
-                    ));
-                });
+                row.spawn((
+                    Text::new("Nyawa: 100/100"),
+                    TextFont {
+                        font_size: 11.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.95, 0.72, 0.72)),
+                    HudHealthText,
+                ));
                 row.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(8.0),
+                        height: Val::Px(7.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.20, 0.05, 0.05, 0.90)),
-                    BorderRadius::all(Val::Px(4.0)),
+                    BackgroundColor(Color::srgba(0.20, 0.05, 0.05, 0.85)),
+                    BorderRadius::all(Val::Px(3.5)),
                 ))
                 .with_children(|track| {
                     track.spawn((
@@ -352,7 +371,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.68, 0.14, 0.14)),
-                        BorderRadius::all(Val::Px(4.0)),
+                        BorderRadius::all(Val::Px(3.5)),
                         HudHealthBarFill,
                     ));
                 });
@@ -362,35 +381,27 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(3.0),
+                row_gap: Val::Px(2.0),
                 ..default()
             })
             .with_children(|row| {
-                row.spawn(Node {
-                    width: Val::Percent(100.0),
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new("Napas: 100%"),
-                        TextFont {
-                            font_size: 12.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.76, 0.94, 0.88)),
-                        HudStaminaText,
-                    ));
-                });
+                row.spawn((
+                    Text::new("Napas: 100%"),
+                    TextFont {
+                        font_size: 11.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.76, 0.94, 0.88)),
+                    HudStaminaText,
+                ));
                 row.spawn((
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(7.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.05, 0.12, 0.13, 0.90)),
-                    BorderRadius::all(Val::Px(4.0)),
+                    BackgroundColor(Color::srgba(0.05, 0.12, 0.13, 0.85)),
+                    BorderRadius::all(Val::Px(3.5)),
                 ))
                 .with_children(|track| {
                     track.spawn((
@@ -400,77 +411,167 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.24, 0.78, 0.66)),
-                        BorderRadius::all(Val::Px(4.0)),
+                        BorderRadius::all(Val::Px(3.5)),
                         HudStaminaBarFill,
                     ));
                 });
             });
+        });
 
-            // Header Daftar Quest + Tombol Collapse/Uncollapse
-            p.spawn(Node {
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::SpaceBetween,
+    // 1b. Top-Right Tombol Pause (38x38 px, aman dari status bar Android)
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(28.0),
+                right: Val::Px(16.0),
+                width: Val::Px(38.0),
+                height: Val::Px(38.0),
                 align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(Val::Px(1.2)),
                 ..default()
-            })
-            .with_children(|hdr| {
-                hdr.spawn((
-                    Text::new("DAFTAR QUEST"),
-                    TextFont {
-                        font_size: 11.5,
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.72, 0.90, 0.78)),
-                ));
-                hdr.spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(26.0),
-                        height: Val::Px(20.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.10, 0.18, 0.14, 0.92)),
-                    BorderColor(Color::srgba(0.36, 0.68, 0.48, 0.82)),
-                    BorderRadius::all(Val::Px(5.0)),
-                    PhoneUiAction::ToggleQuestPanel,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("-"),
-                        TextFont {
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.92, 0.98, 0.94)),
-                        QuestToggleBtnText,
-                    ));
-                });
-            });
+            },
+            BackgroundColor(Color::srgba(0.04, 0.07, 0.06, 0.82)),
+            BorderColor(Color::srgba(0.36, 0.56, 0.44, 0.78)),
+            BorderRadius::all(Val::Px(8.0)),
+            HudPauseButton,
+            PhoneUiAction::PauseGame,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new("||"),
+                TextFont {
+                    font_size: 15.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.96, 0.93)),
+            ));
+        });
 
-            // Daftar Quest Aktif
-            p.spawn((
+    // 1c. Top-Right Tombol Tunggal Quest (di bawah tombol Pause) + Panel Dropdown Quest
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(74.0),
+                right: Val::Px(16.0),
+                height: Val::Px(32.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(Val::Px(1.2)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.82)),
+            BorderColor(Color::srgba(0.36, 0.64, 0.46, 0.80)),
+            BorderRadius::all(Val::Px(8.0)),
+            HudQuestToggleButton,
+            PhoneUiAction::ToggleQuestPanel,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new("Quest 0/4"),
+                TextFont {
+                    font_size: 12.5,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.86, 0.95, 0.88)),
+                QuestToggleBtnText,
+            ));
+        });
+
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(112.0),
+                right: Val::Px(16.0),
+                width: Val::Px(265.0),
+                max_width: Val::Percent(68.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                flex_direction: FlexDirection::Column,
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.86)),
+            BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.72)),
+            BorderRadius::all(Val::Px(8.0)),
+            Visibility::Hidden,
+            QuestDropdownPanel,
+        ))
+        .with_children(|panel| {
+            panel.spawn((
                 Node {
                     width: Val::Percent(100.0),
                     ..default()
                 },
                 Text::new("WONO PETENG — CHAPTER 1"),
                 TextFont {
-                    font_size: 12.5,
+                    font_size: 12.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.84, 0.90, 0.85)),
+                TextColor(Color::srgb(0.86, 0.92, 0.87)),
                 HudTopBarText,
             ));
         });
 
-    // 2. Top-Right Compact Phone Notification Badge / Quick Open Button
-    #[cfg(target_os = "android")]
-    let badge_right = 104.0_f32;
-    #[cfg(not(target_os = "android"))]
-    let badge_right = 20.0_f32;
+    // 1d. Top-Center Auto-Hide Quest Info Banner (narasi cerita / inspeksi objek / HT)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(30.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+            PickingBehavior::IGNORE,
+            Visibility::Hidden,
+            QuestInfoBannerRoot,
+        ))
+        .with_children(|wrap| {
+            wrap.spawn((
+                Node {
+                    width: Val::Percent(68.0),
+                    max_width: Val::Px(440.0),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.78)),
+                BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.65)),
+                BorderRadius::all(Val::Px(8.0)),
+                PickingBehavior::IGNORE,
+            ))
+            .with_children(|pill| {
+                pill.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        ..default()
+                    },
+                    Text::new(""),
+                    TextFont {
+                        font_size: 12.5,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.92, 0.96, 0.91)),
+                    TextLayout::new_with_justify(JustifyText::Center),
+                    PickingBehavior::IGNORE,
+                    QuestInfoBannerText,
+                ));
+            });
+        });
+
+    // 2. Top-Right Compact Phone Notification Badge / Quick Open Button (Desktop)
+    let badge_right = 62.0_f32;
 
     commands
         .spawn((
@@ -995,6 +1096,7 @@ fn handle_phone_ui_buttons(
     assets: Res<GameAssets>,
     touches: Res<Touches>,
     mut phase: ResMut<GamePhase>,
+    mut paused: ResMut<GamePaused>,
     mut intro_journey: ResMut<IntroJourney>,
     mut phone: ResMut<PhoneState>,
     mut mission: ResMut<MissionState>,
@@ -1013,6 +1115,9 @@ fn handle_phone_ui_buttons(
         &InheritedVisibility,
     )>,
 ) {
+    if paused.0 {
+        return;
+    }
     let mut fired_entities = std::collections::HashSet::new();
     for (entity, interaction, action, gt, computed, vis) in &interactions {
         let center = gt.translation().truncate();
@@ -1127,28 +1232,95 @@ fn handle_phone_ui_buttons(
             PhoneUiAction::ToggleQuestPanel => {
                 phone.quest_collapsed = !phone.quest_collapsed;
             }
+            PhoneUiAction::PauseGame => {
+                paused.0 = !paused.0;
+            }
         }
     }
 }
 
 fn sync_quest_panel_collapse(
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
     phone: Res<PhoneState>,
-    mut top_q: Query<(&mut Node, &mut Visibility), With<HudTopBarText>>,
+    intro_journey: Res<IntroJourney>,
+    mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut dropdown_q: Query<(&mut Node, &mut Visibility), With<QuestDropdownPanel>>,
     mut toggle_q: Query<&mut Text, With<QuestToggleBtnText>>,
 ) {
     if let Ok(mut toggle_txt) = toggle_q.get_single_mut() {
-        toggle_txt.0 = if phone.quest_collapsed { "+" } else { "-" }.to_string();
-    }
-    if let Ok((mut top_node, mut top_vis)) = top_q.get_single_mut() {
-        top_node.display = if phone.quest_collapsed {
-            Display::None
+        let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
+        let (done, total) = if is_day {
+            let count = usize::from(intro_journey.briefing_complete)
+                + usize::from(mission.boundary_patrol_complete())
+                + usize::from(mission.logging_evidence_reported)
+                + usize::from(mission.generator_fuel_checked);
+            (count, 4)
         } else {
-            Display::Flex
+            let count = usize::from(
+                mission.generator_running
+                    && mission.house_lights_on
+                    && mission.radio_instructions_received,
+            ) + usize::from(mission.powered_hut_count() == 3)
+                + usize::from(
+                    mission.archive_investigation_complete() && mission.kitchen_window_checked,
+                );
+            (count, 3)
         };
-        *top_vis = if phone.quest_collapsed {
-            Visibility::Hidden
-        } else {
+        toggle_txt.0 = format!("Quest {done}/{total}");
+    }
+    if let Ok((mut dd_node, mut dd_vis)) = dropdown_q.get_single_mut() {
+        let show =
+            *phase == GamePhase::Playing && !paused.0 && !phone.is_open && !phone.quest_collapsed;
+        dd_node.display = if show { Display::Flex } else { Display::None };
+        *dd_vis = if show {
             Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn update_quest_info_banner(
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
+    phone: Res<PhoneState>,
+    mission: Res<MissionState>,
+    mut banner: ResMut<QuestInfoBanner>,
+    mut root_q: Query<&mut Visibility, With<QuestInfoBannerRoot>>,
+    mut text_q: Query<&mut Text, With<QuestInfoBannerText>>,
+) {
+    if *phase == GamePhase::MainMenu {
+        if let Ok(mut vis) = root_q.get_single_mut() {
+            *vis = Visibility::Hidden;
+        }
+        return;
+    }
+
+    if !mission.status_hint.is_empty() && mission.status_hint != banner.last_text {
+        banner.last_text = mission.status_hint.clone();
+        banner.timer.reset();
+        if let Ok(mut txt) = text_q.get_single_mut() {
+            txt.0 = banner.last_text.clone();
+        }
+    }
+
+    if !paused.0 {
+        banner.timer.tick(time.delta());
+    }
+
+    if let Ok(mut vis) = root_q.get_single_mut() {
+        let show = *phase == GamePhase::Playing
+            && !paused.0
+            && !phone.is_open
+            && !banner.timer.finished()
+            && !banner.last_text.is_empty();
+        *vis = if show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
         };
     }
 }
@@ -1212,6 +1384,7 @@ fn update_cutscene_and_phone_input(
     mut commands: Commands,
     assets: Res<GameAssets>,
     time: Res<Time>,
+    paused: Res<GamePaused>,
     controls: Res<PlayerControls>,
     mut intro_journey: ResMut<IntroJourney>,
     mut phase: ResMut<GamePhase>,
@@ -1222,6 +1395,9 @@ fn update_cutscene_and_phone_input(
     stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
 ) {
+    if paused.0 {
+        return;
+    }
     let dt = time.delta_secs();
     let mission_snapshot = MissionUiSnapshot::from(&*mission);
     if phone.mission_snapshot != Some(mission_snapshot) {
@@ -1865,6 +2041,8 @@ struct HudCoreQueries<'w, 's> {
         (&'static mut Node, &'static mut Visibility),
         (
             With<HudTopBarPanel>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
             Without<HudPhoneBadgeButton>,
@@ -1873,6 +2051,42 @@ struct HudCoreQueries<'w, 's> {
             Without<CameraViewfinderRoot>,
             Without<HudScreenFlash>,
             Without<HudCrosshair>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    pause_btn_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<HudPauseButton>,
+            Without<HudQuestToggleButton>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<HudCrosshair>,
+            Without<HudScreenFlash>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
+            Without<crate::MainMenuRoot>,
+            Without<crate::MainMenuPanel>,
+        ),
+    >,
+    quest_btn_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<HudQuestToggleButton>,
+            Without<HudPauseButton>,
+            Without<HudTopBarPanel>,
+            Without<HudPhoneBadgeButton>,
+            Without<HudCrosshair>,
+            Without<HudScreenFlash>,
+            Without<PhoneScreenRoot>,
+            Without<PhoneActionButton>,
+            Without<CameraViewfinderRoot>,
             Without<crate::MainMenuRoot>,
             Without<crate::MainMenuPanel>,
         ),
@@ -1887,6 +2101,8 @@ struct HudCoreQueries<'w, 's> {
         ),
         (
             With<HudPhoneBadgeButton>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -1927,6 +2143,8 @@ struct HudCoreQueries<'w, 's> {
         ),
         (
             With<HudCrosshair>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -1945,6 +2163,8 @@ struct HudCoreQueries<'w, 's> {
         (&'static mut BackgroundColor, &'static mut Visibility),
         (
             With<HudScreenFlash>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudPhoneBadgeButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
@@ -1967,6 +2187,8 @@ struct PhoneUiQueries<'w, 's> {
         &'static mut Visibility,
         (
             With<PhoneScreenRoot>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -2039,6 +2261,8 @@ struct PhoneUiQueries<'w, 's> {
         &'static mut Visibility,
         (
             With<PhoneActionButton>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -2075,6 +2299,8 @@ struct PhoneUiQueries<'w, 's> {
         &'static mut Visibility,
         (
             With<CameraViewfinderRoot>,
+            Without<HudPauseButton>,
+            Without<HudQuestToggleButton>,
             Without<HudTopBarPanel>,
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
@@ -2134,6 +2360,7 @@ struct PhoneUiQueries<'w, 's> {
 #[allow(clippy::too_many_arguments)]
 fn sync_hud_overlay(
     phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
     phone: Res<PhoneState>,
     intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
@@ -2170,14 +2397,13 @@ fn sync_hud_overlay(
     let stamina_locked = stamina.as_ref().is_some_and(|s| s.exhausted_locked);
     let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted || s.exhausted_locked);
     if let Ok(mut st_txt) = hud.stamina_text_q.get_single_mut() {
-        let state_suffix = if stamina_locked {
-            " (KELELAHAN - TIDUR!)"
+        st_txt.0 = if stamina_locked {
+            "Napas: LELAH!".to_string()
         } else if stamina_exhausted {
-            " (TERENGAH)"
+            "Napas: ENGAH".to_string()
         } else {
-            ""
+            format!("Napas: {}%", (stamina_frac * 100.0).round() as u32)
         };
-        st_txt.0 = format!("Napas: {}%{}", (stamina_frac * 100.0).round() as u32, state_suffix);
     }
     if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.get_single_mut() {
         st_bar.width = Val::Percent(stamina_frac * 100.0);
@@ -2219,7 +2445,7 @@ fn sync_hud_overlay(
                     let q_foto = if mission.logging_evidence_reported { "x" } else { " " };
                     let q_solar = if mission.generator_fuel_checked { "x" } else { " " };
                     format!(
-                        "{} ({})\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3 (Kamera HP)\n[{}] Cek solar genset & tidur di kasur\nInfo: {}",
+                        "{} ({})\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3\n[{}] Cek solar genset & tidur di kasur",
                         phase_banner,
                         clock_label,
                         q_sms,
@@ -2227,7 +2453,6 @@ fn sync_hud_overlay(
                         mission.boundary_posts_inspected_count(),
                         q_foto,
                         q_solar,
-                        mission.status_hint
                     )
                 } else {
                     let q_power = if mission.generator_running
@@ -2247,19 +2472,18 @@ fn sync_hud_overlay(
                         " "
                     };
                     format!(
-                        "{} ({})\n[{}] Nyalakan genset, lampu pos & Radio HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur\nInfo: {}",
+                        "{} ({})\n[{}] Nyalakan genset, lampu & HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur",
                         phase_banner,
                         clock_label,
                         q_power,
                         q_cables,
                         mission.powered_hut_count(),
                         q_archive,
-                        mission.status_hint
                     )
                 }
             }
         };
-        top_text.0 = format!("{}\n{}", quest_lines, CONTROL_HINT);
+        top_text.0 = quest_lines;
     }
 
     let elapsed = (0.32 - phone.sms_effect_timer).max(0.0);
@@ -2271,20 +2495,42 @@ fn sync_hud_overlay(
     let shake_x = (elapsed * 92.0).sin() * shake_strength;
     let shake_y = (elapsed * 117.0).cos() * shake_strength;
 
+    let hide_gameplay_hud = *phase == GamePhase::MainMenu || phone.is_open || paused.0;
+
     if let Ok((mut node, mut visibility)) = hud.top_panel_q.get_single_mut() {
-        node.left = Val::Px(18.0 + shake_x);
+        node.left = Val::Px(16.0 + shake_x);
         node.top = Val::Px(28.0 + shake_y);
-        *visibility = if *phase == GamePhase::MainMenu {
+        *visibility = if hide_gameplay_hud {
             Visibility::Hidden
         } else {
-            Visibility::Visible
+            Visibility::Inherited
         };
     }
 
-    // Badge notification pill
+    if let Ok(mut vis) = hud.pause_btn_q.get_single_mut() {
+        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    if let Ok(mut vis) = hud.quest_btn_q.get_single_mut() {
+        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    // Badge notification pill (Desktop)
     if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.get_single_mut() {
-        *vis = if cfg!(not(target_os = "android")) && *phase == GamePhase::Playing && !phone.is_open {
-            Visibility::Visible
+        *vis = if cfg!(not(target_os = "android"))
+            && *phase == GamePhase::Playing
+            && !phone.is_open
+            && !paused.0
+        {
+            Visibility::Inherited
         } else {
             Visibility::Hidden
         };
@@ -2313,7 +2559,7 @@ fn sync_hud_overlay(
             || phone.is_open);
 
     if let Ok((mut vis, mut ch_node, mut ch_bg)) = hud.crosshair_q.get_single_mut() {
-        *vis = if *phase == GamePhase::Playing && !show_phone_screen {
+        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 && !show_phone_screen {
             Visibility::Visible
         } else {
             Visibility::Hidden
