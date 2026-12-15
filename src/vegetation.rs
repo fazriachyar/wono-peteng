@@ -907,7 +907,7 @@ fn prepare_vegetation_assets(
             if all_loaded {
                 // Add slight natural forest palette variations across looks so adjacent trees vary subtly
                 if let Some(ref pine_h) = state.pine_pool {
-                    if let Some(pool) = pools.get_mut(pine_h) {
+                    if let Some(mut pool) = pools.get_mut(pine_h) {
                         pool.add_look(PoolColors {
                             wood: Color::srgb(0.24, 0.17, 0.12),
                             leaves: Color::srgb(0.11, 0.22, 0.10),
@@ -921,7 +921,7 @@ fn prepare_vegetation_assets(
                     }
                 }
                 if let Some(ref oak_h) = state.oak_pool {
-                    if let Some(pool) = pools.get_mut(oak_h) {
+                    if let Some(mut pool) = pools.get_mut(oak_h) {
                         pool.add_look(PoolColors {
                             wood: Color::srgb(0.26, 0.20, 0.14),
                             leaves: Color::srgb(0.14, 0.24, 0.10),

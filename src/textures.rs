@@ -364,7 +364,7 @@ fn apply_external_textures(
     for handle in assets.image_handles() {
         match asset_server.get_load_state(handle.id()) {
             Some(LoadState::Loaded) => {
-                if let Some(img) = images.get_mut(handle) {
+                if let Some(mut img) = images.get_mut(handle) {
                     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                         address_mode_u: ImageAddressMode::Repeat,
                         address_mode_v: ImageAddressMode::Repeat,

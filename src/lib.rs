@@ -822,7 +822,6 @@ pub fn main() {
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
         .init_resource::<PausePage>()
-        .init_resource::<SettingsTouchDrag>()
         .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
         .add_plugins((
@@ -849,7 +848,6 @@ pub fn main() {
                 scroll_settings_panel_system,
                 handle_main_menu_interactions,
                 handle_pause_interactions,
-                sync_responsive_menu_layout,
                 sync_main_menu_panels,
                 sync_pause_overlay,
                 sync_graphics_labels,
@@ -1957,6 +1955,7 @@ fn handle_pause_interactions(
     mut pause_page: ResMut<PausePage>,
     mut settings: ResMut<GraphicsSettings>,
     mut phone: ResMut<phone_system::PhoneState>,
+    mut images: Option<ResMut<Assets<Image>>>,
     touches: Option<Res<Touches>>,
     mut pause_buttons: Query<
         (
@@ -2029,7 +2028,9 @@ fn handle_pause_interactions(
                         phone.is_open = false;
                         *page = MenuPage::Main;
                         *phase = GamePhase::MainMenu;
-                        spawn_main_menu_ui_and_camera(&mut commands, &settings);
+                        if let Some(ref mut imgs) = images {
+                            spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+                        }
                     }
                 }
                 *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
