@@ -3476,7 +3476,7 @@ fn animate_hinged_doors(
         tf.rotation = Quat::from_rotation_y(door.current_yaw);
 
         let handle_target = if diff.abs() > 0.08 { -0.42 } else { 0.0 };
-        for &child in children.iter() {
+        for child in children.iter() {
             if let Ok((mut hp, mut h_tf)) = handle_q.get_mut(child) {
                 hp.press_angle += (handle_target - hp.press_angle) * (dt * 14.0).min(1.0);
                 h_tf.rotation = Quat::from_rotation_z(hp.press_angle);

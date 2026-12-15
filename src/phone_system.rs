@@ -8,6 +8,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use bevy::ui_widgets::Button;
 
 pub struct PhonePlugin;
 
@@ -432,6 +433,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     commands
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(28.0),
@@ -465,6 +467,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     commands
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(74.0),
@@ -633,6 +636,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     commands
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(badge_right),
@@ -798,6 +802,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         scroll_bar
                             .spawn((
                                 Button,
+                                Interaction::None,
                                 Node {
                                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                                     border: UiRect::all(Val::Px(1.0)),
@@ -827,6 +832,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             phone_ui
                 .spawn((
                     Button,
+                    Interaction::None,
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(40.0),
@@ -976,6 +982,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 .with_children(|row| {
                     row.spawn((
                         Button,
+                        Interaction::None,
                         Node {
                             padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.5)),
@@ -999,6 +1006,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
 
                     row.spawn((
                         Button,
+                        Interaction::None,
                         Node {
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.0)),
@@ -1022,6 +1030,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
 
                     row.spawn((
                         Button,
+                        Interaction::None,
                         Node {
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.0)),
@@ -1070,6 +1079,7 @@ fn spawn_phone_tab_button(
 ) {
     let mut entity_cmds = parent.spawn((
         Button,
+        Interaction::None,
         Node {
             flex_grow: 1.0,
             height: Val::Px(34.0),
@@ -1889,7 +1899,9 @@ fn render_3d_phone_screen_texture(
     let Some(img) = images.get_mut(&mats.phone_screen_image) else {
         return;
     };
-    let data = &mut img.data;
+    let Some(data) = img.data.as_mut() else {
+        return;
+    };
 
     let w = 256usize;
     let h = 448usize;

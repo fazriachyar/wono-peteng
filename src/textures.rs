@@ -366,7 +366,7 @@ fn apply_base_color_texture(
     }
 
     for handle in targets {
-        if let Some(material) = materials.get_mut(*handle) {
+        if let Some(mut material) = materials.get_mut(*handle) {
             if material.base_color_texture.as_ref() != Some(texture) {
                 material.base_color_texture = Some(texture.clone());
             }

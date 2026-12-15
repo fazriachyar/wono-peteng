@@ -29,6 +29,7 @@ use bevy_elements::ElementsCamera;
 use bevy_grass::prelude::GrassInteractor;
 use bevy::picking::Pickable;
 use bevy::ui::UiGlobalTransform;
+use bevy::ui_widgets::Button;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 #[cfg(not(target_os = "android"))]
@@ -509,6 +510,7 @@ fn spawn_mobile_action_button(
     commands
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(right),
@@ -552,7 +554,7 @@ fn collect_mobile_controls(
     phone: Res<PhoneState>,
     touches: Res<Touches>,
     mut touch_ev: MessageReader<TouchInput>,
-    windows: Query<&CursorOptions, With<PrimaryWindow>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     all_ui_buttons: Query<
         (
             Entity,

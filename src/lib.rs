@@ -8,6 +8,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
+use bevy::ui_widgets::Button;
 use bevy_elements::ElementsCamera;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
 
@@ -17,6 +18,7 @@ mod meshes;
 mod phone_system;
 mod player;
 mod textures;
+mod vegetation;
 mod world_ch1;
 
 use phone_system::PhonePlugin;
@@ -741,6 +743,7 @@ pub fn main() {
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.42, 0.50, 0.68),
             brightness: 18.0,
+            affects_lightmapped_meshes: true,
         })
         .init_resource::<GamePhase>()
         .init_resource::<GamePaused>()
@@ -999,6 +1002,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                                 footer
                                     .spawn((
                                         Button,
+                                        Interaction::None,
                                         Node {
                                             width: Val::Percent(100.0),
                                             height: Val::Px(44.0),
@@ -1068,6 +1072,7 @@ fn spawn_menu_button(
     parent
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 width: Val::Percent(100.0),
                 max_width: Val::Px(320.0),
@@ -1226,6 +1231,7 @@ fn spawn_setting_row(
                 controls
                     .spawn((
                         Button,
+                        Interaction::None,
                         Node {
                             flex_grow: 1.0,
                             height: Val::Px(38.0),
@@ -1260,6 +1266,7 @@ fn spawn_stepper_button(parent: &mut ChildSpawnerCommands, symbol: &str, action:
     parent
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 width: Val::Px(42.0),
                 height: Val::Px(38.0),
@@ -1636,6 +1643,7 @@ fn spawn_pause_button(parent: &mut ChildSpawnerCommands, label: &str, action: Pa
     parent
         .spawn((
             Button,
+            Interaction::None,
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Px(44.0),
@@ -2207,6 +2215,7 @@ mod tests {
         let menu_camera = app.world_mut().spawn(MainMenuCamera).id();
         app.world_mut().spawn((
             Button,
+            Interaction::None,
             Interaction::Pressed,
             MenuAction::StartGame,
             BackgroundColor(Color::BLACK),
