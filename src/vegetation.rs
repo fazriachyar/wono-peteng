@@ -9,7 +9,6 @@ use crate::{DayNightCycle, GamePhase};
 
 pub const CHUNK_SIZE_METERS: f32 = 16.0;
 pub const GRASS_MAX_RADIUS: f32 = 24.0;
-pub const TREE_MID_RADIUS: f32 = 48.0;
 pub const CHUNK_CULL_RADIUS: f32 = 55.0;
 
 #[derive(Component)]

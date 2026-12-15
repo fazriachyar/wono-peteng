@@ -51,7 +51,7 @@ assets = "assets"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 
 [package.metadata.android.sdk]
-min_sdk_version = 24
+min_sdk_version = 26
 target_sdk_version = 35
 compile_sdk_version = 35
 
