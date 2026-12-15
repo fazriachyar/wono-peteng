@@ -1353,7 +1353,7 @@ fn spawn_world_ch1(
         ));
     });
 
-    if let Some(glass_mat) = materials.get_mut(&mats.glass_window) {
+    if let Some(mut glass_mat) = materials.get_mut(&mats.glass_window) {
         glass_mat.base_color = Color::srgba(0.68, 0.78, 0.84, 0.28);
         glass_mat.alpha_mode = AlphaMode::Blend;
         glass_mat.double_sided = false;
