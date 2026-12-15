@@ -6,7 +6,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::camera::Exposure;
 use bevy::ui::GlobalZIndex;
-use bevy::window::{PresentMode, PrimaryWindow};
+use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
 
 mod assets;
 mod audio;
@@ -364,6 +364,7 @@ pub struct MissionState {
     pub health: f32,
     pub generator_fuel_checked: bool,
     pub is_daytime: bool,
+    pub has_slept_tonight: bool,
     pub save_count: u32,
     pub status_hint: String,
     pub horror_tension: f32,
@@ -538,6 +539,7 @@ impl Default for MissionState {
             health: 100.0,
             generator_fuel_checked: false,
             is_daytime: true,
+            has_slept_tonight: false,
             save_count: 0,
             status_hint: "Berjalan menuju teras Pos Pengawasan Sektor 4...".to_string(),
             horror_tension: 0.18,
@@ -645,7 +647,8 @@ pub fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "WONO PETENG — Chapter 1: Pos Sektor IV (Enhanced)".to_string(),
-                        resolution: (1366.0_f32, 768.0_f32).into(),
+                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+                        resizable: false,
                         ..default()
                     }),
                     ..default()
@@ -667,7 +670,14 @@ pub fn main() {
             PlayerPlugin,
             PhonePlugin,
         ))
-        .add_systems(Startup, setup_main_menu)
+        .add_systems(
+            Startup,
+            (
+                setup_main_menu,
+                #[cfg(target_os = "android")]
+                enable_android_immersive_fullscreen,
+            ),
+        )
         .add_systems(
             Update,
             (
@@ -679,6 +689,8 @@ pub fn main() {
                 apply_graphics_settings,
                 update_mission_progression,
                 animate_horror_atmosphere,
+                #[cfg(target_os = "android")]
+                sync_android_immersive_fullscreen,
             ),
         )
         .run();
@@ -1003,20 +1015,25 @@ fn handle_main_menu_interactions(
     mut mission: Option<ResMut<MissionState>>,
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut intro: Option<ResMut<IntroJourney>>,
+    touches: Res<Touches>,
     #[cfg(not(target_os = "android"))] mut exit_writer: EventWriter<AppExit>,
     mut buttons: Query<
         (
-            &Interaction,
+            Entity,
+            Ref<Interaction>,
             &MenuAction,
             &mut BackgroundColor,
             &mut BorderColor,
+            &GlobalTransform,
+            &ComputedNode,
+            &InheritedVisibility,
         ),
-        (Changed<Interaction>, With<Button>),
+        With<Button>,
     >,
     menu_root_q: Query<Entity, (With<MainMenuRoot>, Without<MainMenuPanel>)>,
     menu_camera_q: Query<Entity, With<MainMenuCamera>>,
 ) {
-    for (interaction, action, mut background, mut border) in &mut buttons {
+    for (entity, interaction, action, mut background, mut border, gt, computed, vis) in &mut buttons {
         if *phase != GamePhase::MainMenu {
             continue;
         }
@@ -1024,7 +1041,23 @@ fn handle_main_menu_interactions(
         if is_disabled_continue {
             continue;
         }
-        match *interaction {
+        let center = gt.translation().truncate();
+        let half = computed.size() * 0.5;
+        let touch_pressed = vis.get()
+            && touches.iter_just_pressed().any(|t| {
+                let p = t.position();
+                (p.x - center.x).abs() <= half.x + 14.0
+                    && (p.y - center.y).abs() <= half.y + 14.0
+            });
+        let effective = if touch_pressed {
+            Interaction::Pressed
+        } else if interaction.is_changed() {
+            *interaction
+        } else {
+            continue;
+        };
+        let _ = entity;
+        match effective {
             Interaction::Pressed => {
                 match action {
                     MenuAction::StartGame => {
@@ -1153,13 +1186,64 @@ fn update_day_night_cycle(
     phase: Res<GamePhase>,
     mut cycle: ResMut<DayNightCycle>,
     mut mission: ResMut<MissionState>,
+    mut prev_daytime: Local<Option<bool>>,
 ) {
     if *phase == GamePhase::Playing {
         cycle.advance(time.delta_secs());
     }
-    mission.is_daytime = cycle.is_daytime();
+    let is_day = cycle.is_daytime();
+    if *prev_daytime == Some(true) && !is_day {
+        mission.has_slept_tonight = false;
+    }
+    *prev_daytime = Some(is_day);
+    mission.is_daytime = is_day;
     let wrapped = cycle.hour_of_day.rem_euclid(24.0);
     mission.chapter_time_minutes = ((wrapped * 60.0).round() as u16) % 1440;
+}
+
+#[cfg(target_os = "android")]
+fn enable_android_immersive_fullscreen() {
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let activity_ptr = ctx.context();
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(activity_ptr.cast()) };
+    if let Ok(window_val) = env.call_method(&activity, "getWindow", "()Landroid/view/Window;", &[]) {
+        if let Ok(window) = window_val.l() {
+            if let Ok(decor_val) =
+                env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])
+            {
+                if let Ok(decor_view) = decor_val.l() {
+                    let flags: i32 = 0x1000 | 0x4 | 0x2 | 0x100 | 0x200 | 0x400;
+                    let _ = env.call_method(
+                        &decor_view,
+                        "setSystemUiVisibility",
+                        "(I)V",
+                        &[jni::objects::JValue::Int(flags)],
+                    );
+                }
+            }
+        }
+    }
+    let _ = env.exception_clear();
+    std::mem::forget(activity);
+}
+
+#[cfg(target_os = "android")]
+fn sync_android_immersive_fullscreen(mut focus_events: EventReader<WindowFocused>) {
+    for ev in focus_events.read() {
+        if ev.focused {
+            enable_android_immersive_fullscreen();
+        }
+    }
 }
 
 fn apply_graphics_settings(

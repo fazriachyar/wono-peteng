@@ -43,6 +43,10 @@ bevy = { version = "0.15", default-features = false, features = [
 ] }
 rand = "0.8"
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
 [profile.dev]
 opt-level = 1
 
@@ -66,6 +70,9 @@ crate-type = ["cdylib", "rlib"]
 [package.metadata.android.signing.release]
 path = "release.keystore"
 keystore_password = "android"
+
+[package.metadata.android.application]
+theme = "@android:style/Theme.NoTitleBar.Fullscreen"
 
 [package.metadata.android.application.activity]
 orientation = "landscape"

@@ -295,7 +295,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(18.0),
-                top: Val::Px(16.0),
+                top: Val::Px(28.0),
                 width: Val::Px(390.0),
                 max_width: Val::Percent(48.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
@@ -478,7 +478,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(badge_right),
-                top: Val::Px(18.0),
+                top: Val::Px(28.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.5)),
                 align_items: AlignItems::Center,
@@ -993,6 +993,7 @@ fn play_phone_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static st
 fn handle_phone_ui_buttons(
     mut commands: Commands,
     assets: Res<GameAssets>,
+    touches: Res<Touches>,
     mut phase: ResMut<GamePhase>,
     mut intro_journey: ResMut<IntroJourney>,
     mut phone: ResMut<PhoneState>,
@@ -1003,10 +1004,27 @@ fn handle_phone_ui_buttons(
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
     mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), (With<PhoneScrollContainer>, Without<PhoneBodyText>)>,
     body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
-    interactions: Query<(&Interaction, &PhoneUiAction), Changed<Interaction>>,
+    interactions: Query<(
+        Entity,
+        Ref<Interaction>,
+        &PhoneUiAction,
+        &GlobalTransform,
+        &ComputedNode,
+        &InheritedVisibility,
+    )>,
 ) {
-    for (interaction, action) in &interactions {
-        if *interaction != Interaction::Pressed {
+    let mut fired_entities = std::collections::HashSet::new();
+    for (entity, interaction, action, gt, computed, vis) in &interactions {
+        let center = gt.translation().truncate();
+        let half = computed.size() * 0.5;
+        let touch_pressed = vis.get()
+            && touches.iter_just_pressed().any(|t| {
+                let p = t.position();
+                (p.x - center.x).abs() <= half.x + 14.0
+                    && (p.y - center.y).abs() <= half.y + 14.0
+            });
+        let ui_pressed = interaction.is_changed() && *interaction == Interaction::Pressed;
+        if !(touch_pressed || ui_pressed) || !fired_entities.insert(entity) {
             continue;
         }
         match action {
@@ -2149,9 +2167,16 @@ fn sync_hud_overlay(
     }
 
     let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
-    let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted);
+    let stamina_locked = stamina.as_ref().is_some_and(|s| s.exhausted_locked);
+    let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted || s.exhausted_locked);
     if let Ok(mut st_txt) = hud.stamina_text_q.get_single_mut() {
-        let state_suffix = if stamina_exhausted { " (TERENGAH)" } else { "" };
+        let state_suffix = if stamina_locked {
+            " (KELELAHAN - TIDUR!)"
+        } else if stamina_exhausted {
+            " (TERENGAH)"
+        } else {
+            ""
+        };
         st_txt.0 = format!("Napas: {}%{}", (stamina_frac * 100.0).round() as u32, state_suffix);
     }
     if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.get_single_mut() {
@@ -2248,7 +2273,7 @@ fn sync_hud_overlay(
 
     if let Ok((mut node, mut visibility)) = hud.top_panel_q.get_single_mut() {
         node.left = Val::Px(18.0 + shake_x);
-        node.top = Val::Px(16.0 + shake_y);
+        node.top = Val::Px(28.0 + shake_y);
         *visibility = if *phase == GamePhase::MainMenu {
             Visibility::Hidden
         } else {
@@ -2517,13 +2542,19 @@ fn sync_hud_overlay(
     let sms_flash = (phone.sms_effect_timer / 0.32).clamp(0.0, 1.0) * 0.09;
     let camera_flash = (phone.camera_flash_timer / 0.14).clamp(0.0, 1.0) * 0.45;
     let flash_alpha = sms_flash.max(camera_flash);
+    let fatigue_vignette = stamina
+        .as_ref()
+        .map_or(0.0, |s| s.fatigue_vignette_alpha.clamp(0.0, 0.62));
     if let Ok((mut color, mut visibility)) = hud.flash_q.get_single_mut() {
-        *color = BackgroundColor(Color::srgba(0.94, 0.98, 0.94, flash_alpha));
-        *visibility = if flash_alpha > 0.005 {
-            Visibility::Visible
+        if flash_alpha > 0.005 {
+            *color = BackgroundColor(Color::srgba(0.94, 0.98, 0.94, flash_alpha));
+            *visibility = Visibility::Visible;
+        } else if fatigue_vignette > 0.005 && *phase == GamePhase::Playing {
+            *color = BackgroundColor(Color::srgba(0.02, 0.01, 0.03, fatigue_vignette));
+            *visibility = Visibility::Visible;
         } else {
-            Visibility::Hidden
-        };
+            *visibility = Visibility::Hidden;
+        }
     }
 }
 

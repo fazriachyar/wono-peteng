@@ -131,7 +131,7 @@ impl FromWorld for GameAssets {
             ),
             ("kentongan", "audio/kentongan.ogg", "audio/kentongan.wav"),
         ];
-        let audio = audio_files
+        let mut audio: HashMap<&'static str, AudioAsset> = audio_files
             .into_iter()
             .map(|(key, ogg, wav)| {
                 (
@@ -144,20 +144,133 @@ impl FromWorld for GameAssets {
             })
             .collect();
 
+        let radio_scene = load_optional(asset_server, "models/radio_ht.glb#Scene0");
+        let generator_scene = load_optional(asset_server, "models/genset.glb#Scene0");
+        let pine_tree_scene = load_optional(asset_server, "models/pine_tree.glb#Scene0");
+        let weathered_wall = load_optional(asset_server, "textures/weathered_wall.png");
+        let heritage_tile = load_optional(asset_server, "textures/heritage_tile.png");
+        let wood_teak = load_optional(asset_server, "textures/wood_teak.png");
+        let rusted_metal = load_optional(asset_server, "textures/rusted_metal.png");
+        let forest_ground = load_optional(asset_server, "textures/forest_ground.png");
+        let tree_bark = load_optional(asset_server, "textures/tree_bark.png");
+        let tree_foliage = load_optional(asset_server, "textures/tree_foliage.png");
+
+        let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
+        let stinger_handle = audio_assets.add(build_jumpscare_stinger_wav());
+        audio.insert(
+            "jumpscare_stinger",
+            AudioAsset {
+                ogg: None,
+                wav_fallback: Some(stinger_handle),
+            },
+        );
+        let breath_handle = audio_assets.add(build_heavy_breath_wav());
+        audio.insert(
+            "breath_heavy",
+            AudioAsset {
+                ogg: None,
+                wav_fallback: Some(breath_handle),
+            },
+        );
+
         Self {
-            radio_scene: load_optional(asset_server, "models/radio_ht.glb#Scene0"),
-            generator_scene: load_optional(asset_server, "models/genset.glb#Scene0"),
-            pine_tree_scene: load_optional(asset_server, "models/pine_tree.glb#Scene0"),
-            weathered_wall: load_optional(asset_server, "textures/weathered_wall.png"),
-            heritage_tile: load_optional(asset_server, "textures/heritage_tile.png"),
-            wood_teak: load_optional(asset_server, "textures/wood_teak.png"),
-            rusted_metal: load_optional(asset_server, "textures/rusted_metal.png"),
-            forest_ground: load_optional(asset_server, "textures/forest_ground.png"),
-            tree_bark: load_optional(asset_server, "textures/tree_bark.png"),
-            tree_foliage: load_optional(asset_server, "textures/tree_foliage.png"),
+            radio_scene,
+            generator_scene,
+            pine_tree_scene,
+            weathered_wall,
+            heritage_tile,
+            wood_teak,
+            rusted_metal,
+            forest_ground,
+            tree_bark,
+            tree_foliage,
             audio,
         }
     }
+}
+
+fn encode_pcm16_wav(samples: &[f32], sample_rate: u32) -> AudioSource {
+    let data_bytes_len = (samples.len() * 2) as u32;
+    let riff_size = 36_u32.saturating_add(data_bytes_len);
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&riff_size.to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // Mono
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes_len.to_le_bytes());
+    for &s in samples {
+        let clamped = s.clamp(-1.0, 1.0);
+        let pcm = (clamped * 32767.0) as i16;
+        bytes.extend_from_slice(&pcm.to_le_bytes());
+    }
+    AudioSource {
+        bytes: std::sync::Arc::from(bytes.into_boxed_slice()),
+    }
+}
+
+fn build_jumpscare_stinger_wav() -> AudioSource {
+    let sr = 22_050_u32;
+    let dur = 0.85_f32;
+    let count = (sr as f32 * dur) as usize;
+    let mut samples = Vec::with_capacity(count);
+    let mut seed: u32 = 0x51A7_E913;
+    for i in 0..count {
+        let t = i as f32 / sr as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+
+        let attack = (t / 0.012).min(1.0);
+        let screech_env = attack * (-t * 3.8).exp();
+        let sub_env = attack * (-t * 2.6).exp();
+
+        // Dissonant high screech + FM metallic shriek
+        let fm = (t * std::f32::consts::TAU * 68.0).sin() * 180.0;
+        let hi_a = (t * std::f32::consts::TAU * (1380.0 + fm)).sin();
+        let hi_b = (t * std::f32::consts::TAU * 1945.0).sin();
+        let hi_c = (t * std::f32::consts::TAU * 2630.0).sin();
+        let screech = (hi_a * 0.45 + hi_b * 0.35 + hi_c * 0.20) * screech_env * 0.72;
+
+        // Heavy sub-bass thump
+        let sub_freq = 56.0 - t * 26.0;
+        let sub = (t * std::f32::consts::TAU * sub_freq).sin() * sub_env * 0.85;
+
+        // Harsh transient burst
+        let burst = noise * (-t * 14.0).exp() * 0.45;
+        samples.push((screech + sub + burst).tanh());
+    }
+    encode_pcm16_wav(&samples, sr)
+}
+
+fn build_heavy_breath_wav() -> AudioSource {
+    let sr = 22_050_u32;
+    let dur = 1.25_f32;
+    let count = (sr as f32 * dur) as usize;
+    let mut samples = Vec::with_capacity(count);
+    let mut seed: u32 = 0x19B3_77C1;
+    let mut lp = 0.0_f32;
+    for i in 0..count {
+        let t = i as f32 / sr as f32;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = ((seed >> 16) as f32 / 32768.0) - 1.0;
+        lp = lp * 0.84 + noise * 0.16;
+        let env = if t < 0.45 {
+            (t / 0.18).min(1.0) * (1.0 - ((t - 0.18).max(0.0) / 0.27).min(1.0)) * 0.55
+        } else {
+            let e = t - 0.45;
+            (e / 0.12).min(1.0) * (-e * 2.8).exp() * 0.85
+        };
+        let rasp = (t * std::f32::consts::TAU * 115.0).sin() * 0.18;
+        samples.push((lp * 2.2 + rasp) * env);
+    }
+    encode_pcm16_wav(&samples, sr)
 }
 
 fn load_optional<T: Asset>(

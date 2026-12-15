@@ -43,6 +43,7 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerControls>()
             .init_resource::<StaminaState>()
+            .init_resource::<TouchTracker>()
             .init_resource::<ContextualTarget>()
             .init_resource::<IntroJourney>()
             .init_resource::<HorrorCameraFocus>()
@@ -52,6 +53,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 Update,
                 (
+                    update_sleep_deprivation,
                     player_look_and_move,
                     update_contextual_target,
                     animate_bima_body_and_hands,
@@ -115,6 +117,7 @@ pub struct HorrorCameraFocus {
     pub target_pos: Option<Vec3>,
     pub remaining: f32,
     pub duration: f32,
+    pub trauma: f32,
     pub(crate) queued_targets: VecDeque<(Vec3, f32)>,
 }
 
@@ -124,6 +127,7 @@ impl Default for HorrorCameraFocus {
             target_pos: None,
             remaining: 0.0,
             duration: 2.0,
+            trauma: 0.0,
             queued_targets: VecDeque::new(),
         }
     }
@@ -163,12 +167,22 @@ impl Default for IntroJourney {
     }
 }
 
+#[derive(Resource, Default)]
+pub struct TouchTracker {
+    pub analog_finger: Option<u64>,
+    pub look_finger: Option<u64>,
+    pub ui_fingers: HashSet<u64>,
+    pub smoothed_look_delta: Vec2,
+}
+
 #[derive(Resource)]
 pub struct StaminaState {
     pub current: f32,
     pub recovery_delay: f32,
     pub exhausted: bool,
+    pub exhausted_locked: bool,
     pub breath_phase: f32,
+    pub fatigue_vignette_alpha: f32,
 }
 
 impl Default for StaminaState {
@@ -177,7 +191,9 @@ impl Default for StaminaState {
             current: 1.0,
             recovery_delay: 0.0,
             exhausted: false,
+            exhausted_locked: false,
             breath_phase: 0.0,
+            fatigue_vignette_alpha: 0.0,
         }
     }
 }
@@ -202,6 +218,7 @@ pub struct PlayerRoot {
 pub struct PlayerCamera {
     pub base_fov: f32,
     pub(crate) focus_zoom: f32,
+    pub(crate) sprint_fov_alpha: f32,
 }
 
 #[derive(Component)]
@@ -507,7 +524,16 @@ fn spawn_mobile_action_button(
 fn collect_mobile_controls(
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    buttons: Query<(
+    all_ui_buttons: Query<
+        (
+            Entity,
+            &GlobalTransform,
+            &ComputedNode,
+            &InheritedVisibility,
+        ),
+        With<Button>,
+    >,
+    mobile_buttons: Query<(
         Entity,
         Ref<Interaction>,
         &MobileActionButton,
@@ -517,6 +543,7 @@ fn collect_mobile_controls(
     )>,
     mut knob_q: Query<&mut Node, With<MobileJoystickKnob>>,
     mut controls: ResMut<PlayerControls>,
+    mut tracker: ResMut<TouchTracker>,
     mut pressed_buttons: Local<HashSet<Entity>>,
 ) {
     controls.movement = Vec2::ZERO;
@@ -530,19 +557,80 @@ fn collect_mobile_controls(
     controls.advance_just_pressed = touches.any_just_pressed();
     controls.mouse_left_just_pressed = false;
 
-    let mut button_rects: Vec<(Vec2, Vec2)> = Vec::new();
-    for (entity, interaction, button, gt, computed, vis) in &buttons {
+    let active_ids: HashSet<u64> = touches.iter().map(|t| t.id()).collect();
+    tracker.ui_fingers.retain(|id| active_ids.contains(id));
+    if tracker
+        .analog_finger
+        .is_some_and(|id| !active_ids.contains(&id))
+    {
+        tracker.analog_finger = None;
+    }
+    if tracker
+        .look_finger
+        .is_some_and(|id| !active_ids.contains(&id))
+    {
+        tracker.look_finger = None;
+    }
+
+    let (width, height) = windows
+        .get_single()
+        .map_or((1280.0, 720.0), |w| (w.width(), w.height()));
+    let joystick_center = Vec2::new(96.0, height - 96.0);
+
+    for touch in touches.iter_just_pressed() {
+        let pos = touch.position();
+        let hit_ui = all_ui_buttons.iter().any(|(_, gt, computed, vis)| {
+            if !vis.get() {
+                return false;
+            }
+            let center = gt.translation().truncate();
+            let half = computed.size() * 0.5;
+            half.x > 1.0
+                && half.y > 1.0
+                && (pos.x - center.x).abs() <= half.x + 14.0
+                && (pos.y - center.y).abs() <= half.y + 14.0
+        });
+        if hit_ui {
+            tracker.ui_fingers.insert(touch.id());
+            continue;
+        }
+        if pos.x < width * 0.45
+            && (pos - joystick_center).length() < 120.0
+            && tracker.analog_finger.is_none()
+        {
+            tracker.analog_finger = Some(touch.id());
+        } else if tracker.look_finger.is_none() {
+            tracker.look_finger = Some(touch.id());
+        }
+    }
+
+    for touch in touches.iter() {
+        let id = touch.id();
+        if tracker.ui_fingers.contains(&id) {
+            continue;
+        }
+        if Some(id) == tracker.analog_finger {
+            let offset = touch.position() - joystick_center;
+            controls.movement = Vec2::new(offset.x, offset.y).clamp_length_max(56.0) / 56.0;
+        } else if Some(id) == tracker.look_finger {
+            controls.look_delta += touch.delta() * 1.35;
+        }
+    }
+
+    if let Ok(mut knob) = knob_q.get_single_mut() {
+        knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
+        knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
+    }
+
+    for (entity, interaction, button, gt, computed, vis) in &mobile_buttons {
         let is_visible = vis.get();
         let center = gt.translation().truncate();
         let half = computed.size() * 0.5;
-        if is_visible && half.x > 1.0 && half.y > 1.0 {
-            button_rects.push((center, half));
-        }
         let touch_hit = is_visible
             && touches.iter().any(|t| {
                 let pos = t.position();
-                (pos.x - center.x).abs() <= half.x + 10.0
-                    && (pos.y - center.y).abs() <= half.y + 10.0
+                (pos.x - center.x).abs() <= half.x + 14.0
+                    && (pos.y - center.y).abs() <= half.y + 14.0
             });
         let pressed = is_visible && (*interaction == Interaction::Pressed || touch_hit);
         let just_pressed = pressed && pressed_buttons.insert(entity);
@@ -557,34 +645,6 @@ fn collect_mobile_controls(
             MobileAction::Flashlight => controls.flashlight_just_pressed |= just_pressed,
             MobileAction::Camera => controls.camera_just_pressed |= just_pressed,
             MobileAction::Submit => controls.submit_just_pressed |= just_pressed,
-        }
-    }
-
-    if let Ok(window) = windows.get_single() {
-        let height = window.height();
-        let width = window.width();
-        let joystick_center = Vec2::new(96.0, height - 96.0);
-
-        for touch in touches.iter() {
-            let start = touch.start_position();
-            let on_button = button_rects.iter().any(|(center, half)| {
-                (start.x - center.x).abs() <= half.x + 10.0
-                    && (start.y - center.y).abs() <= half.y + 10.0
-            });
-            if on_button {
-                continue;
-            }
-            if start.x < width * 0.45 && (start - joystick_center).length() < 112.0 {
-                let offset = touch.position() - joystick_center;
-                controls.movement = Vec2::new(offset.x, offset.y).clamp_length_max(56.0) / 56.0;
-            } else if start.x > width * 0.40 && start.y < height - 185.0 {
-                controls.look_delta += touch.delta() * 1.15;
-            }
-        }
-
-        if let Ok(mut knob) = knob_q.get_single_mut() {
-            knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
-            knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
         }
     }
 }
@@ -715,7 +775,7 @@ fn spawn_bima_player(
                 .spawn((
                     Camera3d::default(),
                     Projection::Perspective(PerspectiveProjection {
-                        fov: 75.0_f32.to_radians(),
+                        fov: 70.0_f32.to_radians(),
                         ..default()
                     }),
                     Msaa::Off,
@@ -730,8 +790,9 @@ fn spawn_bima_player(
                         ..default()
                     },
                     PlayerCamera {
-                        base_fov: 75.0_f32.to_radians(),
+                        base_fov: 70.0_f32.to_radians(),
                         focus_zoom: 0.0,
+                        sprint_fov_alpha: 0.0,
                     },
                 ))
                 .with_children(|cam| {
@@ -866,12 +927,52 @@ fn manage_cursor_lock(
     }
 }
 
+fn update_sleep_deprivation(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut mission: ResMut<MissionState>,
+    mut stamina: ResMut<StaminaState>,
+    mut breath_sfx_timer: Local<f32>,
+) {
+    let dt = time.delta_secs();
+    let sleep_deprived = *phase == GamePhase::Playing
+        && cycle
+            .as_ref()
+            .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
+        && !mission.has_slept_tonight;
+
+    if sleep_deprived {
+        stamina.current = (stamina.current - dt * 0.06).max(0.0);
+        if stamina.current <= f32::EPSILON {
+            stamina.current = 0.0;
+            stamina.exhausted = true;
+            stamina.exhausted_locked = true;
+        }
+        if stamina.exhausted_locked {
+            mission.health = (mission.health - 2.2 * dt).max(0.0);
+            stamina.fatigue_vignette_alpha =
+                0.22 + ((time.elapsed_secs() * 2.4).sin() * 0.5 + 0.5) * 0.24;
+            *breath_sfx_timer += dt;
+            if *breath_sfx_timer >= 3.0 {
+                *breath_sfx_timer = 0.0;
+                play_sfx(&mut commands, &assets, "breath_heavy");
+            }
+        }
+    } else {
+        stamina.fatigue_vignette_alpha = (stamina.fatigue_vignette_alpha - dt * 0.8).max(0.0);
+    }
+}
+
 fn player_look_and_move(
     time: Res<Time>,
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     controls: Res<PlayerControls>,
     settings: Option<Res<GraphicsSettings>>,
+    mut tracker: ResMut<TouchTracker>,
     mut horror_focus: ResMut<HorrorCameraFocus>,
     mut stamina: ResMut<StaminaState>,
     mut intro_journey: ResMut<IntroJourney>,
@@ -902,16 +1003,21 @@ fn player_look_and_move(
     let zoom_blend = (1.0 - (-4.2 * dt).exp()).clamp(0.0, 1.0);
     camera.focus_zoom += (focus_zoom_target - camera.focus_zoom) * zoom_blend;
     let intro_walk_active = *phase == GamePhase::IntroSmsCutscene && !intro_journey.arrived;
+    let look_blend = (1.0 - (-24.0 * dt).exp()).clamp(0.0, 1.0);
     if can_control && !focus_active {
+        tracker.smoothed_look_delta = tracker
+            .smoothed_look_delta
+            .lerp(controls.look_delta, look_blend);
         let sens = settings.as_ref().map_or(1.0, |s| s.camera_sensitivity.multiplier());
-        player.yaw -= controls.look_delta.x * 0.0022 * sens;
-        player.pitch = (player.pitch - controls.look_delta.y * 0.0020 * sens).clamp(-1.32, 1.32);
+        player.yaw -= tracker.smoothed_look_delta.x * 0.0024 * sens;
+        player.pitch = (player.pitch - tracker.smoothed_look_delta.y * 0.0022 * sens)
+            .clamp(-1.32, 1.32);
         player.sway_offset = player.sway_offset.lerp(
             Vec2::new(
-                -controls.look_delta.x * 0.0008,
-                controls.look_delta.y * 0.0008,
+                -tracker.smoothed_look_delta.x * 0.0008,
+                tracker.smoothed_look_delta.y * 0.0008,
             ),
-            (dt * 12.0).min(1.0),
+            (dt * 14.0).min(1.0),
         );
     } else if intro_walk_active {
         intro_journey.elapsed = (intro_journey.elapsed + dt).min(INTRO_WALK_DURATION);
@@ -959,16 +1065,18 @@ fn player_look_and_move(
         move_input = Vec2::new(0.0, -2.65 * start_stop * finish_stop);
     }
 
-    let sprint_requested =
-        can_control && controls.sprint_pressed && move_input.length_squared() > 0.01;
+    let sprint_requested = can_control
+        && controls.sprint_pressed
+        && move_input.length_squared() > 0.01
+        && !stamina.exhausted_locked;
     let sprinting = advance_stamina(&mut stamina, sprint_requested, dt);
 
     let speed = if sprinting {
-        2.45 + (4.5 - 2.45) * stamina.current
+        4.6 + (6.3 - 4.6) * stamina.current
     } else {
-        2.45
+        3.0
     } * if sprinting && !carried_cable_q.is_empty() {
-        0.78
+        0.82
     } else {
         1.0
     };
@@ -978,9 +1086,9 @@ fn player_look_and_move(
         move_input * speed
     };
     let acceleration = if move_input.length_squared() > 0.01 {
-        8.0
+        11.5
     } else {
-        6.0
+        8.5
     };
     let velocity_blend = (1.0 - (-acceleration * dt).exp()).clamp(0.0, 1.0);
     player.movement_velocity = player
@@ -1111,12 +1219,32 @@ fn player_look_and_move(
         0.0
     };
     cam_tf.translation.y += exhaust_sway;
+    horror_focus.trauma = (horror_focus.trauma - dt * 1.35).max(0.0);
+    if horror_focus.trauma > 0.001 {
+        let t_shake = time.elapsed_secs() * 52.0;
+        let shake_amp = horror_focus.trauma * horror_focus.trauma * 0.055;
+        cam_tf.translation.x += t_shake.sin() * shake_amp;
+        cam_tf.translation.y += (t_shake * 1.31).cos() * shake_amp;
+        cam_tf.rotation = cam_tf.rotation
+            * Quat::from_euler(
+                EulerRot::XYZ,
+                (t_shake * 1.7).sin() * shake_amp * 0.8,
+                (t_shake * 1.2).cos() * shake_amp * 0.8,
+                (t_shake * 2.1).sin() * shake_amp * 1.4,
+            );
+    }
+
+    let fov_blend = (1.0 - (-8.0 * dt).exp()).clamp(0.0, 1.0);
+    camera.sprint_fov_alpha += ((if sprinting { 1.0 } else { 0.0 }) - camera.sprint_fov_alpha) * fov_blend;
+    let dynamic_base_fov = 70.0_f32.to_radians()
+        + (82.0_f32.to_radians() - 70.0_f32.to_radians()) * camera.sprint_fov_alpha;
+
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
     if let Projection::Perspective(perspective) = &mut *projection {
         let zoomed_fov =
-            camera.base_fov + (60.0_f32.to_radians() - camera.base_fov) * camera.focus_zoom;
-        perspective.fov = (zoomed_fov - fatigue * 0.035 + breath_pulse)
-            .clamp(60.0_f32.to_radians() - 0.05, camera.base_fov + 0.005);
+            dynamic_base_fov + (60.0_f32.to_radians() - dynamic_base_fov) * camera.focus_zoom;
+        perspective.fov = (zoomed_fov - fatigue * 0.028 + breath_pulse)
+            .clamp(60.0_f32.to_radians() - 0.05, 83.0_f32.to_radians());
     }
 }
 
@@ -1133,14 +1261,17 @@ fn focus_angles(camera_position: Vec3, target_position: Vec3) -> Option<(f32, f3
 }
 
 fn advance_stamina(stamina: &mut StaminaState, sprint_requested: bool, dt: f32) -> bool {
-    let sprinting = sprint_requested && !stamina.exhausted && stamina.current > 0.0;
+    let sprinting = sprint_requested
+        && !stamina.exhausted
+        && !stamina.exhausted_locked
+        && stamina.current > 0.0;
     if sprinting {
         stamina.current = (stamina.current - dt * 0.24).max(0.0);
         stamina.recovery_delay = 1.2;
         if stamina.current <= f32::EPSILON {
             stamina.exhausted = true;
         }
-    } else if !sprint_requested {
+    } else if !sprint_requested && !stamina.exhausted_locked {
         if stamina.recovery_delay > 0.0 {
             stamina.recovery_delay = (stamina.recovery_delay - dt).max(0.0);
         } else {
@@ -1341,6 +1472,15 @@ fn animate_bima_body_and_hands(
                 lens.0 = mats.flashlight_lens_on.clone();
             }
         }
+        if arm.is_on && horror_focus.trauma > 0.35 {
+            for mut beam in &mut beam_q {
+                beam.intensity = 420_000.0;
+            }
+        } else if arm.is_on {
+            for mut beam in &mut beam_q {
+                beam.intensity = 280_000.0;
+            }
+        }
         *r_vis = if arm.is_on {
             Visibility::Inherited
         } else {
@@ -1495,6 +1635,7 @@ fn handle_world_interactions(
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
+    mut stamina: ResMut<StaminaState>,
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut cable_network: ResMut<PowerCableNetwork>,
     mut horror_appearances: ResMut<HorrorAppearanceQueue>,
@@ -1564,12 +1705,22 @@ fn handle_world_interactions(
                         .to_string();
                 return;
             }
-            if !mission.is_daytime && !mission.night_quests_complete() {
+            let late_night_exhausted = cycle
+                .as_ref()
+                .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
+                && !mission.has_slept_tonight;
+            if !mission.is_daytime && !mission.night_quests_complete() && !late_night_exhausted {
                 mission.status_hint =
                     "Tugas jaga malam belum selesai. Selesaikan patroli & investigasi pos sebelum beristirahat."
                         .to_string();
                 return;
             }
+            mission.has_slept_tonight = true;
+            stamina.exhausted_locked = false;
+            stamina.exhausted = false;
+            stamina.current = 1.0;
+            stamina.fatigue_vignette_alpha = 0.0;
+            mission.health = (mission.health + 45.0).min(100.0);
             if let Some(ref mut day_cycle) = cycle {
                 day_cycle.sleep_to_next_phase();
                 mission.is_daytime = day_cycle.is_daytime();
@@ -1892,9 +2043,7 @@ fn handle_world_interactions(
                 mission.powered_hut_count()
             );
 
-            if cable_network.connected_count() >= 2 {
-                horror_appearances.request(p_tf.translation, None, HorrorTrigger::Cabin(panel.id));
-            }
+
             return;
         }
     }
@@ -2125,8 +2274,9 @@ mod tests {
                 Transform::from_xyz(0.0, 1.66, 0.0),
                 Projection::Perspective(PerspectiveProjection::default()),
                 PlayerCamera {
-                    base_fov: 75.0_f32.to_radians(),
+                    base_fov: 70.0_f32.to_radians(),
                     focus_zoom: 0.0,
+                    sprint_fov_alpha: 0.0,
                 },
             ))
             .id();

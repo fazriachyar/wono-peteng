@@ -189,6 +189,7 @@ pub enum HorrorTrigger {
     KitchenWindow,
     ReturnPath,
     GeneratorAnomaly,
+    CableWalkJumpscare,
 }
 
 #[derive(Clone, Copy)]
@@ -434,9 +435,10 @@ fn nearest_tree_peek_placement(
     let side = match trigger {
         HorrorTrigger::BoundaryOffering | HorrorTrigger::Cabin(2) => -1.0,
         HorrorTrigger::Cabin(1) | HorrorTrigger::KitchenWindow => 1.0,
-        HorrorTrigger::Cabin(0) | HorrorTrigger::ReturnPath | HorrorTrigger::GeneratorAnomaly => {
-            -1.0
-        }
+        HorrorTrigger::Cabin(0)
+        | HorrorTrigger::ReturnPath
+        | HorrorTrigger::GeneratorAnomaly
+        | HorrorTrigger::CableWalkJumpscare => -1.0,
         HorrorTrigger::Cabin(_) => 1.0,
     };
     let tree_ground = Vec3::new(
@@ -1839,12 +1841,19 @@ fn update_chapter_horror_events(
     time: Res<Time>,
     phase: Res<GamePhase>,
     mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
     mut events: ResMut<WorldHorrorState>,
     mut appearances: ResMut<HorrorAppearanceQueue>,
-    player_q: Query<&GlobalTransform, With<PlayerRoot>>,
+    player_q: Query<(&GlobalTransform, &PlayerRoot)>,
+    carried_cable_q: Query<(), With<CarriedCable>>,
+    colliders: Query<(&Transform, &WallCollider), Without<PlayerRoot>>,
+    mut scare_timer: Local<f32>,
+    mut scare_cooldown: Local<f32>,
+    mut rng_seed: Local<u32>,
 ) {
     let dt = time.delta_secs();
     events.porch_flicker_remaining = (events.porch_flicker_remaining - dt).max(0.0);
+    *scare_cooldown = (*scare_cooldown - dt).max(0.0);
     if *phase != GamePhase::Playing || mission.is_daytime {
         return;
     }
@@ -1853,7 +1862,7 @@ fn update_chapter_horror_events(
     if powered_huts > events.observed_powered_huts {
         if events.observed_powered_huts < 2 && powered_huts >= 2 {
             events.porch_flicker_remaining = 2.4;
-            if let Ok(player) = player_q.get_single() {
+            if let Ok((player, _)) = player_q.get_single() {
                 let player_pos = player.translation();
                 let mut dark_direction =
                     Vec3::new(player_pos.x.signum(), 0.0, player_pos.z.signum());
@@ -1875,7 +1884,7 @@ fn update_chapter_horror_events(
         events.observed_powered_huts = powered_huts;
     }
 
-    let Ok(player) = player_q.get_single() else {
+    let Ok((player, player_root)) = player_q.get_single() else {
         return;
     };
     let player_pos = player.translation();
@@ -1888,9 +1897,50 @@ fn update_chapter_horror_events(
         appearances.request(player_pos, None, HorrorTrigger::ReturnPath);
         events.return_scare_triggered = true;
     }
+
+    let hour = cycle.as_ref().map_or(21.0, |c| c.hour_of_day.rem_euclid(24.0));
+    let is_jumpscare_window = hour >= 20.0 || hour < 4.0;
+    let is_pulling_cable = !carried_cable_q.is_empty();
+    let is_walking = player_root.movement_velocity.length_squared() > 0.5;
+    if is_jumpscare_window && is_pulling_cable && is_walking && *scare_cooldown <= 0.0 {
+        *scare_timer += dt;
+        if *scare_timer >= 4.5 {
+            *scare_timer = 0.0;
+            if *rng_seed == 0 {
+                *rng_seed = 0x9E37_79B9;
+            }
+            *rng_seed = rng_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let roll = ((*rng_seed >> 16) as f32) / 65536.0;
+            if roll < 0.38 {
+                let forward_xz = Vec3::new(-player_root.yaw.sin(), 0.0, -player_root.yaw.cos())
+                    .normalize_or_zero();
+                let sx = player_pos.x + forward_xz.x * 2.4;
+                let sz = player_pos.z + forward_xz.z * 2.4;
+                let sy = terrain_height_at(sx, sz);
+                let spawn_pos = Vec3::new(sx, sy, sz);
+
+                let inside_house = sx.abs() < 6.4 && sz > -7.2 && sz < 7.6;
+                let blocked_by_collider = colliders.iter().any(|(c_tf, col)| {
+                    let dx = (sx - c_tf.translation.x).abs();
+                    let dz = (sz - c_tf.translation.z).abs();
+                    dx < col.half_extents.x + 0.85 && dz < col.half_extents.z + 0.85
+                });
+                if !inside_house && !blocked_by_collider {
+                    appearances.request(
+                        spawn_pos,
+                        Some(player_pos),
+                        HorrorTrigger::CableWalkJumpscare,
+                    );
+                    *scare_cooldown = 16.0;
+                }
+            }
+        }
+    }
 }
 
 fn update_horror_appearance(
+    mut commands: Commands,
+    assets: Res<GameAssets>,
     time: Res<Time>,
     cycle: Option<Res<DayNightCycle>>,
     mut appearances: ResMut<HorrorAppearanceQueue>,
@@ -1914,6 +1964,31 @@ fn update_horror_appearance(
 
     if horror.active {
         horror.elapsed += time.delta_secs();
+        if horror.trigger == Some(HorrorTrigger::CableWalkJumpscare) {
+            let t = horror.elapsed;
+            let lunge = (t / 0.35).clamp(0.0, 1.0);
+            let target_lunge = horror.peek_position.lerp(horror.hidden_position, 0.42 * lunge);
+            let jitter_x = (t * 58.0).sin() * 0.14;
+            let jitter_y = (t * 73.0).cos() * 0.09;
+            transform.translation = target_lunge + Vec3::new(jitter_x, jitter_y, 0.0);
+            let look_dir = (horror.hidden_position - transform.translation).with_y(0.0);
+            if look_dir.length_squared() > 0.001 {
+                let base_yaw = (-look_dir.x).atan2(-look_dir.z);
+                transform.rotation =
+                    Quat::from_rotation_y(base_yaw + (t * 42.0).sin() * 0.12);
+            }
+            *visibility = if (t * 44.0).sin() > -0.45 {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+            if t >= 0.75 {
+                *visibility = Visibility::Hidden;
+                horror.active = false;
+            }
+            return;
+        }
+
         if horror.elapsed >= 1.55 {
             let retreat = ((horror.elapsed - 1.55) / 0.65).clamp(0.0, 1.0);
             transform.translation = horror.peek_position.lerp(horror.hidden_position, retreat);
@@ -1933,6 +2008,35 @@ fn update_horror_appearance(
     let Some(request) = appearances.pending.pop_front() else {
         return;
     };
+
+    if request.trigger == HorrorTrigger::CableWalkJumpscare {
+        let player_pos = request.outward.unwrap_or(request.origin);
+        let look_dir = (player_pos - request.origin).with_y(0.0);
+        let facing = if look_dir.length_squared() > 0.001 {
+            Quat::from_rotation_y((-look_dir.x).atan2(-look_dir.z))
+        } else {
+            Quat::IDENTITY
+        };
+        transform.translation = request.origin;
+        transform.rotation = facing;
+        *visibility = Visibility::Visible;
+        horror.active = true;
+        horror.elapsed = 0.0;
+        horror.peek_position = request.origin;
+        horror.hidden_position = player_pos;
+        horror.trigger = Some(HorrorTrigger::CableWalkJumpscare);
+        camera_focus.trigger(request.origin + Vec3::Y * 1.55, 0.75);
+        camera_focus.trauma = 1.0;
+        spawn_audio(
+            &mut commands,
+            &assets,
+            "jumpscare_stinger",
+            PlaybackSettings::DESPAWN.with_volume(Volume::new(0.95)),
+            None,
+        );
+        return;
+    }
+
     let placement = nearest_tree_peek_placement(
         request.origin,
         request.outward,
