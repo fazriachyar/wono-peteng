@@ -38,8 +38,30 @@ pub enum GamePhase {
     ChapterComplete,
 }
 
+#[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GameplayVegetationState {
+    #[default]
+    MainMenu,
+    ActiveGameplay,
+}
+
 pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
     *phase != GamePhase::MainMenu
+}
+
+fn sync_gameplay_vegetation_state(
+    phase: Res<GamePhase>,
+    current_state: Res<State<GameplayVegetationState>>,
+    mut next_state: ResMut<NextState<GameplayVegetationState>>,
+) {
+    let desired = if *phase == GamePhase::MainMenu {
+        GameplayVegetationState::MainMenu
+    } else {
+        GameplayVegetationState::ActiveGameplay
+    };
+    if *current_state.get() != desired {
+        next_state.set(desired);
+    }
 }
 
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -748,6 +770,7 @@ pub fn main() {
             affects_lightmapped_meshes: true,
         })
         .init_resource::<GamePhase>()
+        .init_state::<GameplayVegetationState>()
         .init_resource::<GamePaused>()
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
@@ -784,6 +807,7 @@ pub fn main() {
                 apply_graphics_settings,
                 update_mission_progression,
                 animate_horror_atmosphere,
+                sync_gameplay_vegetation_state,
                 #[cfg(target_os = "android")]
                 sync_android_immersive_fullscreen,
             ),

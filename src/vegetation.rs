@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
@@ -9,21 +9,21 @@ use bevy::prelude::*;
 use bevy::reflect::TypePath;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
-use bevy_flora::{
-    BuildInBackground, FloraPlugin, FloraWind, ProceduralTree, TreeAge, TreeLod, TreePreset,
-};
+use bevy_flora::{FloraPlugin, FloraWind, ProceduralTree, TreeAge, TreeLod, TreePreset};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::meshes::terrain_height_at;
 use crate::player::PlayerRoot;
-use crate::GamePhase;
+use crate::world_ch1::{Tree, WallCollider};
+use crate::{GamePhase, GameplayVegetationState};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
+pub const FOREST_RADIUS_METERS: f32 = 75.0;
 pub const GRASS_SHOW_RADIUS: f32 = 26.0;
 pub const GRASS_HIDE_RADIUS: f32 = 28.0;
-pub const TREE_SHOW_RADIUS: f32 = 44.0;
-pub const TREE_HIDE_RADIUS: f32 = 48.0;
+pub const TREE_SHOW_RADIUS: f32 = 48.0;
+pub const TREE_HIDE_RADIUS: f32 = 52.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
 pub struct GrassWindExtension {}
@@ -62,6 +62,9 @@ impl FromWorld for SharedGrassMaterial {
 pub struct ForestVegetationEntity;
 
 #[derive(Component)]
+pub struct ForestFloraEntity;
+
+#[derive(Component)]
 pub struct VegetationChunk {
     pub center: Vec2,
     pub is_grass: bool,
@@ -73,20 +76,6 @@ struct FloraCalibrated;
 struct PreparedGrassChunk {
     center: Vec2,
     mesh: Mesh,
-}
-
-#[derive(Resource, Default)]
-struct PendingVegetationQueue {
-    grass_chunks: VecDeque<PreparedGrassChunk>,
-    flora_spawns: VecDeque<FloraSpawnItem>,
-}
-
-struct FloraSpawnItem {
-    pos: Vec2,
-    gx: i32,
-    gz: i32,
-    idx: usize,
-    is_understory: bool,
 }
 
 #[derive(Resource, Default)]
@@ -104,13 +93,18 @@ impl Plugin for VegetationAtmospherePlugin {
             FloraPlugin,
         ))
         .init_resource::<SharedGrassMaterial>()
-        .init_resource::<PendingVegetationQueue>()
         .init_resource::<FloraCalibrationCache>()
+        .add_systems(
+            OnEnter(GameplayVegetationState::ActiveGameplay),
+            (spawn_forest_vegetation, spawn_forest_flora_on_enter),
+        )
+        .add_systems(
+            OnExit(GameplayVegetationState::ActiveGameplay),
+            (despawn_forest_vegetation, despawn_forest_flora_on_exit),
+        )
         .add_systems(
             Update,
             (
-                manage_vegetation_lifecycle,
-                stream_vegetation_chunks,
                 calibrate_flora_materials,
                 update_vegetation_chunk_lod,
                 sync_flora_wind,
@@ -121,7 +115,8 @@ impl Plugin for VegetationAtmospherePlugin {
 
 /// Analytical Signed Distance Field (SDF) exclusion mask:
 /// returns `< 0.0` inside the dirt trail (`< 1.60m`), house dinas, porches,
-/// genset pad, or remote huts so 0 grass blades or trees penetrate floors/roads.
+/// genset pad, remote huts, or boundary posts so 0 grass blades or trees penetrate floors/roads.
+/// For trees, require `>= 0.6` (which enforces `>= 2.20m` from the dirt trail axis).
 pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
     // 1. Dirt patrol trail along X = 0, Z in [8.0, 76.0] (half-width 1.60m)
     let trail_dx = x.abs() - 1.60;
@@ -144,8 +139,11 @@ pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
     let d_genset_z = z.abs() - 5.0;
     let d_genset = d_genset_x.max(d_genset_z);
 
-    // 4. Remote patrol huts (3 clearings of radius 5.0m)
+    // 4. Remote patrol huts (clearings of radius 5.5m)
     let huts = [
+        Vec2::new(0.0, -57.0),
+        Vec2::new(57.0, 0.0),
+        Vec2::new(-57.0, 0.0),
         Vec2::new(-28.0, 26.0),
         Vec2::new(30.0, 38.0),
         Vec2::new(-22.0, 62.0),
@@ -153,10 +151,22 @@ pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
     let p = Vec2::new(x, z);
     let mut d_huts = f32::MAX;
     for hut in huts {
-        d_huts = d_huts.min(p.distance(hut) - 5.0);
+        d_huts = d_huts.min(p.distance(hut) - 5.5);
     }
 
-    d_trail.min(d_house).min(d_genset).min(d_huts)
+    // 5. Boundary posts ("patok batas", radius 2.2m)
+    let posts = [
+        Vec2::new(0.0, -44.0),
+        Vec2::new(44.0, 0.0),
+        Vec2::new(2.6, 44.0),
+        Vec2::new(-44.0, 0.0),
+    ];
+    let mut d_posts = f32::MAX;
+    for post in posts {
+        d_posts = d_posts.min(p.distance(post) - 2.2);
+    }
+
+    d_trail.min(d_house).min(d_genset).min(d_huts).min(d_posts)
 }
 
 #[inline]
@@ -220,6 +230,91 @@ fn morton_z_order(x: u32, y: u32) -> u32 {
     part1by1(x) | (part1by1(y) << 1)
 }
 
+/// Bridson's Poisson Disk Sampling across a 2D square region `[-half_extent, half_extent]^2`.
+fn bridson_poisson_region(half_extent: f32, min_dist: f32, seed: u64, max_samples: usize) -> Vec<Vec2> {
+    let span = half_extent * 2.0;
+    let cell_size = (min_dist / std::f32::consts::SQRT_2).max(0.1);
+    let grid_dim = (span / cell_size).ceil() as usize + 1;
+    let mut grid: Vec<Option<usize>> = vec![None; grid_dim * grid_dim];
+    let mut samples: Vec<Vec2> = Vec::with_capacity(max_samples.min(2_048));
+    let mut active: Vec<usize> = Vec::with_capacity(256);
+    let mut rng = StdRng::seed_from_u64(seed);
+
+    for sy in 0..4 {
+        for sx in 0..4 {
+            let x = -half_extent + (sx as f32 + 0.5) * (span / 4.0);
+            let z = -half_extent + (sy as f32 + 0.5) * (span / 4.0);
+            let cx = ((x + half_extent) / cell_size) as usize;
+            let cz = ((z + half_extent) / cell_size) as usize;
+            let gidx = cz.min(grid_dim - 1) * grid_dim + cx.min(grid_dim - 1);
+            if grid[gidx].is_none() {
+                let idx = samples.len();
+                samples.push(Vec2::new(x, z));
+                active.push(idx);
+                grid[gidx] = Some(idx);
+            }
+        }
+    }
+
+    let k_attempts = 16_usize;
+    while !active.is_empty() && samples.len() < max_samples {
+        let a_idx = rng.gen_range(0..active.len());
+        let p = samples[active[a_idx]];
+        let mut found = false;
+
+        for _ in 0..k_attempts {
+            let angle = rng.gen_range(0.0..TAU);
+            let radius = rng.gen_range(min_dist..(min_dist * 2.0));
+            let nx = p.x + angle.cos() * radius;
+            let nz = p.y + angle.sin() * radius;
+
+            if nx < -half_extent || nx >= half_extent || nz < -half_extent || nz >= half_extent {
+                continue;
+            }
+
+            let gx_c = ((nx + half_extent) / cell_size) as isize;
+            let gz_c = ((nz + half_extent) / cell_size) as isize;
+            if gx_c < 0 || gz_c < 0 || gx_c >= grid_dim as isize || gz_c >= grid_dim as isize {
+                continue;
+            }
+
+            let mut too_close = false;
+            let min_x = (gx_c - 2).max(0) as usize;
+            let max_x = (gx_c + 2).min(grid_dim as isize - 1) as usize;
+            let min_z = (gz_c - 2).max(0) as usize;
+            let max_z = (gz_c + 2).min(grid_dim as isize - 1) as usize;
+
+            'neighbor: for zz in min_z..=max_z {
+                for xx in min_x..=max_x {
+                    if let Some(s_idx) = grid[zz * grid_dim + xx] {
+                        let s = samples[s_idx];
+                        let d2 = (s.x - nx) * (s.x - nx) + (s.y - nz) * (s.y - nz);
+                        if d2 < min_dist * min_dist {
+                            too_close = true;
+                            break 'neighbor;
+                        }
+                    }
+                }
+            }
+
+            if !too_close {
+                let idx = samples.len();
+                samples.push(Vec2::new(nx, nz));
+                active.push(idx);
+                grid[gz_c as usize * grid_dim + gx_c as usize] = Some(idx);
+                found = true;
+                break;
+            }
+        }
+
+        if !found {
+            active.swap_remove(a_idx);
+        }
+    }
+
+    samples
+}
+
 /// Bridson's Poisson Disk Sampling modulated by FBM density inside a 12m x 12m chunk.
 fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<(f32, f32)> {
     let min_dist = if cfg!(target_os = "android") {
@@ -242,7 +337,6 @@ fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<
         1_150_usize
     };
 
-    // Seed initial points across the chunk to guarantee coverage around exclusion zones
     for sy in 0..3 {
         for sx in 0..3 {
             let lx = -half + (sx as f32 + 0.5) * (CHUNK_SIZE_METERS / 3.0);
@@ -315,7 +409,6 @@ fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<
         }
     }
 
-    // Filter by SDF exclusion mask + FBM density and sort by Morton Z-order
     let mut filtered: Vec<(u32, f32, f32)> = Vec::with_capacity(samples.len());
     for (lx, lz) in samples {
         let wx = center_x + lx;
@@ -456,125 +549,51 @@ fn build_grass_chunk_mesh(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Opt
     Some(mesh)
 }
 
-fn manage_vegetation_lifecycle(
+fn despawn_forest_vegetation(
     mut commands: Commands,
-    phase: Res<GamePhase>,
-    mut last_phase: Local<Option<GamePhase>>,
-    mut queue: ResMut<PendingVegetationQueue>,
     existing_veg: Query<Entity, With<ForestVegetationEntity>>,
 ) {
-    if *last_phase == Some(*phase) {
+    for entity in &existing_veg {
+        commands.entity(entity).despawn();
+    }
+}
+
+fn spawn_forest_vegetation(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    grass_mat: Res<SharedGrassMaterial>,
+    existing_veg: Query<Entity, With<ForestVegetationEntity>>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
+) {
+    if !existing_veg.is_empty() {
         return;
     }
-    *last_phase = Some(*phase);
 
-    if *phase != GamePhase::Playing {
-        queue.grass_chunks.clear();
-        queue.flora_spawns.clear();
-        for entity in &existing_veg {
-            commands.entity(entity).despawn();
-        }
-        return;
-    }
+    let player_xz = player_q
+        .single()
+        .map(|tf| Vec2::new(tf.translation.x, tf.translation.z))
+        .unwrap_or(Vec2::new(0.0, 74.0));
 
-    if !existing_veg.is_empty() || !queue.grass_chunks.is_empty() || !queue.flora_spawns.is_empty() {
-        return;
-    }
-
-    let mut grass_coords: Vec<(f32, Vec2, i32, i32)> = Vec::new();
-    let mut flora_coords: Vec<(f32, FloraSpawnItem)> = Vec::new();
-
-    let half_grid = 3_i32;
-    let max_trees_per_chunk = if cfg!(target_os = "android") { 2 } else { 3 };
-    let tree_offsets = [
-        Vec2::new(-3.8, -3.4),
-        Vec2::new(3.6, 3.9),
-        Vec2::new(-2.8, 4.2),
-    ];
-    let shrub_offsets = [
-        Vec2::new(-1.8, 2.2),
-        Vec2::new(2.1, -2.6),
-    ];
-
+    // 1. Dense grass chunks (12m x 12m) across full 75m forest radius
+    let half_grid = 6_i32;
+    let mut grass_coords: Vec<(Vec2, i32, i32)> = Vec::new();
     for gx in -half_grid..=half_grid {
         for gz in -half_grid..=half_grid {
             let cx = gx as f32 * CHUNK_SIZE_METERS;
             let cz = gz as f32 * CHUNK_SIZE_METERS;
             let center = Vec2::new(cx, cz);
-            let dist = center.length();
-
-            if dist <= GRASS_HIDE_RADIUS + CHUNK_SIZE_METERS {
-                grass_coords.push((dist, center, gx, gz));
-            }
-
-            if (-8.0..=8.0).contains(&cx) && (-8.0..=8.0).contains(&cz) {
-                continue;
-            }
-
-            for (idx, offset) in tree_offsets.iter().take(max_trees_per_chunk).enumerate() {
-                let tx = cx + offset.x;
-                let tz = cz + offset.y;
-                if sdf_exclusion_distance(tx, tz) < 1.2 {
-                    continue;
-                }
-                let pos = Vec2::new(tx, tz);
-                let d_origin = pos.length();
-                if d_origin < 14.0 || d_origin > TREE_HIDE_RADIUS {
-                    continue;
-                }
-                flora_coords.push((
-                    d_origin,
-                    FloraSpawnItem {
-                        pos,
-                        gx,
-                        gz,
-                        idx,
-                        is_understory: false,
-                    },
-                ));
-            }
-
-            for (idx, offset) in shrub_offsets.iter().enumerate() {
-                let sx = cx + offset.x;
-                let sz = cz + offset.y;
-                if sdf_exclusion_distance(sx, sz) < 0.6 {
-                    continue;
-                }
-                let pos = Vec2::new(sx, sz);
-                let d_origin = pos.length();
-                if d_origin < 11.5 || d_origin > TREE_HIDE_RADIUS {
-                    continue;
-                }
-                flora_coords.push((
-                    d_origin,
-                    FloraSpawnItem {
-                        pos,
-                        gx,
-                        gz,
-                        idx: idx + 10,
-                        is_understory: true,
-                    },
-                ));
+            if center.length() <= FOREST_RADIUS_METERS + CHUNK_SIZE_METERS {
+                grass_coords.push((center, gx, gz));
             }
         }
     }
 
-    grass_coords.sort_by(|a, b| a.0.total_cmp(&b.0));
-    flora_coords.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    // Build all Bridson Poisson + Morton-sorted chunk meshes in parallel using std::thread::scope
-    let prepared: Vec<Option<PreparedGrassChunk>> = std::thread::scope(|scope| {
+    let prepared_grass: Vec<Option<PreparedGrassChunk>> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(grass_coords.len());
-        for (_, center, gx, gz) in &grass_coords {
-            let cx = center.x;
-            let cz = center.y;
-            let gx_v = *gx;
-            let gz_v = *gz;
+        for &(center, gx, gz) in &grass_coords {
             handles.push(scope.spawn(move || {
-                build_grass_chunk_mesh(cx, cz, gx_v, gz_v).map(|mesh| PreparedGrassChunk {
-                    center: Vec2::new(cx, cz),
-                    mesh,
-                })
+                build_grass_chunk_mesh(center.x, center.y, gx, gz)
+                    .map(|mesh| PreparedGrassChunk { center, mesh })
             }));
         }
         let mut out = Vec::with_capacity(handles.len());
@@ -586,73 +605,215 @@ fn manage_vegetation_lifecycle(
         out
     });
 
-    for item in prepared.into_iter().flatten() {
-        queue.grass_chunks.push_back(item);
-    }
-    for (_, item) in flora_coords {
-        queue.flora_spawns.push_back(item);
-    }
-}
-
-fn stream_vegetation_chunks(
-    mut commands: Commands,
-    phase: Res<GamePhase>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    grass_mat: Res<SharedGrassMaterial>,
-    mut queue: ResMut<PendingVegetationQueue>,
-) {
-    if *phase != GamePhase::Playing {
-        return;
-    }
-
-    if let Some(chunk) = queue.grass_chunks.pop_front() {
+    for chunk in prepared_grass.into_iter().flatten() {
+        let vis = if chunk.center.distance(player_xz) <= GRASS_HIDE_RADIUS {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         commands.spawn((
             Mesh3d(meshes.add(chunk.mesh)),
             MeshMaterial3d(grass_mat.0.clone()),
             NotShadowCaster,
             Transform::from_xyz(chunk.center.x, 0.0, chunk.center.y),
+            vis,
             VegetationChunk {
                 center: chunk.center,
                 is_grass: true,
             },
             ForestVegetationEntity,
         ));
+    }
+
+}
+
+pub fn despawn_forest_flora_on_exit(
+    mut commands: Commands,
+    existing_flora: Query<Entity, With<ForestFloraEntity>>,
+) {
+    for entity in &existing_flora {
+        commands.entity(entity).despawn();
+    }
+}
+
+pub fn spawn_forest_flora_on_enter(
+    mut commands: Commands,
+    existing_flora: Query<Entity, With<ForestFloraEntity>>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
+) {
+    if !existing_flora.is_empty() {
         return;
     }
 
-    let flora_per_frame = if cfg!(target_os = "android") { 1 } else { 2 };
-    for _ in 0..flora_per_frame {
-        let Some(item) = queue.flora_spawns.pop_front() else {
-            break;
-        };
-        let mut params = if (item.gx + item.gz + item.idx as i32) % 3 == 0 {
+    let player_xz = player_q
+        .single()
+        .map(|tf| Vec2::new(tf.translation.x, tf.translation.z))
+        .unwrap_or(Vec2::new(0.0, 74.0));
+
+    // Full-grown adult forest trees (5.0m - 12.5m height) via Bridson's Poisson Disk Sampling
+    let tree_spacing = if cfg!(target_os = "android") {
+        6.2_f32
+    } else {
+        5.0_f32
+    };
+    let tree_candidates =
+        bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, 700);
+    let mut tree_rng = StdRng::seed_from_u64(2026_0912);
+    let max_tilt_rad = 3.5_f32.to_radians();
+
+    let mut placed_trees: Vec<Vec2> = Vec::with_capacity(tree_candidates.len());
+    for (idx, pos) in tree_candidates.into_iter().enumerate() {
+        if pos.length() > FOREST_RADIUS_METERS {
+            continue;
+        }
+        if sdf_exclusion_distance(pos.x, pos.y) < 0.6 {
+            continue;
+        }
+        placed_trees.push(pos);
+
+        let mut params = if idx % 3 == 0 {
             TreePreset::Oak.params()
         } else {
             TreePreset::Pine.params()
         };
-        params.seed = item.gx.wrapping_mul(73_856_093)
-            ^ item.gz.wrapping_mul(19_349_663)
-            ^ (item.idx as i32).wrapping_mul(83_492_791);
+        params.seed = (pos.x.to_bits() ^ pos.y.to_bits().rotate_left(13) ^ idx as u32) as i32;
 
-        let y = terrain_height_at(item.pos.x, item.pos.y);
-        let (age, scale) = if item.is_understory {
-            (TreeAge(0.32 * params.mature_at()), 0.58)
+        let y = terrain_height_at(pos.x, pos.y) - 0.10;
+        let yaw = tree_rng.gen_range(0.0..TAU);
+        let tilt_x = tree_rng.gen_range(-max_tilt_rad..max_tilt_rad);
+        let tilt_z = tree_rng.gen_range(-max_tilt_rad..max_tilt_rad);
+        let target_height = tree_rng.gen_range(5.0_f32..12.5_f32);
+        let scale_y = (target_height / 8.8_f32).clamp(0.60, 1.45);
+        let scale_xz = scale_y * tree_rng.gen_range(0.85_f32..1.18_f32);
+        let vis = if pos.distance(player_xz) <= TREE_HIDE_RADIUS {
+            Visibility::Inherited
         } else {
-            (TreeAge(f32::INFINITY), 1.0)
+            Visibility::Hidden
         };
 
         commands.spawn((
             ProceduralTree(params),
-            age,
+            TreeAge(f32::INFINITY),
             TreeLod::default(),
-            BuildInBackground,
-            Transform::from_xyz(item.pos.x, y, item.pos.y).with_scale(Vec3::splat(scale)),
+            Transform::from_xyz(pos.x, y, pos.y)
+                .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, tilt_x, tilt_z))
+                .with_scale(Vec3::new(scale_xz, scale_y, scale_xz)),
+            vis,
+            Tree,
+            WallCollider {
+                half_extents: Vec3::new(0.32 * scale_xz, 2.5, 0.32 * scale_xz),
+            },
             VegetationChunk {
-                center: item.pos,
+                center: pos,
                 is_grass: false,
             },
-            ForestVegetationEntity,
+            ForestFloraEntity,
         ));
+    }
+
+    // Understory bushes & forest ferns around tree bases and path edges
+    let understory_limit = if cfg!(target_os = "android") {
+        160_usize
+    } else {
+        280_usize
+    };
+    let mut understory_count = 0_usize;
+    for (t_idx, tree_pos) in placed_trees.iter().enumerate() {
+        if understory_count >= understory_limit {
+            break;
+        }
+        let bushes_here = if cfg!(target_os = "android") { 1 } else { 2 };
+        for b_idx in 0..bushes_here {
+            if understory_count >= understory_limit {
+                break;
+            }
+            if !tree_rng.gen_bool(0.68) {
+                continue;
+            }
+            let angle = tree_rng.gen_range(0.0..TAU);
+            let dist = tree_rng.gen_range(1.1_f32..2.8_f32);
+            let bx = tree_pos.x + angle.cos() * dist;
+            let bz = tree_pos.y + angle.sin() * dist;
+            if sdf_exclusion_distance(bx, bz) < 0.0 {
+                continue;
+            }
+            let b_pos = Vec2::new(bx, bz);
+            if b_pos.length() > FOREST_RADIUS_METERS {
+                continue;
+            }
+            let mut params = if (t_idx + b_idx) % 2 == 0 {
+                TreePreset::Oak.params()
+            } else {
+                TreePreset::Pine.params()
+            };
+            params.seed = ((t_idx * 97 + b_idx * 31) as i32).wrapping_mul(265_443_576);
+            let mature_age = params.mature_at();
+            let by = terrain_height_at(bx, bz) - 0.06;
+            let s_xz = tree_rng.gen_range(0.55_f32..0.88_f32);
+            let s_y = tree_rng.gen_range(0.36_f32..0.58_f32);
+            let vis = if b_pos.distance(player_xz) <= TREE_HIDE_RADIUS {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+
+            commands.spawn((
+                ProceduralTree(params),
+                TreeAge(0.32 * mature_age),
+                TreeLod::default(),
+                Transform::from_xyz(bx, by, bz)
+                    .with_rotation(Quat::from_rotation_y(tree_rng.gen_range(0.0..TAU)))
+                    .with_scale(Vec3::new(s_xz, s_y, s_xz)),
+                vis,
+                VegetationChunk {
+                    center: b_pos,
+                    is_grass: false,
+                },
+                ForestFloraEntity,
+            ));
+            understory_count += 1;
+        }
+    }
+
+    // Extra bushes/ferns flanking the dirt patrol trail (x in [2.1..4.2], z in [11.0..73.0])
+    for step in 0..16 {
+        let z = 11.5 + step as f32 * 3.9 + tree_rng.gen_range(-0.6_f32..0.6_f32);
+        for side in [-1.0_f32, 1.0_f32] {
+            if tree_rng.gen_bool(0.35) {
+                continue;
+            }
+            let x = side * tree_rng.gen_range(2.15_f32..4.10_f32);
+            if sdf_exclusion_distance(x, z) < 0.0 {
+                continue;
+            }
+            let pos = Vec2::new(x, z);
+            let mut params = TreePreset::Oak.params();
+            params.seed = (step * 131 + if side > 0.0 { 17 } else { 53 }) as i32;
+            let mature_age = params.mature_at();
+            let y = terrain_height_at(x, z) - 0.06;
+            let s_xz = tree_rng.gen_range(0.50_f32..0.78_f32);
+            let s_y = tree_rng.gen_range(0.34_f32..0.52_f32);
+            let vis = if pos.distance(player_xz) <= TREE_HIDE_RADIUS {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+
+            commands.spawn((
+                ProceduralTree(params),
+                TreeAge(0.32 * mature_age),
+                TreeLod::default(),
+                Transform::from_xyz(x, y, z)
+                    .with_rotation(Quat::from_rotation_y(tree_rng.gen_range(0.0..TAU)))
+                    .with_scale(Vec3::new(s_xz, s_y, s_xz)),
+                vis,
+                VegetationChunk {
+                    center: pos,
+                    is_grass: false,
+                },
+                ForestFloraEntity,
+            ));
+        }
     }
 }
 
@@ -710,13 +871,13 @@ fn calibrate_flora_materials(
 }
 
 /// Zero-allocation distance hysteresis culling:
-/// Grass: <= 26m Visible, > 28m Hidden; Trees/Understory: <= 44m Visible, > 48m Hidden.
+/// Grass: <= 26m Visible, > 28m Hidden; Trees/Understory: <= 48m Visible, > 52m Hidden.
 fn update_vegetation_chunk_lod(
     phase: Res<GamePhase>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut chunks_q: Query<(&VegetationChunk, &mut Visibility)>,
 ) {
-    if *phase != GamePhase::Playing {
+    if *phase == GamePhase::MainMenu {
         return;
     }
     let Ok(player_tf) = player_q.single() else {
@@ -745,7 +906,7 @@ fn sync_flora_wind(
     time: Res<Time>,
     mut flora_wind: ResMut<FloraWind>,
 ) {
-    if *phase != GamePhase::Playing {
+    if *phase == GamePhase::MainMenu {
         return;
     }
     let t = time.elapsed_secs();
