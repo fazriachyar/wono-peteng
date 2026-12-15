@@ -8,14 +8,15 @@ use crate::textures::GameMaterials;
 use crate::world_ch1::{
     ArchiveTapeInteractable, BedInteractable, BoundaryPost, CabinInteriorLight,
     CabinPowerIndicator, CabinPowerPanel, CablePickup, CableStatus, ForbiddenNoteInteractable,
-    GeneratorIndicatorLed, GeneratorInteractable, GeneratorWorkLight, HingedDoor,
+    ForagePickup, FuelJerrycanPickup, GeneratorIndicatorLed, GeneratorInteractable,
+    GeneratorWorkLight, HingedDoor, PoskoSupplyPickup, PowerLineFault,
     HorrorAppearanceQueue, HorrorTrigger, HouseInteriorBulb, HouseInteriorLight,
     HouseLightSwitch, KitchenWindowInteractable, LogbookInteractable, PowerCableNetwork,
     PowerSurge, RadioInteractable, SavePointInteractable, SpatialAudioEmitter,
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InventoryState, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -346,6 +347,10 @@ struct WorldInteractionQueries<'w, 's> {
         Without<GeneratorWorkLight>,
     >,
     cable_pickups: Query<'w, 's, (&'static CablePickup, &'static Transform)>,
+    forage_pickups: Query<'w, 's, (&'static mut ForagePickup, &'static Transform, &'static mut Visibility), Without<PlayerRoot>>,
+    posko_supplies: Query<'w, 's, (&'static mut PoskoSupplyPickup, &'static Transform, &'static mut Visibility), Without<PlayerRoot>>,
+    fuel_jerrycans: Query<'w, 's, (&'static mut FuelJerrycanPickup, &'static Transform, &'static mut Visibility), Without<PlayerRoot>>,
+    power_line_faults: Query<'w, 's, (&'static mut PowerLineFault, &'static Transform)>,
     flashlight_arm: Query<'w, 's, &'static mut RightFlashlightArm>,
     flashlight_beam: Query<'w, 's, &'static mut SpotLight, With<FlashlightBeam>>,
     flashlight_lens: Query<
@@ -1066,25 +1071,106 @@ fn manage_cursor_lock(
     }
 }
 
+pub fn use_inventory_slot(
+    slot: usize,
+    inv: &mut InventoryState,
+    mission: &mut MissionState,
+    stamina: &mut StaminaState,
+) -> bool {
+    match slot {
+        0 => {
+            if inv.rations == 0 {
+                mission.status_hint = "Ransum Posko habis. Cari jamur/berry di hutan atau tunggu suplai esok.".to_string();
+                return false;
+            }
+            inv.rations -= 1;
+            mission.hunger = (mission.hunger + 45.0).min(100.0);
+            mission.health = (mission.health + 12.0).min(100.0);
+            stamina.current = (stamina.current + 0.35).min(1.0);
+            mission.status_hint = "Memakan Ransum Posko (+45 Lapar, +12 Nyawa).".to_string();
+            true
+        }
+        1 => {
+            if inv.safe_forage == 0 {
+                mission.status_hint = "Tidak ada jamur/berry aman di tas.".to_string();
+                return false;
+            }
+            inv.safe_forage -= 1;
+            mission.hunger = (mission.hunger + 28.0).min(100.0);
+            mission.health = (mission.health + 8.0).min(100.0);
+            stamina.current = (stamina.current + 0.25).min(1.0);
+            mission.status_hint = "Memakan hasil hutan segar (+28 Lapar, +8 Nyawa).".to_string();
+            true
+        }
+        2 => {
+            if inv.toxic_forage == 0 {
+                mission.status_hint = "Tidak ada buah/jamur liar di tas.".to_string();
+                return false;
+            }
+            inv.toxic_forage -= 1;
+            mission.hunger = (mission.hunger + 8.0).min(100.0);
+            mission.poison_timer = 4.5;
+            mission.status_hint = "Aduh! Jamur/berry liar itu beracun — perut terasa mual!".to_string();
+            true
+        }
+        3 => {
+            if inv.medkits == 0 {
+                mission.status_hint = "Kotak P3K kosong.".to_string();
+                return false;
+            }
+            inv.medkits -= 1;
+            mission.health = (mission.health + 45.0).min(100.0);
+            mission.poison_timer = 0.0;
+            mission.status_hint = "Menggunakan P3K (+45 Nyawa, racun dinetralkan).".to_string();
+            true
+        }
+        _ => false,
+    }
+}
+
 fn update_sleep_deprivation(
     mut commands: Commands,
     assets: Res<GameAssets>,
     time: Res<Time>,
     phase: Res<GamePhase>,
     paused: Option<Res<GamePaused>>,
+    controls: Res<PlayerControls>,
+    keys: Res<ButtonInput<KeyCode>>,
     cycle: Option<Res<DayNightCycle>>,
     mut mission: ResMut<MissionState>,
+    mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
+    mut player_q: Query<&mut Transform, With<PlayerRoot>>,
     mut breath_sfx_timer: Local<f32>,
 ) {
-    if paused.as_ref().is_some_and(|p| p.0) {
+    if paused.as_ref().is_some_and(|p| p.0) || *phase != GamePhase::Playing {
         return;
     }
     let dt = time.delta_secs();
-    let sleep_deprived = *phase == GamePhase::Playing
-        && cycle
-            .as_ref()
-            .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
+
+    if keys.just_pressed(KeyCode::Digit1) {
+        use_inventory_slot(0, &mut inv, &mut mission, &mut stamina);
+    } else if keys.just_pressed(KeyCode::Digit2) {
+        use_inventory_slot(1, &mut inv, &mut mission, &mut stamina);
+    } else if keys.just_pressed(KeyCode::Digit3) {
+        use_inventory_slot(2, &mut inv, &mut mission, &mut stamina);
+    } else if keys.just_pressed(KeyCode::Digit4) {
+        use_inventory_slot(3, &mut inv, &mut mission, &mut stamina);
+    }
+
+    let hunger_drain = if controls.sprint_pressed { 0.80 } else { 0.36 };
+    mission.hunger = (mission.hunger - hunger_drain * dt).max(0.0);
+    if mission.hunger <= 0.0 {
+        mission.health = (mission.health - 1.5 * dt).max(0.0);
+    }
+    if mission.poison_timer > 0.0 {
+        mission.poison_timer = (mission.poison_timer - dt).max(0.0);
+        mission.health = (mission.health - 4.5 * dt).max(0.0);
+    }
+
+    let sleep_deprived = cycle
+        .as_ref()
+        .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
         && !mission.has_slept_tonight;
 
     if sleep_deprived {
@@ -1104,8 +1190,25 @@ fn update_sleep_deprivation(
                 play_sfx(&mut commands, &assets, "breath_heavy");
             }
         }
+    } else if mission.poison_timer > 0.0 || mission.hunger <= 0.0 {
+        stamina.fatigue_vignette_alpha =
+            0.18 + ((time.elapsed_secs() * 3.0).sin() * 0.5 + 0.5) * 0.18;
     } else {
         stamina.fatigue_vignette_alpha = (stamina.fatigue_vignette_alpha - dt * 0.8).max(0.0);
+    }
+
+    if mission.health <= 0.0 {
+        mission.health = 65.0;
+        mission.hunger = 50.0;
+        mission.poison_timer = 0.0;
+        stamina.exhausted = false;
+        stamina.exhausted_locked = false;
+        stamina.current = 0.75;
+        if let Ok(mut tf) = player_q.single_mut() {
+            tf.translation = Vec3::new(2.2, terrain_height_at(2.2, -3.5) + 0.06, -3.5);
+        }
+        mission.status_hint =
+            "Bima pingsan kehabisan tenaga dan tersadar kembali di posko.".to_string();
     }
 }
 
@@ -1824,6 +1927,27 @@ fn update_contextual_target(
             }
         }
     }
+    for (forage, tf, _) in &queries.forage_pickups {
+        if !forage.collected {
+            consider(tf.translation + Vec3::Y * 0.12, "Petik", 0.1);
+        }
+    }
+    for (sup, tf, _) in &queries.posko_supplies {
+        if !sup.collected {
+            let lbl = if sup.is_medkit { "Ambil P3K" } else { "Ambil Ransum" };
+            consider(tf.translation, lbl, 0.0);
+        }
+    }
+    for (jc, tf, _) in &queries.fuel_jerrycans {
+        if !jc.collected {
+            consider(tf.translation + Vec3::Y * 0.15, "Ambil Solar", 0.2);
+        }
+    }
+    for (fault, tf) in &queries.power_line_faults {
+        if !fault.repaired {
+            consider(tf.translation, "Perbaiki Kabel", 0.2);
+        }
+    }
     if let Ok(tf) = queries.generator.single() {
         let lbl = if mission.is_daytime {
             "Cek Genset"
@@ -1846,6 +1970,7 @@ fn handle_world_interactions(
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
+    mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut cable_network: ResMut<PowerCableNetwork>,
@@ -1933,7 +2058,11 @@ fn handle_world_interactions(
             stamina.fatigue_vignette_alpha = 0.0;
             mission.health = (mission.health + 45.0).min(100.0);
             if let Some(ref mut day_cycle) = cycle {
+                let prev_day = day_cycle.day_number;
                 day_cycle.sleep_to_next_phase();
+                if day_cycle.day_number > prev_day {
+                    inv.rations = (inv.rations + 2).min(4);
+                }
                 mission.is_daytime = day_cycle.is_daytime();
                 mission.chapter_time_minutes = ((day_cycle.hour_of_day * 60.0).round() as u16) % 1440;
                 mission.status_hint = format!(
@@ -2286,9 +2415,88 @@ fn handle_world_interactions(
         }
     }
 
+    for (mut forage, f_tf, mut f_vis) in &mut queries.forage_pickups {
+        if forage.collected {
+            continue;
+        }
+        let to_f = f_tf.translation + Vec3::Y * 0.1 - eye;
+        if to_f.length() < 2.4 && to_f.normalize_or_zero().dot(forward) > 0.45 {
+            forage.collected = true;
+            *f_vis = Visibility::Hidden;
+            if forage.is_toxic {
+                inv.toxic_forage = inv.toxic_forage.saturating_add(1);
+                mission.status_hint = format!("Memetik {} (masuk ke slot [3] Buah/Jamur Liar).", forage.label);
+            } else {
+                inv.safe_forage = inv.safe_forage.saturating_add(1);
+                mission.status_hint = format!("Memetik {} (masuk ke slot [2] Hasil Hutan).", forage.label);
+            }
+            return;
+        }
+    }
+
+    for (mut sup, s_tf, mut s_vis) in &mut queries.posko_supplies {
+        if sup.collected {
+            continue;
+        }
+        let to_s = s_tf.translation - eye;
+        if to_s.length() < 2.2 && to_s.normalize_or_zero().dot(forward) > 0.45 {
+            sup.collected = true;
+            *s_vis = Visibility::Hidden;
+            if sup.is_medkit {
+                inv.medkits = inv.medkits.saturating_add(1);
+                mission.status_hint = "Mengambil Kotak P3K posko (slot [4]).".to_string();
+            } else {
+                inv.rations = inv.rations.saturating_add(1);
+                mission.status_hint = "Mengambil Ransum Posko (slot [1]).".to_string();
+            }
+            return;
+        }
+    }
+
+    for (mut jc, j_tf, mut j_vis) in &mut queries.fuel_jerrycans {
+        if jc.collected {
+            continue;
+        }
+        let to_j = j_tf.translation + Vec3::Y * 0.15 - eye;
+        if to_j.length() < 2.5 && to_j.normalize_or_zero().dot(forward) > 0.40 {
+            jc.collected = true;
+            *j_vis = Visibility::Hidden;
+            inv.fuel_jerrycans = inv.fuel_jerrycans.saturating_add(1);
+            mission.status_hint =
+                "Jeriken solar diambil! Bawa ke genset belakang pos untuk mengisi ulang solar.".to_string();
+            return;
+        }
+    }
+
+    for (mut fault, fl_tf) in &mut queries.power_line_faults {
+        if fault.repaired {
+            continue;
+        }
+        let to_fl = fl_tf.translation - eye;
+        if to_fl.length() < 2.8 && to_fl.normalize_or_zero().dot(forward) > 0.35 {
+            fault.repaired = true;
+            mission.day3_lines_repaired = (mission.day3_lines_repaired + 1).min(2);
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            mission.status_hint = format!(
+                "{} diperbaiki! Jalur listrik pulih ({}/2).",
+                fault.label, mission.day3_lines_repaired
+            );
+            return;
+        }
+    }
+
     if let Ok(g_tf) = queries.generator.single() {
         let to_g = (g_tf.translation + Vec3::Y * 0.5) - eye;
         if to_g.length() < 2.8 && to_g.normalize().dot(forward) > 0.35 {
+            if inv.fuel_jerrycans > 0 && !mission.day3_fuel_refilled {
+                inv.fuel_jerrycans -= 1;
+                mission.day3_fuel_refilled = true;
+                mission.generator_fuel_checked = true;
+                play_sfx(&mut commands, &game_assets, "door_creak");
+                mission.status_hint =
+                    "Solar genset berhasil diisi ulang penuh menggunakan jeriken!".to_string();
+                return;
+            }
             if mission.is_daytime {
                 mission.generator_fuel_checked = true;
                 mission.status_hint = if mission.day_quests_complete() {

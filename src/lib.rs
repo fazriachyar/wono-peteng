@@ -356,6 +356,12 @@ struct SettingsScrollContainer;
 struct SettingsScrollContent;
 
 #[derive(Component)]
+struct SettingsScrollbarTrack;
+
+#[derive(Component)]
+struct SettingsScrollbarThumb;
+
+#[derive(Component)]
 struct SettingsScrollThumb;
 
 #[derive(Component, Clone, Copy)]
@@ -517,8 +523,12 @@ pub struct MissionState {
     pub kitchen_horror_finished: bool,
     pub chapter_time_minutes: u16,
     pub health: f32,
+    pub hunger: f32,
+    pub poison_timer: f32,
     pub generator_fuel_checked: bool,
     pub day_shift_reported: bool,
+    pub day3_fuel_refilled: bool,
+    pub day3_lines_repaired: u8,
     pub is_daytime: bool,
     pub has_slept_tonight: bool,
     pub save_count: u32,
@@ -693,8 +703,12 @@ impl Default for MissionState {
             kitchen_horror_finished: false,
             chapter_time_minutes: 102,
             health: 100.0,
+            hunger: 100.0,
+            poison_timer: 0.0,
             generator_fuel_checked: false,
             day_shift_reported: false,
+            day3_fuel_refilled: false,
+            day3_lines_repaired: 0,
             is_daytime: true,
             has_slept_tonight: false,
             save_count: 0,
@@ -712,15 +726,39 @@ pub fn has_save_file() -> bool {
     save_file_path().is_file()
 }
 
+#[derive(Resource, Debug, Clone)]
+pub struct InventoryState {
+    pub rations: u8,
+    pub safe_forage: u8,
+    pub toxic_forage: u8,
+    pub medkits: u8,
+    pub fuel_jerrycans: u8,
+}
+
+impl Default for InventoryState {
+    fn default() -> Self {
+        Self {
+            rations: 2,
+            safe_forage: 0,
+            toxic_forage: 0,
+            medkits: 1,
+            fuel_jerrycans: 0,
+        }
+    }
+}
+
 pub fn save_game_state(mission: &MissionState, cycle: &DayNightCycle) -> bool {
     let payload = format!(
-        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\ngenerator_fuel_checked={}\nday_shift_reported={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
+        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\nhunger={:.2}\ngenerator_fuel_checked={}\nday_shift_reported={}\nday3_fuel_refilled={}\nday3_lines_repaired={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
         cycle.day_number,
         cycle.hour_of_day,
         mission.save_count,
         mission.health,
+        mission.hunger,
         mission.generator_fuel_checked,
         mission.day_shift_reported,
+        mission.day3_fuel_refilled,
+        mission.day3_lines_repaired,
         mission.generator_running,
         mission.house_lights_on,
         mission.radio_instructions_received,
@@ -767,7 +805,18 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
                 }
             }
             "generator_fuel_checked" => mission.generator_fuel_checked = v == "true",
+            "hunger" => {
+                if let Ok(val) = v.parse::<f32>() {
+                    mission.hunger = val.clamp(0.0, 100.0);
+                }
+            }
             "day_shift_reported" => mission.day_shift_reported = v == "true",
+            "day3_fuel_refilled" => mission.day3_fuel_refilled = v == "true",
+            "day3_lines_repaired" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    mission.day3_lines_repaired = val.min(2);
+                }
+            }
             "generator_running" => mission.generator_running = v == "true",
             "house_lights_on" => mission.house_lights_on = v == "true",
             "radio_instructions_received" => mission.radio_instructions_received = v == "true",
@@ -828,6 +877,7 @@ pub fn main() {
         .init_resource::<PausePage>()
         .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
+        .init_resource::<InventoryState>()
         .add_plugins((
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
@@ -1399,33 +1449,43 @@ fn spawn_menu_button(
 
 fn spawn_settings_scroll_list(panel: &mut ChildSpawnerCommands, settings: &GraphicsSettings) {
     panel
-        .spawn((
-            Node {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                min_height: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                overflow: Overflow::scroll_y(),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(10.0),
-                ..default()
-            },
-            ScrollPosition::default(),
-            SettingsScrollContainer,
-        ))
-        .with_children(|scroll_box| {
-            scroll_box
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    SettingsScrollContent,
-                ))
-                .with_children(|list| {
+        .spawn(Node {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Val::Px(0.0),
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_shrink: 1.0,
+                    min_height: Val::Px(0.0),
+                    height: Val::Percent(100.0),
+                    overflow: Overflow::scroll_y(),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    ..default()
+                },
+                ScrollPosition::default(),
+                SettingsScrollContainer,
+            ))
+            .with_children(|scroll_box| {
+                scroll_box
+                    .spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(10.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        SettingsScrollContent,
+                    ))
+                    .with_children(|list| {
                     spawn_setting_row(
                         list,
                         "Sensitivitas Kamera",
@@ -1463,6 +1523,36 @@ fn spawn_settings_scroll_list(panel: &mut ChildSpawnerCommands, settings: &Graph
                         GraphicsLabel::DisplayMode,
                     );
                 });
+            });
+            row.spawn((
+                Node {
+                    width: Val::Px(14.0),
+                    height: Val::Percent(100.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(7.0)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.05, 0.05, 0.88)),
+                BorderColor::all(Color::srgba(0.24, 0.36, 0.30, 0.65)),
+                SettingsScrollbarTrack,
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(1.5),
+                        right: Val::Px(1.5),
+                        top: Val::Px(0.0),
+                        height: Val::Px(48.0),
+                        border_radius: BorderRadius::all(Val::Px(5.5)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.45, 0.68, 0.56)),
+                    Pickable::IGNORE,
+                    SettingsScrollbarThumb,
+                ));
+            });
         });
 }
 
@@ -1751,23 +1841,56 @@ fn handle_main_menu_interactions(
 struct SettingsTouchDrag {
     finger: Option<u64>,
     last_y: f32,
+    dragging_thumb: bool,
+    mouse_dragging_thumb: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scroll_settings_panel_system(
     phase: Res<GamePhase>,
     page: Res<MenuPage>,
     paused: Res<GamePaused>,
     pause_page: Res<PausePage>,
+    mouse_btn: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
     mut wheel_ev: MessageReader<MouseWheel>,
     mut touch_ev: MessageReader<TouchInput>,
     mut drag: Local<SettingsTouchDrag>,
     mut scroll_q: Query<
         (&mut ScrollPosition, &ComputedNode, &UiGlobalTransform, &InheritedVisibility),
-        (With<SettingsScrollContainer>, Without<SettingsScrollContent>),
+        (
+            With<SettingsScrollContainer>,
+            Without<SettingsScrollContent>,
+            Without<SettingsScrollbarTrack>,
+            Without<SettingsScrollbarThumb>,
+        ),
     >,
     content_q: Query<
         (&ComputedNode, &InheritedVisibility),
-        (With<SettingsScrollContent>, Without<SettingsScrollContainer>),
+        (
+            With<SettingsScrollContent>,
+            Without<SettingsScrollContainer>,
+            Without<SettingsScrollbarTrack>,
+            Without<SettingsScrollbarThumb>,
+        ),
+    >,
+    track_q: Query<
+        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
+        (
+            With<SettingsScrollbarTrack>,
+            Without<SettingsScrollContainer>,
+            Without<SettingsScrollContent>,
+            Without<SettingsScrollbarThumb>,
+        ),
+    >,
+    mut thumb_q: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<SettingsScrollbarThumb>,
+            Without<SettingsScrollbarTrack>,
+            Without<SettingsScrollContainer>,
+            Without<SettingsScrollContent>,
+        ),
     >,
 ) {
     let settings_active = (*phase == GamePhase::MainMenu && *page == MenuPage::Graphics)
@@ -1776,6 +1899,8 @@ fn scroll_settings_panel_system(
         wheel_ev.clear();
         touch_ev.clear();
         drag.finger = None;
+        drag.dragging_thumb = false;
+        drag.mouse_dragging_thumb = false;
         return;
     }
 
@@ -1792,14 +1917,48 @@ fn scroll_settings_panel_system(
         .iter()
         .find(|(_, vis)| vis.get())
         .map_or(0.0, |(c, _)| c.size().y);
+    let active_track = track_q
+        .iter()
+        .find(|(_, _, vis)| vis.get())
+        .map(|(c, gt, _)| (c.size(), gt.affine().translation));
+    let cursor_pos = windows.single().ok().and_then(|w| w.cursor_position());
 
     for (mut scroll_pos, computed, gt, vis) in &mut scroll_q {
         if !vis.get() {
             continue;
         }
-        let max_y = (content_h - computed.size().y).max(0.0);
+        let view_h = computed.size().y.max(1.0);
+        let max_y = (content_h - view_h).max(0.0);
         if wheel_delta.abs() > 0.01 {
             scroll_pos.0.y = (scroll_pos.0.y - wheel_delta).clamp(0.0, max_y);
+        }
+
+        if let Some((track_size, track_center)) = active_track {
+            let track_top = track_center.y - track_size.y * 0.5;
+            let track_left = track_center.x - track_size.x * 0.5 - 12.0;
+            let track_right = track_center.x + track_size.x * 0.5 + 12.0;
+            let track_bottom = track_center.y + track_size.y * 0.5;
+
+            if mouse_btn.just_pressed(MouseButton::Left) {
+                if let Some(cp) = cursor_pos {
+                    if cp.x >= track_left
+                        && cp.x <= track_right
+                        && cp.y >= track_top
+                        && cp.y <= track_bottom
+                    {
+                        drag.mouse_dragging_thumb = true;
+                    }
+                }
+            }
+            if !mouse_btn.pressed(MouseButton::Left) {
+                drag.mouse_dragging_thumb = false;
+            }
+            if drag.mouse_dragging_thumb && max_y > 0.5 {
+                if let Some(cp) = cursor_pos {
+                    let ratio = ((cp.y - track_top) / track_size.y.max(1.0)).clamp(0.0, 1.0);
+                    scroll_pos.0.y = ratio * max_y;
+                }
+            }
         }
 
         let center = gt.affine().translation;
@@ -1808,31 +1967,82 @@ fn scroll_settings_panel_system(
             match ev.phase {
                 TouchPhase::Started => {
                     let p = ev.position;
+                    if let Some((track_size, track_center)) = active_track {
+                        let in_track = (p.x - track_center.x).abs() <= track_size.x * 0.5 + 14.0
+                            && (p.y - track_center.y).abs() <= track_size.y * 0.5;
+                        if drag.finger.is_none() && in_track {
+                            drag.finger = Some(ev.id);
+                            drag.last_y = p.y;
+                            drag.dragging_thumb = true;
+                            if max_y > 0.5 {
+                                let track_top = track_center.y - track_size.y * 0.5;
+                                let ratio = ((p.y - track_top) / track_size.y.max(1.0)).clamp(0.0, 1.0);
+                                scroll_pos.0.y = ratio * max_y;
+                            }
+                            continue;
+                        }
+                    }
                     if drag.finger.is_none()
                         && (p.x - center.x).abs() <= half.x
                         && (p.y - center.y).abs() <= half.y
                     {
                         drag.finger = Some(ev.id);
                         drag.last_y = p.y;
+                        drag.dragging_thumb = false;
                     }
                 }
                 TouchPhase::Moved => {
                     if drag.finger == Some(ev.id) {
-                        let dy = ev.position.y - drag.last_y;
-                        drag.last_y = ev.position.y;
-                        if dy.abs() > 0.01 {
-                            scroll_pos.0.y = (scroll_pos.0.y - dy).clamp(0.0, max_y);
+                        if drag.dragging_thumb {
+                            if let Some((track_size, track_center)) = active_track {
+                                if max_y > 0.5 {
+                                    let track_top = track_center.y - track_size.y * 0.5;
+                                    let ratio = ((ev.position.y - track_top) / track_size.y.max(1.0)).clamp(0.0, 1.0);
+                                    scroll_pos.0.y = ratio * max_y;
+                                }
+                            }
+                        } else {
+                            let dy = ev.position.y - drag.last_y;
+                            drag.last_y = ev.position.y;
+                            if dy.abs() > 0.01 {
+                                scroll_pos.0.y = (scroll_pos.0.y - dy).clamp(0.0, max_y);
+                            }
                         }
                     }
                 }
                 TouchPhase::Ended | TouchPhase::Canceled => {
                     if drag.finger == Some(ev.id) {
                         drag.finger = None;
+                        drag.dragging_thumb = false;
                     }
                 }
             }
         }
         scroll_pos.0.y = scroll_pos.0.y.clamp(0.0, max_y);
+
+        if let Some((track_size, _)) = active_track {
+            let track_h = track_size.y.max(40.0);
+            let thumb_h = if content_h > view_h {
+                (track_h * (view_h / content_h)).clamp(34.0, track_h)
+            } else {
+                track_h
+            };
+            let travel = (track_h - thumb_h).max(0.0);
+            let ratio = if max_y > 0.5 {
+                (scroll_pos.0.y / max_y).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            for (mut thumb_node, mut thumb_vis) in &mut thumb_q {
+                if max_y <= 1.0 {
+                    *thumb_vis = Visibility::Hidden;
+                } else {
+                    *thumb_vis = Visibility::Inherited;
+                    thumb_node.height = Val::Px(thumb_h);
+                    thumb_node.top = Val::Px(travel * ratio);
+                }
+            }
+        }
     }
 }
 

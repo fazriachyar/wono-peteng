@@ -192,6 +192,31 @@ pub struct NightAnomalyTarget;
 #[derive(Component)]
 pub struct Tree;
 
+#[derive(Component)]
+pub struct ForagePickup {
+    pub is_toxic: bool,
+    pub label: &'static str,
+    pub collected: bool,
+}
+
+#[derive(Component)]
+pub struct PoskoSupplyPickup {
+    pub is_medkit: bool,
+    pub collected: bool,
+}
+
+#[derive(Component)]
+pub struct FuelJerrycanPickup {
+    pub collected: bool,
+}
+
+#[derive(Component)]
+pub struct PowerLineFault {
+    pub index: u8,
+    pub label: &'static str,
+    pub repaired: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HorrorTrigger {
     BoundaryOffering,
@@ -200,6 +225,7 @@ pub enum HorrorTrigger {
     ReturnPath,
     GeneratorAnomaly,
     CableWalkJumpscare,
+    TreeAmbush,
 }
 
 #[derive(Clone, Copy)]
@@ -447,7 +473,8 @@ fn nearest_tree_peek_placement(
         HorrorTrigger::Cabin(0)
         | HorrorTrigger::ReturnPath
         | HorrorTrigger::GeneratorAnomaly
-        | HorrorTrigger::CableWalkJumpscare => -1.0,
+        | HorrorTrigger::CableWalkJumpscare
+        | HorrorTrigger::TreeAmbush => -1.0,
         HorrorTrigger::Cabin(_) => 1.0,
     };
     let tree_ground = Vec3::new(
@@ -1247,6 +1274,157 @@ fn spawn_world_ch1(
     );
 
 
+    // 5B. PERBEKALAN POSKO, FORAGING HUTAN (AMAN vs BERACUN), & LOGISTIK HARI KE-3
+    let safe_mush_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.76, 0.58, 0.34),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    let toxic_mush_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.82, 0.16, 0.14),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let safe_berry_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.42, 0.12),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let toxic_berry_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.26, 0.10, 0.34),
+        perceptual_roughness: 0.32,
+        ..default()
+    });
+    let medkit_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.88, 0.90),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let fuel_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.78, 0.18, 0.14),
+        perceptual_roughness: 0.45,
+        metallic: 0.35,
+        ..default()
+    });
+
+    // Ransum Posko & Kotak P3K di meja makan/ruang tamu kanan (x=3.4, z=3.1)
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.24, 0.12, 0.18))),
+        MeshMaterial3d(mats.folder_cardboard.clone()),
+        Transform::from_xyz(3.15, floor_y + 0.84, 3.05),
+        PoskoSupplyPickup {
+            is_medkit: false,
+            collected: false,
+        },
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.24, 0.10, 0.18))),
+        MeshMaterial3d(medkit_mat),
+        Transform::from_xyz(3.65, floor_y + 0.83, 3.12),
+        PoskoSupplyPickup {
+            is_medkit: true,
+            collected: false,
+        },
+    ));
+
+    // Jeriken Solar (untuk Hari ke-3) dekat area belakang pos / genset
+    let j_y = terrain_height_at(-1.8, -11.5);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.28, 0.38, 0.20))),
+        MeshMaterial3d(fuel_mat),
+        Transform::from_xyz(-1.8, j_y + 0.19, -11.5),
+        FuelJerrycanPickup { collected: false },
+    ));
+
+    // 2 Titik Gangguan Jalur Listrik Hutan (untuk Hari ke-3)
+    for (idx, fx, fz, label) in [
+        (0_u8, 14.5_f32, -16.0_f32, "Panel Jalur Listrik Timur"),
+        (1_u8, -15.5_f32, -20.5_f32, "Panel Jalur Listrik Barat"),
+    ] {
+        let fy = terrain_height_at(fx, fz);
+        commands
+            .spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.32, 0.42, 0.22))),
+                MeshMaterial3d(mats.dark_iron.clone()),
+                Transform::from_xyz(fx, fy + 1.15, fz),
+                PowerLineFault {
+                    index: idx,
+                    label,
+                    repaired: false,
+                },
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(0.06, 2.2))),
+                    MeshMaterial3d(mats.dark_timber.clone()),
+                    Transform::from_xyz(0.0, -0.1, 0.0),
+                ));
+            });
+    }
+
+    // Jamur & Berry Hutan (sebagian aman, sebagian beracun)
+    let stem_mesh = meshes.add(Cylinder::new(0.035, 0.12));
+    let cap_mesh = meshes.add(Sphere::new(0.10));
+    let berry_mesh = meshes.add(Sphere::new(0.07));
+    for (idx, (fx, fz, is_toxic, is_berry)) in [
+        (10.5_f32, 16.0_f32, false, false),
+        (-12.0, 14.5, true, false),
+        (18.5, 4.0, false, true),
+        (-17.0, -4.5, true, true),
+        (22.0, -14.0, false, false),
+        (-21.5, 19.0, false, true),
+        (14.0, -28.0, true, false),
+        (-25.0, -18.0, false, false),
+        (28.0, 18.0, true, true),
+        (-11.0, -32.0, false, true),
+        (6.0, 31.0, false, false),
+        (-29.0, 6.0, true, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fy = terrain_height_at(fx, fz);
+        let label = match (is_berry, is_toxic) {
+            (false, false) => "Jamur Hutan (Aman)",
+            (false, true) => "Jamur Merah Liar",
+            (true, false) => "Berry Hutan Segar",
+            (true, true) => "Berry Gelap Liar",
+        };
+        let top_mat = match (is_berry, is_toxic) {
+            (false, false) => safe_mush_mat.clone(),
+            (false, true) => toxic_mush_mat.clone(),
+            (true, false) => safe_berry_mat.clone(),
+            (true, true) => toxic_berry_mat.clone(),
+        };
+        let yaw = (idx as f32) * 1.1;
+        commands
+            .spawn((
+                Transform::from_xyz(fx, fy, fz).with_rotation(Quat::from_rotation_y(yaw)),
+                Visibility::Visible,
+                ForagePickup {
+                    is_toxic,
+                    label,
+                    collected: false,
+                },
+            ))
+            .with_children(|f| {
+                f.spawn((
+                    Mesh3d(stem_mesh.clone()),
+                    MeshMaterial3d(mats.aged_wood.clone()),
+                    Transform::from_xyz(0.0, 0.06, 0.0),
+                ));
+                f.spawn((
+                    Mesh3d(if is_berry { berry_mesh.clone() } else { cap_mesh.clone() }),
+                    MeshMaterial3d(top_mat),
+                    Transform::from_xyz(0.0, 0.14, 0.0).with_scale(if is_berry {
+                        Vec3::splat(1.1)
+                    } else {
+                        Vec3::new(1.25, 0.65, 1.25)
+                    }),
+                ));
+            });
+    }
+
     // 6. LAMPU INTERIOR RUMAH DINAS (Hangat Natural & Berbayang Lembut)
     spawn_ceiling_bulb(
         &mut commands,
@@ -1854,7 +2032,35 @@ fn update_chapter_horror_events(
                 }
             }
         }
+    } else if !is_daytime_now(cycle.as_deref(), &mission)
+        && is_walking
+        && distance_to_post > 15.0
+        && *scare_cooldown <= 0.0
+    {
+        *scare_timer += dt;
+        if *scare_timer >= 9.0 {
+            *scare_timer = 0.0;
+            if *rng_seed == 0 {
+                *rng_seed = 0x517C_C1B7;
+            }
+            *rng_seed = rng_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let roll = ((*rng_seed >> 16) as f32) / 65536.0;
+            if roll < 0.45 {
+                let forward_xz = Vec3::new(-player_root.yaw.sin(), 0.0, -player_root.yaw.cos())
+                    .normalize_or_zero();
+                appearances.request(
+                    player_pos + forward_xz * 7.5,
+                    Some(forward_xz),
+                    HorrorTrigger::TreeAmbush,
+                );
+                *scare_cooldown = 36.0;
+            }
+        }
     }
+}
+
+fn is_daytime_now(cycle: Option<&DayNightCycle>, mission: &MissionState) -> bool {
+    cycle.map_or(mission.is_daytime, |c| c.is_daytime())
 }
 
 fn update_horror_appearance(
@@ -1978,6 +2184,21 @@ fn update_horror_appearance(
     transform.translation = placement.peek_position;
     transform.rotation = placement.facing;
     *visibility = Visibility::Visible;
+    if request.trigger == HorrorTrigger::TreeAmbush {
+        camera_focus.trigger(placement.peek_position + Vec3::Y * 1.45, 0.55);
+        camera_focus.trauma = 0.65;
+        if placement.tree_distance < 6.5 {
+            mission.health = (mission.health - 8.0).max(0.0);
+        }
+        mission.status_hint = "Ada sesuatu mengintip dari balik pohon di depanmu!".to_string();
+        spawn_audio(
+            &mut commands,
+            &assets,
+            "jumpscare_stinger",
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.85)),
+            None,
+        );
+    }
     horror.active = true;
     horror.elapsed = 0.0;
     horror.peek_position = placement.peek_position;

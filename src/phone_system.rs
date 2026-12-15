@@ -5,7 +5,7 @@ use crate::player::{
 };
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
-use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, MissionState};
+use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, InventoryState, MissionState};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
@@ -59,7 +59,10 @@ impl Plugin for PhonePlugin {
             )
             .add_systems(
                 Update,
-                sync_hud_overlay.after(render_3d_phone_screen_texture),
+                (
+                    sync_hud_overlay.after(render_3d_phone_screen_texture),
+                    sync_hunger_and_inventory_hud.after(sync_hud_overlay),
+                ),
             )
             .add_systems(
                 Update,
@@ -297,6 +300,18 @@ struct HudStaminaText;
 struct HudStaminaBarFill;
 
 #[derive(Component)]
+struct HudHungerText;
+
+#[derive(Component)]
+struct HudHungerBarFill;
+
+#[derive(Component)]
+struct HudInvButton(usize);
+
+#[derive(Component)]
+struct HudInvText(usize);
+
+#[derive(Component)]
 struct HudPhoneBadgeButton;
 
 #[derive(Component)]
@@ -467,6 +482,89 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         HudStaminaBarFill,
                     ));
                 });
+            });
+
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new("Lapar: 100%"),
+                    TextFont {
+                        font_size: FontSize::Px(11.5),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.95, 0.86, 0.66)),
+                    Pickable::IGNORE,
+                    HudHungerText,
+                ));
+                row.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(7.0),
+                        border_radius: BorderRadius::all(Val::Px(3.5)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.14, 0.10, 0.05, 0.85)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            border_radius: BorderRadius::all(Val::Px(3.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.86, 0.60, 0.22)),
+                        Pickable::IGNORE,
+                        HudHungerBarFill,
+                    ));
+                });
+            });
+
+            p.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(4.0),
+                margin: UiRect::top(Val::Px(3.0)),
+                ..default()
+            })
+            .with_children(|inv_row| {
+                for (slot, label) in [(0usize, "1:Rns"), (1, "2:Htn"), (2, "3:Lyr"), (3, "4:P3K")] {
+                    inv_row
+                        .spawn((
+                            Button,
+                            Interaction::None,
+                            Node {
+                                flex_grow: 1.0,
+                                height: Val::Px(24.0),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::all(Val::Px(5.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.06, 0.11, 0.10, 0.90)),
+                            BorderColor::all(Color::srgba(0.32, 0.48, 0.40, 0.70)),
+                            HudInvButton(slot),
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new(format!("{label}:0")),
+                                TextFont {
+                                    font_size: FontSize::Px(10.0),
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.88, 0.94, 0.88)),
+                                Pickable::IGNORE,
+                                HudInvText(slot),
+                            ));
+                        });
+                }
             });
         });
 
@@ -3012,7 +3110,7 @@ fn sync_hud_overlay(
                         msg
                     }
                     PhoneTab::Objective => format!(
-                        "DAFTAR TUGAS — {}\n----------------------------------------\n[TUGAS SIANG — RUTINITAS POLHUT]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Lapor shift selesai lewat HP lalu tidur di kamar belakang\n\n[TUGAS MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan",
+                        "DAFTAR TUGAS — {}\n----------------------------------------\n[HARI 1 — RUTINITAS SIANG & SORE]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Lapor shift selesai lewat HP lalu tidur di kamar belakang\n\n[HARI 2 & MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan\n\n[HARI 3 — LOGISTIK & PERBAIKAN LISTRIK]\n[{}] Isi ulang solar genset pakai jeriken\n[{}] Perbaiki jalur listrik hutan ({}/2)",
                         phase_banner,
                         if intro_journey.briefing_complete { "x" } else { " " },
                         if mission.boundary_patrol_complete() { "x" } else { " " },
@@ -3041,6 +3139,9 @@ fn sync_hud_overlay(
                         if mission.archive_tape_played { "x" } else { " " },
                         if mission.warning_note_read { "x" } else { " " },
                         if mission.kitchen_window_checked { "x" } else { " " },
+                        if mission.day3_fuel_refilled { "x" } else { " " },
+                        if mission.day3_lines_repaired >= 2 { "x" } else { " " },
+                        mission.day3_lines_repaired,
                     ),
                     PhoneTab::Camera => String::new(),
                 };
@@ -3075,6 +3176,99 @@ fn sync_hud_overlay(
         } else {
             *visibility = Visibility::Hidden;
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_hunger_and_inventory_hud(
+    phase: Res<GamePhase>,
+    paused: Res<GamePaused>,
+    mut mission: ResMut<MissionState>,
+    mut inv: ResMut<InventoryState>,
+    mut stamina: ResMut<StaminaState>,
+    mut prev_pressed: Local<[bool; 4]>,
+    mut hunger_txt_q: Query<
+        &mut Text,
+        (
+            With<HudHungerText>,
+            Without<HudInvText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudTopBarText>,
+        ),
+    >,
+    mut hunger_bar_q: Query<
+        (&mut Node, &mut BackgroundColor),
+        (
+            With<HudHungerBarFill>,
+            Without<HudHealthBarFill>,
+            Without<HudStaminaBarFill>,
+            Without<HudInvButton>,
+        ),
+    >,
+    mut inv_btn_q: Query<
+        (&HudInvButton, &Interaction, &mut BackgroundColor),
+        Without<HudHungerBarFill>,
+    >,
+    mut inv_txt_q: Query<
+        (&HudInvText, &mut Text),
+        (
+            Without<HudHungerText>,
+            Without<HudHealthText>,
+            Without<HudStaminaText>,
+            Without<HudTopBarText>,
+        ),
+    >,
+) {
+    if *phase != GamePhase::Playing || paused.0 {
+        *prev_pressed = [false; 4];
+        return;
+    }
+
+    for (btn, interaction, mut bg) in &mut inv_btn_q {
+        let slot = btn.0.min(3);
+        let is_pressed = *interaction == Interaction::Pressed;
+        if is_pressed && !prev_pressed[slot] {
+            crate::player::use_inventory_slot(slot, &mut inv, &mut mission, &mut stamina);
+        }
+        prev_pressed[slot] = is_pressed;
+        bg.0 = if is_pressed {
+            Color::srgba(0.18, 0.34, 0.24, 0.95)
+        } else if *interaction == Interaction::Hovered {
+            Color::srgba(0.10, 0.18, 0.15, 0.92)
+        } else {
+            Color::srgba(0.06, 0.11, 0.10, 0.90)
+        };
+    }
+
+    let hunger_pct = mission.hunger.clamp(0.0, 100.0);
+    if let Ok(mut txt) = hunger_txt_q.single_mut() {
+        txt.0 = if mission.poison_timer > 0.0 {
+            format!("Lapar: {}% (RACUN!)", hunger_pct.round() as u32)
+        } else if hunger_pct <= 15.0 {
+            format!("Lapar: {}% (LAPAR!)", hunger_pct.round() as u32)
+        } else {
+            format!("Lapar: {}%", hunger_pct.round() as u32)
+        };
+    }
+    if let Ok((mut bar, mut col)) = hunger_bar_q.single_mut() {
+        bar.width = Val::Percent(hunger_pct);
+        col.0 = if mission.poison_timer > 0.0 {
+            Color::srgb(0.64, 0.24, 0.72)
+        } else if hunger_pct <= 20.0 {
+            Color::srgb(0.86, 0.28, 0.18)
+        } else {
+            Color::srgb(0.86, 0.60, 0.22)
+        };
+    }
+
+    for (slot_lbl, mut txt) in &mut inv_txt_q {
+        txt.0 = match slot_lbl.0 {
+            0 => format!("1:Rns:{}", inv.rations),
+            1 => format!("2:Htn:{}", inv.safe_forage),
+            2 => format!("3:Lyr:{}", inv.toxic_forage),
+            _ => format!("4:P3K:{}", inv.medkits),
+        };
     }
 }
 
