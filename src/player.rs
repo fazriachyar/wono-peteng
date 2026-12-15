@@ -31,6 +31,7 @@ use bevy::ui_widgets::Button;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::EnvironmentMapLight;
 use bevy::post_process::bloom::Bloom;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 #[cfg(not(target_os = "android"))]
@@ -432,7 +433,7 @@ fn setup_mobile_controls(
     phase: Res<GamePhase>,
     mut controls_spawned: Local<bool>,
 ) {
-    if *phase == GamePhase::MainMenu || *controls_spawned {
+    if phase.is_pregame() || *controls_spawned {
         return;
     }
     *controls_spawned = true;
@@ -621,7 +622,8 @@ fn collect_mobile_controls(
 
     let sprint_bounds = mobile_buttons.iter().find_map(|(_, _, btn, gt, computed, vis)| {
         if matches!(btn.0, MobileAction::Sprint) && vis.get() {
-            Some((gt.affine().translation, computed.size() * 0.5))
+            let inv = computed.inverse_scale_factor();
+            Some((gt.affine().translation * inv, computed.size() * 0.5 * inv))
         } else {
             None
         }
@@ -663,8 +665,9 @@ fn collect_mobile_controls(
             if !vis.get() {
                 return false;
             }
-            let center = gt.affine().translation;
-            let half = computed.size() * 0.5;
+            let inv = computed.inverse_scale_factor();
+            let center = gt.affine().translation * inv;
+            let half = computed.size() * 0.5 * inv;
             half.x > 1.0
                 && half.y > 1.0
                 && (pos.x - center.x).abs() <= half.x + 14.0
@@ -706,8 +709,9 @@ fn collect_mobile_controls(
 
     for (entity, interaction, button, gt, computed, vis) in &mobile_buttons {
         let is_visible = vis.get();
-        let center = gt.affine().translation;
-        let half = computed.size() * 0.5;
+        let inv = computed.inverse_scale_factor();
+        let center = gt.affine().translation * inv;
+        let half = computed.size() * 0.5 * inv;
         let touch_hit = is_visible
             && touches.iter().any(|t| {
                 let pos = t.position();
@@ -790,12 +794,13 @@ fn sync_mobile_controls(
 fn spawn_bima_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mats: Res<GameMaterials>,
     settings: Res<GraphicsSettings>,
     phase: Res<GamePhase>,
     mut player_spawned: Local<bool>,
 ) {
-    if *phase == GamePhase::MainMenu || *player_spawned {
+    if phase.is_pregame() || *player_spawned {
         return;
     }
     *player_spawned = true;
@@ -860,25 +865,25 @@ fn spawn_bima_player(
                     ColorGrading {
                         global: ColorGradingGlobal {
                             exposure: 0.0,
-                            temperature: -0.04,
-                            tint: 0.01,
-                            post_saturation: 0.94,
+                            temperature: -0.02,
+                            tint: 0.005,
+                            post_saturation: 0.96,
                             ..default()
                         },
                         shadows: ColorGradingSection {
-                            saturation: 0.92,
-                            contrast: 1.06,
-                            gamma: 0.98,
+                            saturation: 0.94,
+                            contrast: 1.08,
+                            gamma: 0.97,
                             ..default()
                         },
                         midtones: ColorGradingSection {
-                            saturation: 0.95,
-                            contrast: 1.03,
+                            saturation: 0.98,
+                            contrast: 1.04,
                             ..default()
                         },
                         highlights: ColorGradingSection {
-                            saturation: 0.90,
-                            gain: 0.96,
+                            saturation: 0.92,
+                            gain: 0.98,
                             ..default()
                         },
                     },
@@ -890,12 +895,20 @@ fn spawn_bima_player(
                     Exposure {
                         ev100: settings.brightness.ev100(),
                     },
+                    EnvironmentMapLight::hemispherical_gradient(
+                        &mut images,
+                        Color::srgb(0.24, 0.34, 0.50),
+                        Color::srgb(0.14, 0.18, 0.22),
+                        Color::srgb(0.05, 0.06, 0.04),
+                    )
+                    .with_intensity(140.0),
                     SpatialListener::new(0.18),
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
                         color: Color::srgb(0.04, 0.06, 0.11),
+                        directional_light_color: Color::srgba(0.32, 0.42, 0.65, 0.45),
+                        directional_light_exponent: 10.0,
                         falloff: FogFalloff::Exponential { density: 0.016 },
-                        ..default()
                     },
                     PlayerCamera {
                         base_fov: 70.0_f32.to_radians(),
@@ -905,7 +918,8 @@ fn spawn_bima_player(
                 ));
             if !matches!(settings.quality, crate::GraphicsQuality::Low) {
                 cam_entity.insert(Bloom {
-                    intensity: 0.10,
+                    intensity: 0.14,
+                    low_frequency_boost: 0.55,
                     ..Bloom::NATURAL
                 });
             }
@@ -950,12 +964,15 @@ fn spawn_bima_player(
                             ));
                             fl.spawn((
                                 SpotLight {
-                                    color: Color::srgb(1.0, 0.94, 0.80),
+                                    color: Color::srgb(1.0, 0.95, 0.84),
                                     intensity: 0.0,
-                                    range: 48.0,
-                                    inner_angle: 0.32,
-                                    outer_angle: 0.58,
+                                    range: 54.0,
+                                    radius: 0.04,
+                                    inner_angle: 0.24,
+                                    outer_angle: 0.56,
                                     shadow_maps_enabled: settings.quality.shadows_enabled(),
+                                    shadow_depth_bias: 0.015,
+                                    shadow_normal_bias: 0.6,
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 0.0, -0.16),
@@ -1677,7 +1694,7 @@ fn animate_bima_body_and_hands(
     }
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.single_mut() {
-        let want_raised = *phase != GamePhase::MainMenu && phone.is_open;
+        let want_raised = phase.is_in_gameplay() && phone.is_open;
         let in_camera_mode = phone.is_open && phone.active_tab == PhoneTab::Camera;
         let target_alpha = if want_raised { 1.0 } else { 0.0 };
         l_arm.raise_alpha += (target_alpha - l_arm.raise_alpha) * (dt * 9.5).min(1.0);

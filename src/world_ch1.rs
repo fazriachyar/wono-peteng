@@ -9,7 +9,7 @@ use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
-use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap};
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
@@ -72,7 +72,15 @@ pub struct WorldCh1Plugin;
 
 impl Plugin for WorldCh1Plugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WorldAnomalyState>()
+        #[cfg(target_os = "android")]
+        let shadow_map_size = 2048;
+        #[cfg(not(target_os = "android"))]
+        let shadow_map_size = 4096;
+
+        app.insert_resource(DirectionalLightShadowMap {
+            size: shadow_map_size,
+        })
+        .init_resource::<WorldAnomalyState>()
             .init_resource::<WorldHorrorState>()
             .init_resource::<HorrorAppearanceQueue>()
             .init_resource::<ForestAudioState>()
@@ -86,6 +94,7 @@ impl Plugin for WorldCh1Plugin {
                     animate_night_particles,
                     animate_main_menu_weather,
                     enforce_world_lighting_and_fog,
+                    keep_nearest_point_shadows,
                     sync_optional_model_visibility,
                     update_spatial_audio_volumes,
                     resolve_failed_audio_players,
@@ -613,30 +622,30 @@ fn spawn_world_ch1(
     #[cfg(target_os = "android")]
     let num_cascades = 2;
     #[cfg(not(target_os = "android"))]
-    let num_cascades = 3;
+    let num_cascades = 4;
     let cascade_shadow_config: CascadeShadowConfig = CascadeShadowConfigBuilder {
         num_cascades,
         minimum_distance: 0.1,
-        first_cascade_far_bound: 9.5,
-        maximum_distance: 48.0,
-        ..default()
+        first_cascade_far_bound: 10.0,
+        maximum_distance: 85.0,
+        overlap_proportion: 0.25,
     }
     .into();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.96, 0.88),
+            color: Color::srgb(1.0, 0.94, 0.84),
             illuminance: 22_000.0,
             shadow_maps_enabled: true,
-            shadow_depth_bias: 0.025,
-            shadow_normal_bias: 1.8,
+            shadow_depth_bias: DirectionalLight::DEFAULT_SHADOW_DEPTH_BIAS,
+            shadow_normal_bias: 1.0,
             ..default()
         },
         cascade_shadow_config,
-        Transform::from_xyz(18.0, 10.5, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(18.0, 12.5, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     let porch_lamp_material = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.72, 0.40),
-        emissive: LinearRgba::rgb(2.2, 1.2, 0.45),
+        emissive: LinearRgba::rgb(2.8, 1.5, 0.55),
         reflectance: 0.08,
         ..default()
     });
@@ -647,15 +656,16 @@ fn spawn_world_ch1(
     ));
     commands.spawn((
         PointLight {
-            color: Color::srgb(1.0, 0.69, 0.38),
-            intensity: 220.0,
-            range: 8.5,
+            color: Color::srgb(1.0, 0.72, 0.42),
+            intensity: 4_500.0,
+            range: 13.0,
+            radius: 0.08,
             shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(0.0, 2.55, 6.85),
         FlickeringLamp {
-            base_intensity: 220.0,
+            base_intensity: 4_500.0,
             speed: 0.62,
             phase: 0.83,
             variation: 0.10,
@@ -1220,9 +1230,10 @@ fn spawn_world_ch1(
     );
     commands.spawn((
         PointLight {
-            color: Color::srgb(1.0, 0.90, 0.76),
-            intensity: 24_000.0,
-            range: 6.5,
+            color: Color::srgb(1.0, 0.88, 0.70),
+            intensity: 22_000.0,
+            range: 7.5,
+            radius: 0.06,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -1239,14 +1250,14 @@ fn spawn_world_ch1(
     );
 
 
-    // 6. LAMPU INTERIOR RUMAH DINAS (Terang Jelas & Hangat Natural)
+    // 6. LAMPU INTERIOR RUMAH DINAS (Hangat Natural & Berbayang Lembut)
     spawn_ceiling_bulb(
         &mut commands,
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, 6.35),
-        Color::srgb(1.0, 0.93, 0.82),
-        125_000.0,
+        Color::srgb(1.0, 0.88, 0.70),
+        45_000.0,
         5.5,
         0.0,
     );
@@ -1255,8 +1266,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, 3.0),
-        Color::srgb(1.0, 0.93, 0.82),
-        180_000.0,
+        Color::srgb(1.0, 0.88, 0.70),
+        58_000.0,
         3.2,
         1.7,
     );
@@ -1265,8 +1276,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(0.0, 2.86, -2.5),
-        Color::srgb(1.0, 0.93, 0.82),
-        145_000.0,
+        Color::srgb(1.0, 0.88, 0.70),
+        48_000.0,
         7.8,
         3.9,
     );
@@ -1275,8 +1286,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(-3.6, 2.86, -2.6),
-        Color::srgb(1.0, 0.93, 0.82),
-        155_000.0,
+        Color::srgb(1.0, 0.88, 0.70),
+        50_000.0,
         4.8,
         2.6,
     );
@@ -1285,8 +1296,8 @@ fn spawn_world_ch1(
         &mut meshes,
         &mats,
         Vec3::new(-3.6, 2.86, 2.6),
-        Color::srgb(1.0, 0.93, 0.82),
-        165_000.0,
+        Color::srgb(1.0, 0.88, 0.70),
+        52_000.0,
         5.6,
         0.9,
     );
@@ -1344,7 +1355,8 @@ fn spawn_world_ch1(
             PointLight {
                 color: Color::srgb(1.0, 0.86, 0.62),
                 intensity: 0.0,
-                range: 14.0,
+                range: 16.0,
+                radius: 0.14,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -2322,7 +2334,8 @@ fn spawn_ceiling_bulb(
         PointLight {
             color,
             intensity: 0.0,
-            range: 16.0,
+            range: 14.0,
+            radius: 0.12,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -2748,9 +2761,10 @@ fn spawn_remote_huts(
         ));
         commands.spawn((
             PointLight {
-                color: Color::srgb(1.0, 0.69, 0.39),
+                color: Color::srgb(1.0, 0.76, 0.46),
                 intensity: 0.0,
-                range: 9.0,
+                range: 12.0,
+                radius: 0.10,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -2758,7 +2772,7 @@ fn spawn_remote_huts(
             CabinInteriorLight(hut.id),
             PowerSurge {
                 timer: 0.0,
-                base_intensity: 520.0,
+                base_intensity: 12_000.0,
             },
         ));
         commands.spawn((
@@ -2979,7 +2993,7 @@ fn animate_main_menu_weather(
     menu_audio: Query<Entity, With<MenuRainAudio>>,
 ) {
     let dt = time.delta_secs();
-    let in_menu = *phase == GamePhase::MainMenu;
+    let in_menu = phase.is_pregame();
 
     for (mut tf, mut vis, cloud) in &mut clouds {
         *vis = if in_menu {
@@ -3021,18 +3035,55 @@ fn animate_main_menu_weather(
 }
 
 fn enforce_world_lighting_and_fog(
-    mut dir_lights: Query<&mut Transform, (With<DirectionalLight>, Without<PlayerRoot>, Without<PlayerCamera>)>,
-    player_q: Query<&Transform, (With<PlayerRoot>, Without<DirectionalLight>, Without<PlayerCamera>)>,
+    phase: Option<Res<GamePhase>>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut dir_lights: Query<
+        &mut Transform,
+        (
+            With<DirectionalLight>,
+            Without<PlayerRoot>,
+            Without<PlayerCamera>,
+        ),
+    >,
+    player_q: Query<
+        &Transform,
+        (
+            With<PlayerRoot>,
+            Without<DirectionalLight>,
+            Without<PlayerCamera>,
+        ),
+    >,
     mut fog_q: Query<&mut DistanceFog, With<PlayerCamera>>,
 ) {
-    let min_elevation_tan = 14.0_f32.to_radians().tan();
-    for mut tf in &mut dir_lights {
-        let horiz_dist = Vec2::new(tf.translation.x, tf.translation.z).length().max(0.001);
-        let min_y = horiz_dist * min_elevation_tan;
-        if tf.translation.y < min_y {
-            tf.translation.y = min_y;
-            tf.look_at(Vec3::ZERO, Vec3::Y);
+    let in_pregame = phase.as_ref().is_some_and(|p| p.is_pregame());
+    let (azimuth, elevation) = if in_pregame {
+        (0.68_f32, 24.0_f32.to_radians())
+    } else {
+        let hour = cycle
+            .as_ref()
+            .map_or(21.0, |c| c.hour_of_day.rem_euclid(24.0));
+        if (6.0..18.0).contains(&hour) {
+            let day_t = (hour - 6.0) / 12.0;
+            let elev = (16.0 + (day_t * std::f32::consts::PI).sin() * 42.0).to_radians();
+            let az = -0.85 + day_t * 1.70;
+            (az, elev)
+        } else {
+            let night_t = if hour >= 18.0 {
+                (hour - 18.0) / 12.0
+            } else {
+                (hour + 6.0) / 12.0
+            };
+            let elev = (22.0 + (night_t * std::f32::consts::PI).sin() * 24.0).to_radians();
+            let az = 0.45 + night_t * 0.95;
+            (az, elev)
         }
+    };
+
+    let dist = 36.0_f32;
+    let horiz = dist * elevation.cos();
+    let light_pos = Vec3::new(azimuth.sin() * horiz, dist * elevation.sin(), azimuth.cos() * horiz);
+    for mut tf in &mut dir_lights {
+        *tf = Transform::from_translation(light_pos).looking_at(Vec3::ZERO, Vec3::Y);
     }
 
     if let Ok(player_tf) = player_q.single()
@@ -3058,6 +3109,69 @@ fn enforce_world_lighting_and_fog(
                     *inscattering = (*inscattering).min(Vec3::splat(0.010));
                 }
             }
+        }
+    }
+}
+
+/// Allocates real-time `PointLight` shadow maps only to the nearest active room/lantern lights
+/// within the quality budget (`0` Low, `2` Medium, `4` High) to keep shadows grounded and fast.
+fn keep_nearest_point_shadows(
+    settings: Res<GraphicsSettings>,
+    camera_q: Query<(&GlobalTransform, &Camera), With<Camera3d>>,
+    mut lights: Query<(&GlobalTransform, &mut PointLight)>,
+) {
+    let max_shadows = match settings.quality {
+        crate::GraphicsQuality::Low => 0,
+        crate::GraphicsQuality::Medium => {
+            if cfg!(target_os = "android") {
+                1
+            } else {
+                2
+            }
+        }
+        crate::GraphicsQuality::High => {
+            if cfg!(target_os = "android") {
+                2
+            } else {
+                4
+            }
+        }
+    };
+
+    if max_shadows == 0 {
+        for (_, mut light) in &mut lights {
+            if light.shadow_maps_enabled {
+                light.shadow_maps_enabled = false;
+            }
+        }
+        return;
+    }
+
+    let Some(origin) = camera_q
+        .iter()
+        .find(|(_, cam)| cam.is_active)
+        .map(|(gt, _)| gt.translation())
+    else {
+        return;
+    };
+
+    let mut ranked: Vec<(f32, Mut<PointLight>)> = Vec::new();
+    for (gt, mut light) in &mut lights {
+        if light.intensity <= 50.0 || light.range <= 3.0 {
+            if light.shadow_maps_enabled {
+                light.shadow_maps_enabled = false;
+            }
+            continue;
+        }
+        let d2 = gt.translation().distance_squared(origin);
+        ranked.push((d2, light));
+    }
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    for (idx, (_, light)) in ranked.iter_mut().enumerate() {
+        let want = idx < max_shadows;
+        if light.shadow_maps_enabled != want {
+            light.shadow_maps_enabled = want;
         }
     }
 }

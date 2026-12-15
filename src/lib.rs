@@ -1,18 +1,20 @@
 use bevy::app::AppExit;
-use bevy::asset::AssetPlugin;
+use bevy::asset::{AssetPlugin, AssetServer};
 use bevy::audio::SpatialListener;
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
-use bevy::input::touch::{TouchInput, TouchPhase};
-use bevy::pbr::{DistanceFog, FogFalloff};
-use bevy::picking::Pickable;
-use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::{TouchInput, TouchPhase};
+use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight};
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::picking::Pickable;
 use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
 use bevy::ui_widgets::Button;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
+use bevy_flora::TreePool;
 
 mod assets;
 mod audio;
@@ -23,19 +25,33 @@ mod textures;
 mod vegetation;
 mod world_ch1;
 
+use assets::GameAssets;
 use phone_system::PhonePlugin;
 use player::{IntroJourney, PlayerPlugin};
-use textures::ProceduralTexturesPlugin;
-use vegetation::VegetationAtmospherePlugin;
+use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
+use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
 use world_ch1::WorldCh1Plugin;
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GamePhase {
     #[default]
+    Loading,
     MainMenu,
     IntroSmsCutscene,
     Playing,
     ChapterComplete,
+}
+
+impl GamePhase {
+    #[inline]
+    pub fn is_pregame(self) -> bool {
+        matches!(self, Self::Loading | Self::MainMenu)
+    }
+
+    #[inline]
+    pub fn is_in_gameplay(self) -> bool {
+        !self.is_pregame()
+    }
 }
 
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -46,7 +62,7 @@ pub enum GameplayVegetationState {
 }
 
 pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
-    *phase != GamePhase::MainMenu
+    phase.is_in_gameplay()
 }
 
 fn sync_gameplay_vegetation_state(
@@ -54,7 +70,7 @@ fn sync_gameplay_vegetation_state(
     current_state: Res<State<GameplayVegetationState>>,
     mut next_state: ResMut<NextState<GameplayVegetationState>>,
 ) {
-    let desired = if *phase == GamePhase::MainMenu {
+    let desired = if phase.is_pregame() {
         GameplayVegetationState::MainMenu
     } else {
         GameplayVegetationState::ActiveGameplay
@@ -304,6 +320,33 @@ pub(crate) struct MainMenuRoot;
 struct MainMenuCamera;
 
 #[derive(Component)]
+struct MainMenuLeftPanel;
+
+#[derive(Component)]
+struct MainMenuTitleText;
+
+#[derive(Component)]
+struct MainMenuSubtitleText;
+
+#[derive(Component)]
+struct MainMenuButtonContainer;
+
+#[derive(Component)]
+struct LoadingScreenRoot;
+
+#[derive(Component)]
+struct LoadingCamera;
+
+#[derive(Component)]
+struct LoadingBarFill;
+
+#[derive(Component)]
+struct LoadingPercentText;
+
+#[derive(Component)]
+struct LoadingStatusText;
+
+#[derive(Component)]
 pub(crate) struct MainMenuPanel(MenuPage);
 
 #[derive(Component)]
@@ -311,6 +354,9 @@ struct SettingsScrollContainer;
 
 #[derive(Component)]
 struct SettingsScrollContent;
+
+#[derive(Component)]
+struct SettingsScrollThumb;
 
 #[derive(Component, Clone, Copy)]
 enum MenuAction {
@@ -776,6 +822,7 @@ pub fn main() {
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
         .init_resource::<PausePage>()
+        .init_resource::<SettingsTouchDrag>()
         .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
         .add_plugins((
@@ -788,7 +835,7 @@ pub fn main() {
         .add_systems(
             Startup,
             (
-                setup_main_menu,
+                setup_loading_screen,
                 setup_pause_overlay,
                 #[cfg(target_os = "android")]
                 enable_android_immersive_fullscreen,
@@ -797,10 +844,12 @@ pub fn main() {
         .add_systems(
             Update,
             (
+                update_loading_screen,
                 animate_main_menu_camera,
+                scroll_settings_panel_system,
                 handle_main_menu_interactions,
                 handle_pause_interactions,
-                scroll_settings_panel_system,
+                sync_responsive_menu_layout,
                 sync_main_menu_panels,
                 sync_pause_overlay,
                 sync_graphics_labels,
@@ -811,16 +860,181 @@ pub fn main() {
                 sync_gameplay_vegetation_state,
                 #[cfg(target_os = "android")]
                 sync_android_immersive_fullscreen,
-            ),
+            )
+                .chain(),
         )
         .run();
 }
 
-fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
-    spawn_main_menu_ui_and_camera(&mut commands, &settings);
+fn setup_loading_screen(mut commands: Commands) {
+    commands.spawn((Camera2d, LoadingCamera));
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(Val::Px(24.0)),
+                row_gap: Val::Px(14.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.015, 0.022, 0.024)),
+            GlobalZIndex(500),
+            LoadingScreenRoot,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Text::new("WONO PETENG"),
+                TextFont {
+                    font_size: FontSize::Px(38.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.90, 0.95, 0.89)),
+            ));
+            root.spawn((
+                Text::new("Chapter 1: Pos Sektor IV"),
+                TextFont {
+                    font_size: FontSize::Px(16.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.64, 0.76, 0.68)),
+            ));
+
+            root.spawn((
+                Node {
+                    width: Val::Percent(82.0),
+                    max_width: Val::Px(420.0),
+                    height: Val::Px(14.0),
+                    margin: UiRect::top(Val::Px(12.0)),
+                    padding: UiRect::all(Val::Px(2.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(7.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.05, 0.08, 0.08, 0.95)),
+                BorderColor::all(Color::srgba(0.32, 0.46, 0.38, 0.85)),
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(0.0),
+                        height: Val::Percent(100.0),
+                        border_radius: BorderRadius::all(Val::Px(5.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.36, 0.68, 0.46)),
+                    LoadingBarFill,
+                ));
+            });
+
+            root.spawn((
+                Text::new("0%"),
+                TextFont {
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.84, 0.92, 0.86)),
+                LoadingPercentText,
+            ));
+
+            root.spawn((
+                Text::new("Menyiapkan tekstur & aset hutan..."),
+                TextFont {
+                    font_size: FontSize::Px(13.5),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.70, 0.78, 0.73, 0.88)),
+                LoadingStatusText,
+            ));
+        });
 }
 
-fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
+#[allow(clippy::too_many_arguments)]
+fn update_loading_screen(
+    mut commands: Commands,
+    mut phase: ResMut<GamePhase>,
+    settings: Res<GraphicsSettings>,
+    asset_server: Option<Res<AssetServer>>,
+    game_assets: Option<Res<GameAssets>>,
+    textures_preload: Option<Res<TexturesPreloadState>>,
+    veg_preload: Option<Res<VegetationPreloadState>>,
+    tree_pools: Option<Res<Assets<TreePool>>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    loading_root_q: Query<Entity, With<LoadingScreenRoot>>,
+    loading_cam_q: Query<Entity, With<LoadingCamera>>,
+    mut bar_q: Query<&mut Node, With<LoadingBarFill>>,
+    mut pct_q: Query<&mut Text, (With<LoadingPercentText>, Without<LoadingStatusText>)>,
+    mut status_q: Query<&mut Text, (With<LoadingStatusText>, Without<LoadingPercentText>)>,
+) {
+    if *phase != GamePhase::Loading {
+        return;
+    }
+
+    let asset_progress = match (asset_server.as_deref(), game_assets.as_deref()) {
+        (Some(server), Some(assets)) => assets.load_progress(server),
+        _ => assets::AssetLoadProgress {
+            loaded: 1,
+            total: 1,
+        },
+    };
+    let textures_applied = textures_preload
+        .as_ref()
+        .is_some_and(|t| t.external_textures_applied)
+        || asset_server.is_none();
+    let veg_ready = veg_preload.as_ref().is_none_or(|v| v.is_ready());
+    let veg_frac = match (veg_preload.as_deref(), tree_pools.as_deref()) {
+        (Some(v), Some(p)) => v.progress_fraction(p),
+        _ => 1.0,
+    };
+
+    let overall = (asset_progress.fraction() * 0.55
+        + if textures_applied { 0.15 } else { 0.0 }
+        + veg_frac * 0.30)
+        .clamp(0.0, 1.0);
+    let pct = (overall * 100.0).round() as u32;
+
+    for mut node in &mut bar_q {
+        node.width = Val::Percent(overall * 100.0);
+    }
+    for mut txt in &mut pct_q {
+        txt.0 = format!("{pct}%");
+    }
+    for mut txt in &mut status_q {
+        txt.0 = if !asset_progress.is_complete() {
+            format!(
+                "Memuat tekstur & aset lingkungan... ({}/{})",
+                asset_progress.loaded, asset_progress.total
+            )
+        } else if !textures_applied {
+            "Mengikat tekstur ke material 3D...".to_string()
+        } else if !veg_ready {
+            "Menyiapkan vegetasi & pepohonan hutan...".to_string()
+        } else {
+            "Semua tekstur siap!".to_string()
+        };
+    }
+
+    if asset_progress.is_complete() && textures_applied && veg_ready {
+        for entity in &loading_root_q {
+            commands.entity(entity).despawn();
+        }
+        for entity in &loading_cam_q {
+            commands.entity(entity).despawn();
+        }
+        *phase = GamePhase::MainMenu;
+        if let Some(ref mut imgs) = images {
+            spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+        }
+    }
+}
+
+fn spawn_main_menu_ui_and_camera(
+    commands: &mut Commands,
+    images: &mut Assets<Image>,
+    settings: &GraphicsSettings,
+) {
     let mut cam = commands.spawn((
         Camera3d::default(),
         Hdr,
@@ -828,25 +1042,25 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
         ColorGrading {
             global: ColorGradingGlobal {
                 exposure: 0.0,
-                temperature: -0.04,
-                tint: 0.01,
-                post_saturation: 0.94,
+                temperature: -0.02,
+                tint: 0.005,
+                post_saturation: 0.96,
                 ..default()
             },
             shadows: ColorGradingSection {
-                saturation: 0.92,
-                contrast: 1.06,
-                gamma: 0.98,
+                saturation: 0.94,
+                contrast: 1.08,
+                gamma: 0.97,
                 ..default()
             },
             midtones: ColorGradingSection {
-                saturation: 0.95,
-                contrast: 1.03,
+                saturation: 0.98,
+                contrast: 1.04,
                 ..default()
             },
             highlights: ColorGradingSection {
-                saturation: 0.90,
-                gain: 0.96,
+                saturation: 0.92,
+                gain: 0.98,
                 ..default()
             },
         },
@@ -854,12 +1068,18 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
         Exposure {
             ev100: settings.brightness.ev100(),
         },
+        EnvironmentMapLight::hemispherical_gradient(
+            images,
+            Color::srgb(0.28, 0.36, 0.50),
+            Color::srgb(0.18, 0.22, 0.26),
+            Color::srgb(0.06, 0.07, 0.05),
+        )
+        .with_intensity(150.0),
         DistanceFog {
-            color: Color::srgb(0.30, 0.38, 0.48),
-            falloff: FogFalloff::Exponential {
-                density: 0.014,
-            },
-            ..default()
+            color: Color::srgb(0.26, 0.34, 0.44),
+            directional_light_color: Color::srgba(0.65, 0.72, 0.88, 0.45),
+            directional_light_exponent: 10.0,
+            falloff: FogFalloff::Exponential { density: 0.014 },
         },
         SpatialListener::new(0.22),
         Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
@@ -867,7 +1087,8 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
     ));
     if settings.quality != GraphicsQuality::Low {
         cam.insert(Bloom {
-            intensity: 0.10,
+            intensity: 0.14,
+            low_frequency_boost: 0.55,
             ..Bloom::NATURAL
         });
     }

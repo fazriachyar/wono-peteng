@@ -355,7 +355,7 @@ enum PhoneUiAction {
 }
 
 fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawned: Local<bool>) {
-    if *phase == GamePhase::MainMenu || *hud_spawned {
+    if phase.is_pregame() || *hud_spawned {
         return;
     }
     *hud_spawned = true;
@@ -1507,7 +1507,7 @@ fn update_quest_info_banner(
         }
     }
 
-    if *phase == GamePhase::MainMenu {
+    if phase.is_pregame() {
         if let Ok(mut vis) = root_q.single_mut() {
             *vis = Visibility::Hidden;
         }
@@ -1551,7 +1551,7 @@ fn handle_phone_chat_scroll(
     body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
     mut last_msg_key: Local<(usize, usize, bool)>,
 ) {
-    let is_sms_visible = *phase != GamePhase::MainMenu
+    let is_sms_visible = phase.is_in_gameplay()
         && ((*phase == GamePhase::IntroSmsCutscene)
             || (phone.is_open && phone.active_tab == PhoneTab::Sms));
     let key = (phone.cutscene_step, phone.incoming_messages.len(), is_sms_visible);
@@ -2662,6 +2662,7 @@ fn sync_hud_overlay(
 
     if let Ok(mut top_text) = hud.top_q.single_mut() {
         let quest_lines = match *phase {
+            GamePhase::Loading => "MEMUAT...".to_string(),
             GamePhase::MainMenu => "MENU UTAMA".to_string(),
             GamePhase::IntroSmsCutscene => {
                 "SERAH TERIMA POS\n[ ] Buka pesan Pak Hendra di HP".to_string()
@@ -2741,7 +2742,7 @@ fn sync_hud_overlay(
     let shake_x = (elapsed * 92.0).sin() * shake_strength;
     let shake_y = (elapsed * 117.0).cos() * shake_strength;
 
-    let hide_gameplay_hud = *phase == GamePhase::MainMenu || phone.is_open || paused.0;
+    let hide_gameplay_hud = phase.is_pregame() || phone.is_open || paused.0;
 
     if let Ok((mut node, mut visibility)) = hud.top_panel_q.single_mut() {
         node.left = Val::Px(16.0 + shake_x);
@@ -2797,7 +2798,7 @@ fn sync_hud_overlay(
 
     let show_camera_vf =
         *phase == GamePhase::Playing && phone.is_open && phone.active_tab == PhoneTab::Camera;
-    let show_phone_screen = *phase != GamePhase::MainMenu
+    let show_phone_screen = phase.is_in_gameplay()
         && !show_camera_vf
         && ((*phase == GamePhase::IntroSmsCutscene && intro_journey.arrived)
             || *phase == GamePhase::ChapterComplete

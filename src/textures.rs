@@ -7,11 +7,17 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::assets::GameAssets;
 
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TexturesPreloadState {
+    pub external_textures_applied: bool,
+}
+
 pub struct ProceduralTexturesPlugin;
 
 impl Plugin for ProceduralTexturesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameMaterials>()
+            .init_resource::<TexturesPreloadState>()
             .add_systems(Update, apply_external_textures);
     }
 }
@@ -33,6 +39,7 @@ pub struct GameMaterials {
     pub forest_leaf: Handle<StandardMaterial>,
     pub tree_bark: Handle<StandardMaterial>,
     pub grass_foliage: Handle<StandardMaterial>,
+    pub grass_fiber_texture: Handle<Image>,
     pub rock_moss: Handle<StandardMaterial>,
     pub bima_skin: Handle<StandardMaterial>,
     pub bima_uniform: Handle<StandardMaterial>,
@@ -69,6 +76,7 @@ impl FromWorld for GameMaterials {
         let trail = build_dirt_trail_pbr(&mut images);
         let bark = build_bark_pbr(&mut images);
         let grass_tex = build_grass_blade_rgba(&mut images);
+        let grass_fiber_texture = build_grass_fiber_rgba(&mut images);
         let rock = build_rock_pbr(&mut images);
         let skin = build_skin_pbr(&mut images);
         let uniform = build_fabric_or_skin_pbr(&mut images, [70, 74, 54], 0.94, true);
@@ -219,6 +227,7 @@ impl FromWorld for GameMaterials {
                 metallic: 0.0,
                 ..default()
             }),
+            grass_fiber_texture,
             rock_moss: materials.add(StandardMaterial {
                 base_color_texture: Some(rock.0),
                 normal_map_texture: Some(rock.1),
@@ -336,11 +345,44 @@ impl FromWorld for GameMaterials {
 }
 
 fn apply_external_textures(
-    asset_server: Res<AssetServer>,
-    assets: Res<GameAssets>,
+    asset_server: Option<Res<AssetServer>>,
+    assets: Option<Res<GameAssets>>,
     game_materials: Res<GameMaterials>,
+    mut preload_state: ResMut<TexturesPreloadState>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    if preload_state.external_textures_applied {
+        return;
+    }
+    let (Some(asset_server), Some(assets)) = (asset_server, assets) else {
+        preload_state.external_textures_applied = true;
+        return;
+    };
+
+    let mut all_settled = true;
+    for handle in assets.image_handles() {
+        match asset_server.get_load_state(handle.id()) {
+            Some(LoadState::Loaded) => {
+                if let Some(img) = images.get_mut(handle) {
+                    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        mag_filter: ImageFilterMode::Linear,
+                        min_filter: ImageFilterMode::Linear,
+                        mipmap_filter: ImageFilterMode::Linear,
+                        anisotropy_clamp: 4,
+                        ..Default::default()
+                    });
+                }
+            }
+            Some(LoadState::Failed(_)) => {}
+            _ => {
+                all_settled = false;
+            }
+        }
+    }
+
     apply_base_color_texture(
         &asset_server,
         assets.rusted_metal.as_ref(),
@@ -353,6 +395,16 @@ fn apply_external_textures(
         &mut materials,
         &[&game_materials.tree_bark],
     );
+    apply_base_color_texture(
+        &asset_server,
+        assets.tree_foliage.as_ref(),
+        &mut materials,
+        &[&game_materials.forest_leaf],
+    );
+
+    if all_settled {
+        preload_state.external_textures_applied = true;
+    }
 }
 
 fn apply_base_color_texture(
@@ -958,6 +1010,36 @@ fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
             data[idx + 1] = to_u8(62.0 + n * 38.0);
             data[idx + 2] = to_u8(28.0 + n * 22.0);
             data[idx + 3] = to_u8(alpha * 255.0);
+        }
+    }
+    images.add(create_rgba_image_with_usage(
+        w,
+        h,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        false,
+        RenderAssetUsages::RENDER_WORLD,
+    ))
+}
+
+/// Longitudinal opaque grass-blade fiber texture (veins + tip sheen) for tapered 3D grass meshes.
+fn build_grass_fiber_rgba(images: &mut Assets<Image>) -> Handle<Image> {
+    let w = pbr_tex_size(64);
+    let h = pbr_tex_size(128);
+    let mut data = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let v = y as f32 / (h - 1).max(1) as f32;
+        for x in 0..w {
+            let u = x as f32 / (w - 1).max(1) as f32;
+            let rib = ((u * TAU * 4.0).cos() * 0.5 + 0.5).powf(0.8);
+            let midrib = (1.0 - ((u - 0.5).abs() * 7.5).clamp(0.0, 1.0)) * 0.14;
+            let micro = fbm(u * 12.0, v * 5.0, 2, 823);
+            let shade = (0.78 + rib * 0.14 + midrib + (micro - 0.5) * 0.10) * (0.76 + 0.24 * v);
+            let idx = ((y * w + x) * 4) as usize;
+            data[idx] = to_u8(210.0 * shade);
+            data[idx + 1] = to_u8(232.0 * shade);
+            data[idx + 2] = to_u8(198.0 * shade);
+            data[idx + 3] = 255;
         }
     }
     images.add(create_rgba_image_with_usage(

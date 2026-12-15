@@ -1,6 +1,7 @@
-use bevy::asset::{Asset, AssetServer};
+use bevy::asset::{Asset, AssetServer, LoadState, RecursiveDependencyLoadState};
 use bevy::audio::AudioSource;
 use bevy::prelude::*;
+use bevy::shader::Shader;
 use bevy::world_serialization::WorldAsset;
 use std::collections::HashMap;
 #[cfg(not(target_os = "android"))]
@@ -39,6 +40,26 @@ pub(crate) fn asset_root_path() -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AssetLoadProgress {
+    pub loaded: usize,
+    pub total: usize,
+}
+
+impl AssetLoadProgress {
+    pub fn is_complete(self) -> bool {
+        self.loaded >= self.total
+    }
+
+    pub fn fraction(self) -> f32 {
+        if self.total == 0 {
+            1.0
+        } else {
+            (self.loaded as f32 / self.total as f32).clamp(0.0, 1.0)
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct GameAssets {
     pub radio_scene: Option<Handle<WorldAsset>>,
@@ -49,6 +70,8 @@ pub struct GameAssets {
     pub rusted_metal: Option<Handle<Image>>,
     pub forest_ground: Option<Handle<Image>>,
     pub tree_bark: Option<Handle<Image>>,
+    pub tree_foliage: Option<Handle<Image>>,
+    pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
 
@@ -64,9 +87,81 @@ impl GameAssets {
             rusted_metal: None,
             forest_ground: None,
             tree_bark: None,
+            tree_foliage: None,
+            grass_wind_shader: None,
             audio: HashMap::new(),
         }
     }
+}
+
+impl GameAssets {
+    /// Collects all external image handles tracked by `GameAssets`.
+    pub fn image_handles(&self) -> impl Iterator<Item = &Handle<Image>> {
+        [
+            self.weathered_wall.as_ref(),
+            self.heritage_tile.as_ref(),
+            self.wood_teak.as_ref(),
+            self.rusted_metal.as_ref(),
+            self.forest_ground.as_ref(),
+            self.tree_bark.as_ref(),
+            self.tree_foliage.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Reports how many external assets (textures, shaders, 3D scenes, and audio)
+    /// have settled (`Loaded` or `Failed`) out of the total tracked set.
+    pub fn load_progress(&self, asset_server: &AssetServer) -> AssetLoadProgress {
+        let mut total = 0_usize;
+        let mut loaded = 0_usize;
+
+        for handle in self.image_handles() {
+            total += 1;
+            if is_settled_state(asset_server.get_load_state(handle.id())) {
+                loaded += 1;
+            }
+        }
+
+        if let Some(ref shader) = self.grass_wind_shader {
+            total += 1;
+            if is_settled_state(asset_server.get_load_state(shader.id())) {
+                loaded += 1;
+            }
+        }
+
+        for scene in [&self.radio_scene, &self.generator_scene] {
+            if let Some(handle) = scene {
+                total += 1;
+                if matches!(
+                    asset_server.get_recursive_dependency_load_state(handle.id()),
+                    Some(
+                        RecursiveDependencyLoadState::Loaded
+                            | RecursiveDependencyLoadState::Failed(_)
+                    )
+                ) {
+                    loaded += 1;
+                }
+            }
+        }
+
+        for audio in self.audio.values() {
+            for handle in [&audio.ogg, &audio.wav_fallback] {
+                if let Some(h) = handle {
+                    total += 1;
+                    if is_settled_state(asset_server.get_load_state(h.id())) {
+                        loaded += 1;
+                    }
+                }
+            }
+        }
+
+        AssetLoadProgress { loaded, total }
+    }
+}
+
+fn is_settled_state(state: Option<LoadState>) -> bool {
+    matches!(state, Some(LoadState::Loaded | LoadState::Failed(_)))
 }
 
 pub struct AudioAsset {
@@ -148,6 +243,8 @@ impl FromWorld for GameAssets {
         let rusted_metal = load_optional(asset_server, "textures/rusted_metal.png");
         let forest_ground = load_optional(asset_server, "textures/forest_ground.png");
         let tree_bark = load_optional(asset_server, "textures/tree_bark.png");
+        let tree_foliage = load_optional(asset_server, "textures/tree_foliage.png");
+        let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
         let stinger_handle = audio_assets.add(build_jumpscare_stinger_wav());
@@ -176,6 +273,8 @@ impl FromWorld for GameAssets {
             rusted_metal,
             forest_ground,
             tree_bark,
+            tree_foliage,
+            grass_wind_shader,
             audio,
         }
     }
