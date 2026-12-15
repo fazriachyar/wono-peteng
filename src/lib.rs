@@ -2,6 +2,7 @@
 use bevy::app::AppExit;
 use bevy::asset::AssetPlugin;
 use bevy::audio::SpatialListener;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::camera::Exposure;
@@ -50,6 +51,14 @@ impl GraphicsQuality {
         }
     }
 
+    fn prev(self) -> Self {
+        match self {
+            Self::Low => Self::High,
+            Self::Medium => Self::Low,
+            Self::High => Self::Medium,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Low => "Rendah (HP)",
@@ -95,6 +104,14 @@ impl ScreenBrightness {
         }
     }
 
+    fn prev(self) -> Self {
+        match self {
+            Self::Dim => Self::Bright,
+            Self::Normal => Self::Dim,
+            Self::Bright => Self::Normal,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Dim => "Redup",
@@ -134,6 +151,10 @@ impl DisplayMode {
         }
     }
 
+    fn prev(self) -> Self {
+        self.next()
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::AutoVsync => "Auto (VSync)",
@@ -163,6 +184,14 @@ impl CameraSensitivity {
             Self::Low => Self::Normal,
             Self::Normal => Self::High,
             Self::High => Self::Low,
+        }
+    }
+
+    fn prev(self) -> Self {
+        match self {
+            Self::Low => Self::High,
+            Self::Normal => Self::Low,
+            Self::High => Self::Normal,
         }
     }
 
@@ -224,6 +253,12 @@ struct MainMenuCamera;
 #[derive(Component)]
 pub(crate) struct MainMenuPanel(MenuPage);
 
+#[derive(Component)]
+struct SettingsScrollContainer;
+
+#[derive(Component)]
+struct SettingsScrollContent;
+
 #[derive(Component, Clone, Copy)]
 enum MenuAction {
     StartGame,
@@ -233,9 +268,32 @@ enum MenuAction {
     QuitGame,
     BackToMain,
     CycleQuality,
+    PrevQuality,
     CycleBrightness,
+    PrevBrightness,
     CycleDisplayMode,
+    PrevDisplayMode,
     CycleSensitivity,
+    PrevSensitivity,
+}
+
+impl MenuAction {
+    fn belongs_to_page(self, page: MenuPage) -> bool {
+        match self {
+            Self::StartGame | Self::ContinueSave | Self::OpenGraphics => page == MenuPage::Main,
+            #[cfg(not(target_os = "android"))]
+            Self::QuitGame => page == MenuPage::Main,
+            Self::BackToMain
+            | Self::CycleQuality
+            | Self::PrevQuality
+            | Self::CycleBrightness
+            | Self::PrevBrightness
+            | Self::CycleDisplayMode
+            | Self::PrevDisplayMode
+            | Self::CycleSensitivity
+            | Self::PrevSensitivity => page == MenuPage::Graphics,
+        }
+    }
 }
 
 #[derive(Component, Clone, Copy)]
@@ -683,6 +741,7 @@ pub fn main() {
             (
                 animate_main_menu_camera,
                 handle_main_menu_interactions,
+                handle_settings_scroll,
                 sync_main_menu_panels,
                 sync_graphics_labels,
                 update_day_night_cycle,
@@ -821,67 +880,12 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
                             spawn_menu_button(panel, "Keluar", MenuAction::QuitGame, true);
                         });
 
-                    panels_host
-                        .spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::FlexStart,
-                                row_gap: Val::Px(10.0),
-                                ..default()
-                            },
-                            MainMenuPanel(MenuPage::Graphics),
-                            Visibility::Hidden,
-                        ))
-                        .with_children(|panel| {
-                            panel.spawn((
-                                Text::new("PENGATURAN"),
-                                TextFont {
-                                    font_size: 20.0,
-                                    ..default()
-                                },
-                                TextColor(Color::srgb(0.84, 0.91, 0.85)),
-                            ));
-                            spawn_graphics_button(
-                                panel,
-                                &format!(
-                                    "Sensitivitas Kamera: {}",
-                                    settings.camera_sensitivity.label()
-                                ),
-                                MenuAction::CycleSensitivity,
-                                GraphicsLabel::Sensitivity,
-                            );
-                            spawn_graphics_button(
-                                panel,
-                                &format!("Kualitas Grafis: {}", settings.quality.label()),
-                                MenuAction::CycleQuality,
-                                GraphicsLabel::Quality,
-                            );
-                            spawn_graphics_button(
-                                panel,
-                                &format!("Kecerahan Layar: {}", settings.brightness.label()),
-                                MenuAction::CycleBrightness,
-                                GraphicsLabel::Brightness,
-                            );
-                            spawn_graphics_button(
-                                panel,
-                                &format!("Mode Layar: {}", settings.display_mode.label()),
-                                MenuAction::CycleDisplayMode,
-                                GraphicsLabel::DisplayMode,
-                            );
-                            spawn_menu_button(panel, "Kembali", MenuAction::BackToMain, true);
-                        });
                 });
 
-                // Creator Watermark
-                left.spawn((
-                    Text::new("@fazriachyar"),
-                    TextFont {
-                        font_size: 13.0,
-                        ..default()
-                    },
-                    TextColor(Color::srgba(0.62, 0.72, 0.66, 0.78)),
-                ));
+                left.spawn(Node {
+                    height: Val::Px(8.0),
+                    ..default()
+                });
             });
 
             // Soft gradient-like transition strip into the live 3D forest scene
@@ -892,6 +896,179 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.008, 0.014, 0.018, 0.38)),
+            ));
+
+            // Centered responsive modal overlay for Pengaturan (Settings)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.005, 0.010, 0.014, 0.80)),
+                GlobalZIndex(110),
+                MainMenuPanel(MenuPage::Graphics),
+                Visibility::Hidden,
+            ))
+            .with_children(|modal| {
+                modal
+                    .spawn((
+                        Node {
+                            width: Val::Percent(90.0),
+                            max_width: Val::Px(520.0),
+                            max_height: Val::Vh(76.0),
+                            padding: UiRect::all(Val::Px(16.0)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(10.0),
+                            border: UiRect::all(Val::Px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
+                        BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                        BorderRadius::all(Val::Px(12.0)),
+                    ))
+                    .with_children(|panel| {
+                        panel.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            Text::new("PENGATURAN"),
+                            TextFont {
+                                font_size: 18.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.88, 0.94, 0.89)),
+                        ));
+
+                        // Scrollable settings list
+                        panel
+                            .spawn((
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_shrink: 1.0,
+                                    min_height: Val::Px(0.0),
+                                    width: Val::Percent(100.0),
+                                    overflow: Overflow::scroll_y(),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(10.0),
+                                    ..default()
+                                },
+                                ScrollPosition::default(),
+                                SettingsScrollContainer,
+                            ))
+                            .with_children(|scroll_box| {
+                                scroll_box
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(10.0),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        SettingsScrollContent,
+                                    ))
+                                    .with_children(|list| {
+                                        spawn_setting_row(
+                                            list,
+                                            "Sensitivitas Kamera",
+                                            "Kecepatan putaran kamera saat menggeser layar.",
+                                            settings.camera_sensitivity.label(),
+                                            MenuAction::PrevSensitivity,
+                                            MenuAction::CycleSensitivity,
+                                            GraphicsLabel::Sensitivity,
+                                        );
+                                        spawn_setting_row(
+                                            list,
+                                            "Kualitas Grafis",
+                                            "Atur detail bayangan, kabut hutan, dan rintik hujan.",
+                                            settings.quality.label(),
+                                            MenuAction::PrevQuality,
+                                            MenuAction::CycleQuality,
+                                            GraphicsLabel::Quality,
+                                        );
+                                        spawn_setting_row(
+                                            list,
+                                            "Kecerahan Layar",
+                                            "Sesuaikan tingkat pencahayaan dan eksposur malam.",
+                                            settings.brightness.label(),
+                                            MenuAction::PrevBrightness,
+                                            MenuAction::CycleBrightness,
+                                            GraphicsLabel::Brightness,
+                                        );
+                                        spawn_setting_row(
+                                            list,
+                                            "Mode Layar",
+                                            "Pilih sinkronisasi otomatis atau mode hemat daya.",
+                                            settings.display_mode.label(),
+                                            MenuAction::PrevDisplayMode,
+                                            MenuAction::CycleDisplayMode,
+                                            GraphicsLabel::DisplayMode,
+                                        );
+                                    });
+                            });
+
+                        // Pinned footer button
+                        panel
+                            .spawn(Node {
+                                width: Val::Percent(100.0),
+                                flex_shrink: 0.0,
+                                padding: UiRect::top(Val::Px(4.0)),
+                                ..default()
+                            })
+                            .with_children(|footer| {
+                                footer
+                                    .spawn((
+                                        Button,
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            height: Val::Px(44.0),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.08, 0.13, 0.11, 0.92)),
+                                        BorderColor(Color::srgba(0.38, 0.54, 0.44, 0.85)),
+                                        BorderRadius::all(Val::Px(8.0)),
+                                        MenuAction::BackToMain,
+                                    ))
+                                    .with_children(|btn| {
+                                        btn.spawn((
+                                            Text::new("Simpan & Kembali"),
+                                            TextFont {
+                                                font_size: 15.0,
+                                                ..default()
+                                            },
+                                            TextColor(Color::srgb(0.92, 0.96, 0.92)),
+                                        ));
+                                    });
+                            });
+                    });
+            });
+
+            // Creator credit at bottom-right corner of Main Menu
+            root.spawn((
+                Text::new("made by @fazriachyar"),
+                TextFont {
+                    font_size: 13.5,
+                    ..default()
+                },
+                TextColor(Color::srgba(0.84, 0.87, 0.85, 0.75)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(20.0),
+                    bottom: Val::Px(18.0),
+                    ..default()
+                },
             ));
         });
 }
@@ -947,39 +1124,121 @@ fn spawn_menu_button(
         });
 }
 
-fn spawn_graphics_button(
+fn spawn_setting_row(
     parent: &mut ChildBuilder,
-    label: &str,
-    action: MenuAction,
+    title: &str,
+    description: &str,
+    value_label: &str,
+    prev_action: MenuAction,
+    next_action: MenuAction,
     graphics_label: GraphicsLabel,
 ) {
     parent
         .spawn((
-            Button,
             Node {
                 width: Val::Percent(100.0),
-                max_width: Val::Px(320.0),
-                height: Val::Px(46.0),
-                justify_content: JustifyContent::FlexStart,
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.04, 0.065, 0.06, 0.82)),
+            BorderColor(Color::srgba(0.24, 0.35, 0.30, 0.65)),
+            BorderRadius::all(Val::Px(8.0)),
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    ..default()
+                },
+                Text::new(title),
+                TextFont {
+                    font_size: 14.5,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.90, 0.95, 0.90)),
+            ));
+            card.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    ..default()
+                },
+                Text::new(description),
+                TextFont {
+                    font_size: 12.5,
+                    ..default()
+                },
+                TextColor(Color::srgba(0.72, 0.80, 0.75, 0.88)),
+            ));
+            card.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                padding: UiRect::horizontal(Val::Px(16.0)),
+                column_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|controls| {
+                spawn_stepper_button(controls, "-", prev_action);
+                controls
+                    .spawn((
+                        Button,
+                        Node {
+                            flex_grow: 1.0,
+                            height: Val::Px(38.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::horizontal(Val::Px(10.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88)),
+                        BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78)),
+                        BorderRadius::all(Val::Px(6.0)),
+                        next_action,
+                    ))
+                    .with_children(|val_btn| {
+                        val_btn.spawn((
+                            Text::new(value_label),
+                            TextFont {
+                                font_size: 14.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.88, 0.93, 0.88)),
+                            GraphicsLabelText(graphics_label),
+                        ));
+                    });
+                spawn_stepper_button(controls, "+", next_action);
+            });
+        });
+}
+
+fn spawn_stepper_button(parent: &mut ChildBuilder, symbol: &str, action: MenuAction) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Px(42.0),
+                height: Val::Px(38.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88)),
             BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderRadius::all(Val::Px(6.0)),
             action,
         ))
-        .with_children(|button| {
-            button.spawn((
-                Text::new(label),
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(symbol),
                 TextFont {
-                    font_size: 15.5,
+                    font_size: 16.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.88, 0.93, 0.88)),
-                GraphicsLabelText(graphics_label),
+                TextColor(Color::srgb(0.92, 0.96, 0.92)),
             ));
         });
 }
@@ -1015,7 +1274,7 @@ fn handle_main_menu_interactions(
     mut mission: Option<ResMut<MissionState>>,
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut intro: Option<ResMut<IntroJourney>>,
-    touches: Res<Touches>,
+    touches: Option<Res<Touches>>,
     #[cfg(not(target_os = "android"))] mut exit_writer: EventWriter<AppExit>,
     mut buttons: Query<
         (
@@ -1024,31 +1283,39 @@ fn handle_main_menu_interactions(
             &MenuAction,
             &mut BackgroundColor,
             &mut BorderColor,
-            &GlobalTransform,
-            &ComputedNode,
-            &InheritedVisibility,
+            Option<&GlobalTransform>,
+            Option<&ComputedNode>,
+            Option<&InheritedVisibility>,
         ),
         With<Button>,
     >,
     menu_root_q: Query<Entity, (With<MainMenuRoot>, Without<MainMenuPanel>)>,
     menu_camera_q: Query<Entity, With<MainMenuCamera>>,
 ) {
-    for (entity, interaction, action, mut background, mut border, gt, computed, vis) in &mut buttons {
-        if *phase != GamePhase::MainMenu {
+    for (entity, interaction, action, mut background, mut border, gt_opt, computed_opt, vis_opt) in &mut buttons {
+        if *phase != GamePhase::MainMenu || !action.belongs_to_page(*page) {
+            continue;
+        }
+        let is_visible = vis_opt.is_none_or(|v| v.get());
+        if !is_visible {
             continue;
         }
         let is_disabled_continue = matches!(action, MenuAction::ContinueSave) && !has_save_file();
         if is_disabled_continue {
             continue;
         }
-        let center = gt.translation().truncate();
-        let half = computed.size() * 0.5;
-        let touch_pressed = vis.get()
-            && touches.iter_just_pressed().any(|t| {
-                let p = t.position();
-                (p.x - center.x).abs() <= half.x + 14.0
-                    && (p.y - center.y).abs() <= half.y + 14.0
-            });
+        let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
+            (Some(touches_res), Some(gt), Some(computed)) => {
+                let center = gt.translation().truncate();
+                let half = computed.size() * 0.5;
+                touches_res.iter_just_pressed().any(|t| {
+                    let p = t.position();
+                    (p.x - center.x).abs() <= half.x + 14.0
+                        && (p.y - center.y).abs() <= half.y + 14.0
+                })
+            }
+            _ => false,
+        };
         let effective = if touch_pressed {
             Interaction::Pressed
         } else if interaction.is_changed() {
@@ -1104,12 +1371,20 @@ fn handle_main_menu_interactions(
                     }
                     MenuAction::BackToMain => *page = MenuPage::Main,
                     MenuAction::CycleQuality => settings.quality = settings.quality.next(),
+                    MenuAction::PrevQuality => settings.quality = settings.quality.prev(),
                     MenuAction::CycleBrightness => settings.brightness = settings.brightness.next(),
+                    MenuAction::PrevBrightness => settings.brightness = settings.brightness.prev(),
                     MenuAction::CycleDisplayMode => {
                         settings.display_mode = settings.display_mode.next()
                     }
+                    MenuAction::PrevDisplayMode => {
+                        settings.display_mode = settings.display_mode.prev()
+                    }
                     MenuAction::CycleSensitivity => {
                         settings.camera_sensitivity = settings.camera_sensitivity.next()
+                    }
+                    MenuAction::PrevSensitivity => {
+                        settings.camera_sensitivity = settings.camera_sensitivity.prev()
                     }
                 }
                 *background = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
@@ -1127,12 +1402,75 @@ fn handle_main_menu_interactions(
     }
 }
 
+fn handle_settings_scroll(
+    phase: Res<GamePhase>,
+    page: Res<MenuPage>,
+    mut wheel_ev: EventReader<MouseWheel>,
+    touches: Option<Res<Touches>>,
+    mut drag_finger: Local<Option<u64>>,
+    mut scroll_q: Query<
+        (&mut ScrollPosition, &ComputedNode, &GlobalTransform),
+        (With<SettingsScrollContainer>, Without<SettingsScrollContent>),
+    >,
+    content_q: Query<&ComputedNode, (With<SettingsScrollContent>, Without<SettingsScrollContainer>)>,
+) {
+    if *phase != GamePhase::MainMenu || *page != MenuPage::Graphics {
+        wheel_ev.clear();
+        *drag_finger = None;
+        return;
+    }
+    let Ok((mut scroll, computed, gt)) = scroll_q.get_single_mut() else {
+        wheel_ev.clear();
+        *drag_finger = None;
+        return;
+    };
+    let content_h = content_q.get_single().map_or(0.0, |c| c.size().y);
+    let max_y = (content_h - computed.size().y).max(0.0);
+
+    let mut wheel_delta = 0.0_f32;
+    for ev in wheel_ev.read() {
+        wheel_delta += match ev.unit {
+            MouseScrollUnit::Line => ev.y * 34.0,
+            MouseScrollUnit::Pixel => ev.y,
+        };
+    }
+    if wheel_delta.abs() > 0.01 {
+        scroll.offset_y = (scroll.offset_y - wheel_delta).clamp(0.0, max_y);
+    }
+
+    if let Some(touches_res) = touches {
+        let center = gt.translation().truncate();
+        let half = computed.size() * 0.5;
+        if let Some(fid) = *drag_finger {
+            if let Some(touch) = touches_res.get_pressed(fid) {
+                let dy = touch.delta().y;
+                if dy.abs() > 0.01 {
+                    scroll.offset_y = (scroll.offset_y - dy).clamp(0.0, max_y);
+                }
+            } else {
+                *drag_finger = None;
+            }
+        }
+        if drag_finger.is_none() {
+            for touch in touches_res.iter_just_pressed() {
+                let p = touch.position();
+                if (p.x - center.x).abs() <= half.x && (p.y - center.y).abs() <= half.y {
+                    *drag_finger = Some(touch.id());
+                    break;
+                }
+            }
+        }
+    }
+
+    scroll.offset_y = scroll.offset_y.clamp(0.0, max_y);
+}
+
 fn sync_main_menu_panels(
     phase: Res<GamePhase>,
     page: Res<MenuPage>,
     mut root_q: Query<(&mut Node, &mut Visibility), (With<MainMenuRoot>, Without<MainMenuPanel>)>,
     mut panels: Query<
-        (&MainMenuPanel, &mut Visibility),
+        (&MainMenuPanel, &mut Node, &mut Visibility),
         (With<MainMenuPanel>, Without<MainMenuRoot>),
     >,
 ) {
@@ -1148,12 +1486,14 @@ fn sync_main_menu_panels(
         node.display = Display::Flex;
         *visibility = Visibility::Visible;
     }
-    for (panel, mut visibility) in &mut panels {
-        *visibility = if panel.0 == *page {
-            Visibility::Visible
+    for (panel, mut node, mut visibility) in &mut panels {
+        if panel.0 == *page {
+            node.display = Display::Flex;
+            *visibility = Visibility::Visible;
         } else {
-            Visibility::Hidden
-        };
+            node.display = Display::None;
+            *visibility = Visibility::Hidden;
+        }
     }
 }
 
@@ -1171,13 +1511,7 @@ fn sync_graphics_labels(
             GraphicsLabel::DisplayMode => settings.display_mode.label(),
             GraphicsLabel::Sensitivity => settings.camera_sensitivity.label(),
         };
-        let heading = match label.0 {
-            GraphicsLabel::Quality => "Kualitas Grafis",
-            GraphicsLabel::Brightness => "Kecerahan Layar",
-            GraphicsLabel::DisplayMode => "Mode Layar",
-            GraphicsLabel::Sensitivity => "Sensitivitas Kamera",
-        };
-        text.0 = format!("{heading}: {value}");
+        text.0 = value.to_string();
     }
 }
 
