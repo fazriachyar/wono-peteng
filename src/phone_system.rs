@@ -135,6 +135,7 @@ struct MissionUiSnapshot {
     boundary_posts: [bool; 4],
     logging_evidence_found: bool,
     logging_evidence_reported: bool,
+    day_shift_reported: bool,
     night_anomaly_photographed: bool,
     powered_huts: [bool; 3],
     final_return_sms_received: bool,
@@ -155,6 +156,7 @@ impl From<&MissionState> for MissionUiSnapshot {
             boundary_posts: mission.boundary_posts_inspected,
             logging_evidence_found: mission.logging_evidence_found,
             logging_evidence_reported: mission.logging_evidence_reported,
+            day_shift_reported: mission.day_shift_reported,
             night_anomaly_photographed: mission.night_anomaly_photographed,
             powered_huts: mission.powered_huts,
             final_return_sms_received: mission.final_return_sms_received,
@@ -1452,7 +1454,7 @@ fn sync_quest_panel_collapse(
             let count = usize::from(intro_journey.briefing_complete)
                 + usize::from(mission.boundary_patrol_complete())
                 + usize::from(mission.logging_evidence_reported)
-                + usize::from(mission.generator_fuel_checked);
+                + usize::from(mission.day_shift_reported);
             (count, 4)
         } else {
             let count = usize::from(
@@ -1855,6 +1857,22 @@ fn submit_pending_phone_report(
         phone.typing_duration = 1.8;
         phone.pending_sms = Some(PendingSms::GeneratorAcknowledgement);
         phone.dirty_screen = true;
+    } else if mission.is_daytime
+        && mission.boundary_patrol_complete()
+        && mission.logging_evidence_reported
+        && !mission.day_shift_reported
+    {
+        mission.day_shift_reported = true;
+        mission.status_hint =
+            "Laporan shift sore terkirim ke Pak Hendra. Sekarang masuk kamar belakang dan tidur di kasur."
+                .to_string();
+        phone.incoming_messages.push(
+            "Laporan shift sore diterima, Bim. Kerja bagus hari ini. Kunci pintu pos dan istirahatlah di kamar belakang.",
+        );
+        phone.active_tab = PhoneTab::Sms;
+        phone.unread_messages = 0;
+        trigger_incoming_sms(phone);
+        play_phone_sfx(commands, assets, "sms_ringtone");
     }
 }
 
@@ -2689,18 +2707,18 @@ fn sync_hud_overlay(
                     } else {
                         " "
                     };
-                    let q_solar = if mission.generator_fuel_checked {
+                    let q_shift = if mission.day_shift_reported {
                         "x"
                     } else {
                         " "
                     };
                     format!(
-                        "Misi Siang:\n[{}] Baca penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas ({}/4)\n[{}] Foto pembalakan Patok 3\n[{}] Cek solar genset & tidur di kasur",
+                        "Misi Hari 1:\n[{}] Baca penugasan Pak Hendra\n[{}] Cek 4 Patok Batas ({}/4)\n[{}] Laporkan kerusakan hutan Patok 3\n[{}] Lapor shift selesai via HP & tidur",
                         q_sms,
                         q_patok,
                         mission.boundary_posts_inspected_count(),
                         q_foto,
-                        q_solar,
+                        q_shift,
                     )
                 } else {
                     let q_power = if mission.generator_running
@@ -2957,6 +2975,11 @@ fn sync_hud_overlay(
                                 "\nBima: [Foto] Bukti tunggul pembalakan Patok 3 sudah dikirim, Pak.\n",
                             );
                         }
+                        if mission.day_shift_reported {
+                            msg.push_str(
+                                "\nBima: Shift sore selesai, Pak. Semua patok sudah dicek dan kerusakan hutan sudah dilaporkan.\n",
+                            );
+                        }
                         if mission.night_anomaly_photographed {
                             msg.push_str(
                                 "\nBima: [Foto] Sosok anomali malam di sekitar pos tertangkap kamera!\n",
@@ -2978,18 +3001,25 @@ fn sync_hud_overlay(
                         {
                             show_action = true;
                             action_label = "Kirim Konfirmasi Tugas [Enter]".to_string();
+                        } else if mission.is_daytime
+                            && mission.boundary_patrol_complete()
+                            && mission.logging_evidence_reported
+                            && !mission.day_shift_reported
+                        {
+                            show_action = true;
+                            action_label = "Lapor Shift Selesai [Enter]".to_string();
                         }
                         msg
                     }
                     PhoneTab::Objective => format!(
-                        "DAFTAR TUGAS — {}\n----------------------------------------\n[TUGAS SIANG — RUTINITAS POLHUT]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Cek stok solar genset & tidur di kasur kamar belakang\n\n[TUGAS MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan",
+                        "DAFTAR TUGAS — {}\n----------------------------------------\n[TUGAS SIANG — RUTINITAS POLHUT]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Lapor shift selesai lewat HP lalu tidur di kamar belakang\n\n[TUGAS MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan",
                         phase_banner,
                         if intro_journey.briefing_complete { "x" } else { " " },
                         if mission.boundary_patrol_complete() { "x" } else { " " },
                         mission.boundary_posts_inspected_count(),
                         mission.next_boundary_direction(),
                         if mission.logging_evidence_reported { "x" } else { " " },
-                        if mission.generator_fuel_checked { "x" } else { " " },
+                        if mission.day_shift_reported { "x" } else { " " },
                         if mission.generator_running && mission.house_lights_on && mission.radio_instructions_received {
                             "x"
                         } else {

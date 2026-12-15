@@ -518,6 +518,7 @@ pub struct MissionState {
     pub chapter_time_minutes: u16,
     pub health: f32,
     pub generator_fuel_checked: bool,
+    pub day_shift_reported: bool,
     pub is_daytime: bool,
     pub has_slept_tonight: bool,
     pub save_count: u32,
@@ -587,7 +588,7 @@ impl MissionState {
         self.arrived_at_post
             && self.boundary_posts_inspected.iter().all(|inspected| *inspected)
             && self.logging_evidence_reported
-            && self.generator_fuel_checked
+            && self.day_shift_reported
     }
 
     pub fn night_quests_complete(&self) -> bool {
@@ -693,6 +694,7 @@ impl Default for MissionState {
             chapter_time_minutes: 102,
             health: 100.0,
             generator_fuel_checked: false,
+            day_shift_reported: false,
             is_daytime: true,
             has_slept_tonight: false,
             save_count: 0,
@@ -712,12 +714,13 @@ pub fn has_save_file() -> bool {
 
 pub fn save_game_state(mission: &MissionState, cycle: &DayNightCycle) -> bool {
     let payload = format!(
-        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\ngenerator_fuel_checked={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
+        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\ngenerator_fuel_checked={}\nday_shift_reported={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
         cycle.day_number,
         cycle.hour_of_day,
         mission.save_count,
         mission.health,
         mission.generator_fuel_checked,
+        mission.day_shift_reported,
         mission.generator_running,
         mission.house_lights_on,
         mission.radio_instructions_received,
@@ -764,6 +767,7 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
                 }
             }
             "generator_fuel_checked" => mission.generator_fuel_checked = v == "true",
+            "day_shift_reported" => mission.day_shift_reported = v == "true",
             "generator_running" => mission.generator_running = v == "true",
             "house_lights_on" => mission.house_lights_on = v == "true",
             "radio_instructions_received" => mission.radio_instructions_received = v == "true",

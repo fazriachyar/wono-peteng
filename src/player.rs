@@ -970,12 +970,12 @@ fn spawn_bima_player(
                             ));
                             fl.spawn((
                                 SpotLight {
-                                    color: Color::srgb(1.0, 0.95, 0.84),
+                                    color: Color::srgb(1.0, 0.96, 0.88),
                                     intensity: 0.0,
-                                    range: 54.0,
-                                    radius: 0.04,
-                                    inner_angle: 0.24,
-                                    outer_angle: 0.56,
+                                    range: 80.0,
+                                    radius: 0.05,
+                                    inner_angle: 0.32,
+                                    outer_angle: 0.72,
                                     shadow_maps_enabled: settings.quality.shadows_enabled(),
                                     shadow_depth_bias: 0.03,
                                     shadow_normal_bias: 1.0,
@@ -1677,7 +1677,7 @@ fn animate_bima_body_and_hands(
         if (horror_focus.is_active() || entered_night) && !arm.is_on {
             arm.is_on = true;
             for mut beam in &mut beam_q {
-                beam.intensity = 280_000.0;
+                beam.intensity = 950_000.0;
             }
             for mut lens in &mut lens_q {
                 lens.0 = mats.flashlight_lens_on.clone();
@@ -1685,11 +1685,11 @@ fn animate_bima_body_and_hands(
         }
         if arm.is_on && horror_focus.trauma > 0.35 {
             for mut beam in &mut beam_q {
-                beam.intensity = 420_000.0;
+                beam.intensity = 1_250_000.0;
             }
         } else if arm.is_on {
             for mut beam in &mut beam_q {
-                beam.intensity = 280_000.0;
+                beam.intensity = 950_000.0;
             }
         }
         *r_vis = if arm.is_on {
@@ -1869,7 +1869,7 @@ fn handle_world_interactions(
         if let Ok(mut arm) = queries.flashlight_arm.single_mut() {
             arm.is_on = !arm.is_on;
             if let Ok(mut beam) = queries.flashlight_beam.single_mut() {
-                beam.intensity = if arm.is_on { 280_000.0 } else { 0.0 };
+                beam.intensity = if arm.is_on { 950_000.0 } else { 0.0 };
             }
             if let Ok(mut lens) = queries.flashlight_lens.single_mut() {
                 lens.0 = if arm.is_on {
@@ -1912,7 +1912,7 @@ fn handle_world_interactions(
         if to_bed.length() < 2.6 && to_bed.normalize_or_zero().dot(forward) > 0.30 {
             if mission.is_daytime && !mission.day_quests_complete() {
                 mission.status_hint =
-                    "Selesaikan tugas siang dulu (patroli 4 patok, foto Patok 3, cek solar genset) sebelum tidur."
+                    "Selesaikan tugas hari pertama dulu (cek 4 patok, laporkan kerusakan hutan, dan lapor shift selesai lewat HP) sebelum tidur."
                         .to_string();
                 return;
             }
@@ -1951,44 +1951,6 @@ fn handle_world_interactions(
                 };
             }
             play_sfx(&mut commands, &game_assets, "door_creak");
-            return;
-        }
-    }
-
-    let mut closest_switch: Option<(usize, f32)> = None;
-    for (index, (_switch, switch_tf)) in queries.house_switches.iter().enumerate() {
-        let to_switch = switch_tf.translation - eye;
-        let distance = to_switch.length();
-        if distance < 2.2
-            && to_switch.normalize_or_zero().dot(forward) > 0.35
-            && closest_switch.map_or(true, |(_, best)| distance < best)
-        {
-            closest_switch = Some((index, distance));
-        }
-    }
-    if let Some((index, _)) = closest_switch {
-        if let Some((switch, _)) = queries.house_switches.iter().nth(index) {
-            if !mission.generator_running {
-                mission.status_hint = format!(
-                    "{}: aliran listrik pos masih mati. Nyalakan genset terlebih dahulu.",
-                    switch.label
-                );
-                return;
-            }
-            mission.house_lights_on = !mission.house_lights_on;
-            mission.status_hint = if mission.house_lights_on {
-                format!("{} ditekan. Lampu rumah dinyalakan.", switch.label)
-            } else {
-                format!("{} ditekan. Lampu rumah dimatikan.", switch.label)
-            };
-            play_sfx(&mut commands, &game_assets, "door_creak");
-            for mut bulb in &mut queries.house_bulbs {
-                bulb.0 = if mission.house_lights_on {
-                    mats.flashlight_lens_on.clone()
-                } else {
-                    mats.flashlight_lens_off.clone()
-                };
-            }
             return;
         }
     }
@@ -2196,6 +2158,44 @@ fn handle_world_interactions(
             } else {
                 format!("{} ditutup.", door.label)
             };
+            return;
+        }
+    }
+
+    let mut closest_switch: Option<(usize, f32)> = None;
+    for (index, (_switch, switch_tf)) in queries.house_switches.iter().enumerate() {
+        let to_switch = switch_tf.translation - eye;
+        let distance = to_switch.length();
+        if distance < 2.2
+            && to_switch.normalize_or_zero().dot(forward) > 0.55
+            && closest_switch.map_or(true, |(_, best)| distance < best)
+        {
+            closest_switch = Some((index, distance));
+        }
+    }
+    if let Some((index, _)) = closest_switch {
+        if let Some((switch, _)) = queries.house_switches.iter().nth(index) {
+            if !mission.generator_running {
+                mission.status_hint = format!(
+                    "{}: aliran listrik pos masih mati. Nyalakan genset terlebih dahulu.",
+                    switch.label
+                );
+                return;
+            }
+            mission.house_lights_on = !mission.house_lights_on;
+            mission.status_hint = if mission.house_lights_on {
+                format!("{} ditekan. Lampu rumah dinyalakan.", switch.label)
+            } else {
+                format!("{} ditekan. Lampu rumah dimatikan.", switch.label)
+            };
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            for mut bulb in &mut queries.house_bulbs {
+                bulb.0 = if mission.house_lights_on {
+                    mats.flashlight_lens_on.clone()
+                } else {
+                    mats.flashlight_lens_off.clone()
+                };
+            }
             return;
         }
     }

@@ -1020,12 +1020,9 @@ fn spawn_world_ch1(
         1.30,
     );
 
-    // Saklar fisik menempel rata pada permukaan dinding padat di ruang jaga, arsip, kamar, dan dapur.
+    // Satu saklar utama pos di dinding barat dekat papan catatan / meja log agar tidak tumpang tindih dengan pintu kamar.
     for (position, yaw, label) in [
-        (Vec3::new(1.05, 1.25, 5.352), 0.0_f32, "Saklar Lampu Ruang Tamu"),
-        (Vec3::new(-4.20, 1.25, 0.462), 0.0_f32, "Saklar Lampu Ruang Arsip"),
-        (Vec3::new(1.738, 1.25, -1.85), -FRAC_PI_2, "Saklar Lampu Kamar Tidur"),
-
+        (Vec3::new(-5.22, 1.30, 1.55), -FRAC_PI_2, "Saklar Lampu Pos"),
     ] {
         commands
             .spawn((
@@ -3118,32 +3115,27 @@ fn enforce_world_lighting_and_fog(
 fn keep_nearest_point_shadows(
     settings: Res<GraphicsSettings>,
     camera_q: Query<(&GlobalTransform, &Camera), With<Camera3d>>,
-    mut lights: Query<(&GlobalTransform, &mut PointLight)>,
+    mut last_origin: Local<Option<Vec3>>,
+    mut ranked: Local<Vec<(f32, Entity)>>,
+    mut lights: Query<(Entity, &GlobalTransform, &mut PointLight)>,
 ) {
-    let max_shadows = match settings.quality {
-        crate::GraphicsQuality::Low => 0,
-        crate::GraphicsQuality::Medium => {
-            if cfg!(target_os = "android") {
-                1
-            } else {
-                2
-            }
-        }
-        crate::GraphicsQuality::High => {
-            if cfg!(target_os = "android") {
-                2
-            } else {
-                4
-            }
+    let max_shadows = if cfg!(target_os = "android") {
+        0
+    } else {
+        match settings.quality {
+            crate::GraphicsQuality::Low => 0,
+            crate::GraphicsQuality::Medium => 1,
+            crate::GraphicsQuality::High => 2,
         }
     };
 
     if max_shadows == 0 {
-        for (_, mut light) in &mut lights {
+        for (_, _, mut light) in &mut lights {
             if light.shadow_maps_enabled {
                 light.shadow_maps_enabled = false;
             }
         }
+        *last_origin = None;
         return;
     }
 
@@ -3155,23 +3147,31 @@ fn keep_nearest_point_shadows(
         return;
     };
 
-    let mut ranked: Vec<(f32, Mut<PointLight>)> = Vec::new();
-    for (gt, mut light) in &mut lights {
+    if let Some(prev) = *last_origin {
+        if prev.distance_squared(origin) < 0.5625 {
+            return;
+        }
+    }
+    *last_origin = Some(origin);
+
+    ranked.clear();
+    for (entity, gt, mut light) in &mut lights {
         if light.intensity <= 50.0 || light.range <= 3.0 {
             if light.shadow_maps_enabled {
                 light.shadow_maps_enabled = false;
             }
             continue;
         }
-        let d2 = gt.translation().distance_squared(origin);
-        ranked.push((d2, light));
+        ranked.push((gt.translation().distance_squared(origin), entity));
     }
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    for (idx, (_, light)) in ranked.iter_mut().enumerate() {
-        let want = idx < max_shadows;
-        if light.shadow_maps_enabled != want {
-            light.shadow_maps_enabled = want;
+    for (idx, &(_, entity)) in ranked.iter().enumerate() {
+        if let Ok((_, _, mut light)) = lights.get_mut(entity) {
+            let want = idx < max_shadows;
+            if light.shadow_maps_enabled != want {
+                light.shadow_maps_enabled = want;
+            }
         }
     }
 }
