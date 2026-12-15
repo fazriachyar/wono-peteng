@@ -3,10 +3,12 @@ use bevy::asset::AssetPlugin;
 use bevy::audio::SpatialListener;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
-use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
+use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::render::camera::Exposure;
-use bevy::ui::GlobalZIndex;
+use bevy::camera::{Exposure, Hdr};
+use bevy::ui::{GlobalZIndex, UiGlobalTransform};
+use bevy_elements::ElementsCamera;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
 
 mod assets;
@@ -20,6 +22,7 @@ mod world_ch1;
 use phone_system::PhonePlugin;
 use player::{IntroJourney, PlayerPlugin};
 use textures::ProceduralTexturesPlugin;
+use vegetation::VegetationAtmospherePlugin;
 use world_ch1::WorldCh1Plugin;
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -735,7 +738,7 @@ pub fn main() {
                 }),
         )
         .insert_resource(ClearColor(Color::srgb(0.04, 0.055, 0.08)))
-        .insert_resource(AmbientLight {
+        .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.42, 0.50, 0.68),
             brightness: 18.0,
         })
@@ -751,6 +754,7 @@ pub fn main() {
             WorldCh1Plugin,
             PlayerPlugin,
             PhonePlugin,
+            VegetationAtmospherePlugin,
         ))
         .add_systems(
             Startup,
@@ -789,6 +793,9 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
 fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
     commands.spawn((
         Camera3d::default(),
+        Hdr,
+        AtmosphereSettings::default(),
+        ElementsCamera::default(),
         Msaa::Off,
         Exposure {
             ev100: settings.brightness.ev100(),
@@ -851,7 +858,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                     hdr.spawn((
                         Text::new("WONO PETENG"),
                         TextFont {
-                            font_size: 44.0,
+                            font_size: FontSize::Px(44.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.90, 0.95, 0.89)),
@@ -859,7 +866,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                     hdr.spawn((
                         Text::new("Catatan Jaga Pos Sektor IV"),
                         TextFont {
-                            font_size: 17.0,
+                            font_size: FontSize::Px(17.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.68, 0.78, 0.70)),
@@ -957,11 +964,11 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                             flex_direction: FlexDirection::Column,
                             row_gap: Val::Px(10.0),
                             border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(12.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                        BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
-                        BorderRadius::all(Val::Px(12.0)),
+                        BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
                     ))
                     .with_children(|panel| {
                         panel.spawn((
@@ -972,7 +979,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                             },
                             Text::new("PENGATURAN"),
                             TextFont {
-                                font_size: 18.0,
+                                font_size: FontSize::Px(18.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.88, 0.94, 0.89)),
@@ -998,18 +1005,18 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
                                             justify_content: JustifyContent::Center,
                                             align_items: AlignItems::Center,
                                             border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(8.0)),
                                             ..default()
                                         },
                                         BackgroundColor(Color::srgba(0.08, 0.13, 0.11, 0.92)),
-                                        BorderColor(Color::srgba(0.38, 0.54, 0.44, 0.85)),
-                                        BorderRadius::all(Val::Px(8.0)),
+                                        BorderColor::all(Color::srgba(0.38, 0.54, 0.44, 0.85)),
                                         MenuAction::BackToMain,
                                     ))
                                     .with_children(|btn| {
                                         btn.spawn((
                                             Text::new("Simpan & Kembali"),
                                             TextFont {
-                                                font_size: 15.0,
+                                                font_size: FontSize::Px(15.0),
                                                 ..default()
                                             },
                                             TextColor(Color::srgb(0.92, 0.96, 0.92)),
@@ -1023,7 +1030,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
             root.spawn((
                 Text::new("made by @fazriachyar"),
                 TextFont {
-                    font_size: 13.5,
+                    font_size: FontSize::Px(13.5),
                     ..default()
                 },
                 TextColor(Color::srgba(0.84, 0.87, 0.85, 0.75)),
@@ -1038,7 +1045,7 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
 }
 
 fn spawn_menu_button(
-    parent: &mut ChildBuilder,
+    parent: &mut ChildSpawnerCommands,
     label: &str,
     action: MenuAction,
     enabled: bool,
@@ -1069,27 +1076,27 @@ fn spawn_menu_button(
                 align_items: AlignItems::Center,
                 padding: UiRect::horizontal(Val::Px(18.0)),
                 border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(bg),
-            BorderColor(border),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(border),
             action,
         ))
         .with_children(|button| {
             button.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 17.5,
+                    font_size: FontSize::Px(17.5),
                     ..default()
                 },
                 TextColor(text_col),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
             ));
         });
 }
 
-fn spawn_settings_scroll_list(panel: &mut ChildBuilder, settings: &GraphicsSettings) {
+fn spawn_settings_scroll_list(panel: &mut ChildSpawnerCommands, settings: &GraphicsSettings) {
     panel
         .spawn((
             Node {
@@ -1159,7 +1166,7 @@ fn spawn_settings_scroll_list(panel: &mut ChildBuilder, settings: &GraphicsSetti
 }
 
 fn spawn_setting_row(
-    parent: &mut ChildBuilder,
+    parent: &mut ChildSpawnerCommands,
     title: &str,
     description: &str,
     value_label: &str,
@@ -1176,11 +1183,11 @@ fn spawn_setting_row(
                 row_gap: Val::Px(6.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.04, 0.065, 0.06, 0.82)),
-            BorderColor(Color::srgba(0.24, 0.35, 0.30, 0.65)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(Color::srgba(0.24, 0.35, 0.30, 0.65)),
         ))
         .with_children(|card| {
             card.spawn((
@@ -1190,7 +1197,7 @@ fn spawn_setting_row(
                 },
                 Text::new(title),
                 TextFont {
-                    font_size: 14.5,
+                    font_size: FontSize::Px(14.5),
                     ..default()
                 },
                 TextColor(Color::srgb(0.90, 0.95, 0.90)),
@@ -1202,7 +1209,7 @@ fn spawn_setting_row(
                 },
                 Text::new(description),
                 TextFont {
-                    font_size: 12.5,
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
                 TextColor(Color::srgba(0.72, 0.80, 0.75, 0.88)),
@@ -1226,18 +1233,18 @@ fn spawn_setting_row(
                             align_items: AlignItems::Center,
                             padding: UiRect::horizontal(Val::Px(10.0)),
                             border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88)),
-                        BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78)),
-                        BorderRadius::all(Val::Px(6.0)),
+                        BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.78)),
                         next_action,
                     ))
                     .with_children(|val_btn| {
                         val_btn.spawn((
                             Text::new(value_label),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.88, 0.93, 0.88)),
@@ -1249,7 +1256,7 @@ fn spawn_setting_row(
         });
 }
 
-fn spawn_stepper_button(parent: &mut ChildBuilder, symbol: &str, action: MenuAction) {
+fn spawn_stepper_button(parent: &mut ChildSpawnerCommands, symbol: &str, action: MenuAction) {
     parent
         .spawn((
             Button,
@@ -1259,22 +1266,22 @@ fn spawn_stepper_button(parent: &mut ChildBuilder, symbol: &str, action: MenuAct
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88)),
-            BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78)),
-            BorderRadius::all(Val::Px(6.0)),
+            BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.78)),
             action,
         ))
         .with_children(|btn| {
             btn.spawn((
                 Text::new(symbol),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.92)),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
             ));
         });
 }
@@ -1311,7 +1318,7 @@ fn handle_main_menu_interactions(
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut intro: Option<ResMut<IntroJourney>>,
     touches: Option<Res<Touches>>,
-    mut exit_writer: EventWriter<AppExit>,
+    mut exit_writer: MessageWriter<AppExit>,
     mut buttons: Query<
         (
             Entity,
@@ -1319,7 +1326,7 @@ fn handle_main_menu_interactions(
             &MenuAction,
             &mut BackgroundColor,
             &mut BorderColor,
-            Option<&GlobalTransform>,
+            Option<&UiGlobalTransform>,
             Option<&ComputedNode>,
             Option<&InheritedVisibility>,
         ),
@@ -1342,7 +1349,7 @@ fn handle_main_menu_interactions(
         }
         let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
             (Some(touches_res), Some(gt), Some(computed)) => {
-                let center = gt.translation().truncate();
+                let center = gt.affine().translation;
                 let half = computed.size() * 0.5;
                 touches_res.iter_just_pressed().any(|t| {
                     let p = t.position();
@@ -1374,8 +1381,8 @@ fn handle_main_menu_interactions(
                             **i = IntroJourney::default();
                         }
                         *phase = GamePhase::IntroSmsCutscene;
-                        if let Ok(root) = menu_root_q.get_single() {
-                            commands.entity(root).despawn_recursive();
+                        if let Ok(root) = menu_root_q.single() {
+                            commands.entity(root).despawn();
                         }
                         for camera in &menu_camera_q {
                             commands.entity(camera).despawn();
@@ -1391,8 +1398,8 @@ fn handle_main_menu_interactions(
                                     i.departure_finished = true;
                                 }
                                 *phase = GamePhase::Playing;
-                                if let Ok(root) = menu_root_q.get_single() {
-                                    commands.entity(root).despawn_recursive();
+                                if let Ok(root) = menu_root_q.single() {
+                                    commands.entity(root).despawn();
                                 }
                                 for camera in &menu_camera_q {
                                     commands.entity(camera).despawn();
@@ -1402,7 +1409,7 @@ fn handle_main_menu_interactions(
                     }
                     MenuAction::OpenGraphics => *page = MenuPage::Graphics,
                     MenuAction::QuitGame => {
-                        exit_writer.send(AppExit::Success);
+                        exit_writer.write(AppExit::Success);
                     }
                     MenuAction::BackToMain => *page = MenuPage::Main,
                     MenuAction::CycleQuality => settings.quality = settings.quality.next(),
@@ -1423,15 +1430,15 @@ fn handle_main_menu_interactions(
                     }
                 }
                 *background = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
-                *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
+                *border = BorderColor::all(Color::srgb(0.63, 0.78, 0.62));
             }
             Interaction::Hovered => {
                 *background = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
+                *border = BorderColor::all(Color::srgb(0.48, 0.64, 0.52));
             }
             Interaction::None => {
                 *background = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88));
-                *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78));
+                *border = BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.78));
             }
         }
     }
@@ -1448,11 +1455,11 @@ fn scroll_settings_panel_system(
     page: Res<MenuPage>,
     paused: Res<GamePaused>,
     pause_page: Res<PausePage>,
-    mut wheel_ev: EventReader<MouseWheel>,
-    mut touch_ev: EventReader<TouchInput>,
+    mut wheel_ev: MessageReader<MouseWheel>,
+    mut touch_ev: MessageReader<TouchInput>,
     mut drag: Local<SettingsTouchDrag>,
     mut scroll_q: Query<
-        (&mut ScrollPosition, &ComputedNode, &GlobalTransform, &InheritedVisibility),
+        (&mut ScrollPosition, &ComputedNode, &UiGlobalTransform, &InheritedVisibility),
         (With<SettingsScrollContainer>, Without<SettingsScrollContent>),
     >,
     content_q: Query<
@@ -1489,10 +1496,10 @@ fn scroll_settings_panel_system(
         }
         let max_y = (content_h - computed.size().y).max(0.0);
         if wheel_delta.abs() > 0.01 {
-            scroll_pos.offset_y = (scroll_pos.offset_y - wheel_delta).clamp(0.0, max_y);
+            scroll_pos.0.y = (scroll_pos.0.y - wheel_delta).clamp(0.0, max_y);
         }
 
-        let center = gt.translation().truncate();
+        let center = gt.affine().translation;
         let half = computed.size() * 0.5;
         for ev in &touch_events {
             match ev.phase {
@@ -1511,7 +1518,7 @@ fn scroll_settings_panel_system(
                         let dy = ev.position.y - drag.last_y;
                         drag.last_y = ev.position.y;
                         if dy.abs() > 0.01 {
-                            scroll_pos.offset_y = (scroll_pos.offset_y - dy).clamp(0.0, max_y);
+                            scroll_pos.0.y = (scroll_pos.0.y - dy).clamp(0.0, max_y);
                         }
                     }
                 }
@@ -1522,7 +1529,7 @@ fn scroll_settings_panel_system(
                 }
             }
         }
-        scroll_pos.offset_y = scroll_pos.offset_y.clamp(0.0, max_y);
+        scroll_pos.0.y = scroll_pos.0.y.clamp(0.0, max_y);
     }
 }
 
@@ -1556,18 +1563,18 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
                     align_items: AlignItems::Stretch,
                     row_gap: Val::Px(10.0),
                     border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
-                BorderRadius::all(Val::Px(12.0)),
+                BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
                 PauseOverlayPanel(PausePage::Menu),
             ))
             .with_children(|card| {
                 card.spawn((
                     Text::new("PERMAINAN DIJEDA"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.88, 0.94, 0.89)),
@@ -1588,11 +1595,11 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
                     row_gap: Val::Px(10.0),
                     border: UiRect::all(Val::Px(1.5)),
                     display: Display::None,
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.88)),
-                BorderRadius::all(Val::Px(12.0)),
+                BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
                 PauseOverlayPanel(PausePage::Settings),
                 Visibility::Hidden,
             ))
@@ -1605,7 +1612,7 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
                     },
                     Text::new("PENGATURAN"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.88, 0.94, 0.89)),
@@ -1625,7 +1632,7 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
         });
 }
 
-fn spawn_pause_button(parent: &mut ChildBuilder, label: &str, action: PauseAction) {
+fn spawn_pause_button(parent: &mut ChildSpawnerCommands, label: &str, action: PauseAction) {
     parent
         .spawn((
             Button,
@@ -1635,22 +1642,22 @@ fn spawn_pause_button(parent: &mut ChildBuilder, label: &str, action: PauseActio
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90)),
-            BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.82)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.82)),
             action,
         ))
         .with_children(|btn| {
             btn.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.92)),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
             ));
         });
 }
@@ -1671,7 +1678,7 @@ fn handle_pause_interactions(
             &PauseAction,
             &mut BackgroundColor,
             &mut BorderColor,
-            Option<&GlobalTransform>,
+            Option<&UiGlobalTransform>,
             Option<&ComputedNode>,
             Option<&InheritedVisibility>,
         ),
@@ -1683,7 +1690,7 @@ fn handle_pause_interactions(
             &MenuAction,
             &mut BackgroundColor,
             &mut BorderColor,
-            Option<&GlobalTransform>,
+            Option<&UiGlobalTransform>,
             Option<&ComputedNode>,
             Option<&InheritedVisibility>,
         ),
@@ -1700,7 +1707,7 @@ fn handle_pause_interactions(
         }
         let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
             (Some(touches_res), Some(gt), Some(computed)) => {
-                let center = gt.translation().truncate();
+                let center = gt.affine().translation;
                 let half = computed.size() * 0.5;
                 touches_res.iter_just_pressed().any(|t| {
                     let p = t.position();
@@ -1740,15 +1747,15 @@ fn handle_pause_interactions(
                     }
                 }
                 *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
-                *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
+                *border = BorderColor::all(Color::srgb(0.63, 0.78, 0.62));
             }
             Interaction::Hovered => {
                 *bg = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
+                *border = BorderColor::all(Color::srgb(0.48, 0.64, 0.52));
             }
             Interaction::None => {
                 *bg = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90));
-                *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.82));
+                *border = BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.82));
             }
         }
     }
@@ -1762,7 +1769,7 @@ fn handle_pause_interactions(
             }
             let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
                 (Some(touches_res), Some(gt), Some(computed)) => {
-                    let center = gt.translation().truncate();
+                    let center = gt.affine().translation;
                     let half = computed.size() * 0.5;
                     touches_res.iter_just_pressed().any(|t| {
                         let p = t.position();
@@ -1805,15 +1812,15 @@ fn handle_pause_interactions(
                         _ => {}
                     }
                     *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
-                    *border = BorderColor(Color::srgb(0.63, 0.78, 0.62));
+                    *border = BorderColor::all(Color::srgb(0.63, 0.78, 0.62));
                 }
                 Interaction::Hovered => {
                     *bg = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                    *border = BorderColor(Color::srgb(0.48, 0.64, 0.52));
+                    *border = BorderColor::all(Color::srgb(0.48, 0.64, 0.52));
                 }
                 Interaction::None => {
                     *bg = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88));
-                    *border = BorderColor(Color::srgba(0.34, 0.48, 0.40, 0.78));
+                    *border = BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.78));
                 }
             }
         }
@@ -1831,7 +1838,7 @@ fn sync_pause_overlay(
     >,
 ) {
     let show = *phase != GamePhase::MainMenu && paused.0;
-    if let Ok((mut node, mut vis)) = root_q.get_single_mut() {
+    if let Ok((mut node, mut vis)) = root_q.single_mut() {
         node.display = if show { Display::Flex } else { Display::None };
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
     }
@@ -1852,14 +1859,14 @@ fn sync_main_menu_panels(
     >,
 ) {
     if *phase != GamePhase::MainMenu {
-        if let Ok((mut node, mut visibility)) = root_q.get_single_mut() {
+        if let Ok((mut node, mut visibility)) = root_q.single_mut() {
             node.display = Display::None;
             *visibility = Visibility::Hidden;
         }
         return;
     }
 
-    if let Ok((mut node, mut visibility)) = root_q.get_single_mut() {
+    if let Ok((mut node, mut visibility)) = root_q.single_mut() {
         node.display = Display::Flex;
         *visibility = Visibility::Visible;
     }
@@ -1950,7 +1957,7 @@ fn enable_android_immersive_fullscreen() {
 }
 
 #[cfg(target_os = "android")]
-fn sync_android_immersive_fullscreen(mut focus_events: EventReader<WindowFocused>) {
+fn sync_android_immersive_fullscreen(mut focus_events: MessageReader<WindowFocused>) {
     for ev in focus_events.read() {
         if ev.focused {
             enable_android_immersive_fullscreen();
@@ -1962,7 +1969,7 @@ fn apply_graphics_settings(
     settings: Res<GraphicsSettings>,
     phase: Option<Res<GamePhase>>,
     cycle: Option<Res<DayNightCycle>>,
-    mut ambient: ResMut<AmbientLight>,
+    mut ambient: ResMut<GlobalAmbientLight>,
     mut clear_color: ResMut<ClearColor>,
     mut camera_q: Query<&mut Exposure, Or<(With<player::PlayerCamera>, With<MainMenuCamera>)>>,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
@@ -2013,7 +2020,7 @@ fn update_mission_progression(
     }
 
     if *phase == GamePhase::Playing {
-        let Ok(player_tf) = player_q.get_single() else {
+        let Ok(player_tf) = player_q.single() else {
             return;
         };
         let p = player_tf.translation;
@@ -2092,13 +2099,13 @@ fn animate_horror_atmosphere(
     let day = 1.0 - night_progress;
 
     let inside_house = !in_main_menu
-        && player_q.get_single().is_ok_and(|tf| {
+        && player_q.single().is_ok_and(|tf| {
             tf.translation.x.abs() <= 5.6
                 && tf.translation.z >= -5.6
                 && tf.translation.z <= 7.2
         });
 
-    if let Ok(mut fog) = fog_q.get_single_mut() {
+    if let Ok(mut fog) = fog_q.single_mut() {
         if in_main_menu {
             fog.color = Color::srgb(0.26, 0.32, 0.40);
             fog.falloff = FogFalloff::Exponential {
@@ -2130,7 +2137,7 @@ fn animate_horror_atmosphere(
     }
 
     for mut light in &mut directional_q {
-        light.shadows_enabled = settings.quality.shadows_enabled();
+        light.shadow_maps_enabled = settings.quality.shadows_enabled();
         if in_main_menu {
             light.illuminance = 780.0;
             light.color = Color::srgb(0.66, 0.72, 0.82);
@@ -2203,7 +2210,7 @@ mod tests {
             Interaction::Pressed,
             MenuAction::StartGame,
             BackgroundColor(Color::BLACK),
-            BorderColor(Color::BLACK),
+            BorderColor::all(Color::BLACK),
         ));
 
         app.update();
@@ -2221,7 +2228,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(GraphicsSettings::default())
             .insert_resource(IntroJourney::default())
-            .insert_resource(AmbientLight {
+            .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
                 brightness: 400.0,
             })
@@ -2250,19 +2257,19 @@ mod tests {
 
         app.update();
 
-        assert!((app.world().get::<Exposure>(camera).unwrap().ev100 - 8.8).abs() < 0.001);
+        assert!((app.world().get::<Exposure>(camera).expect("test assertion").ev100 - 8.8).abs() < 0.001);
         assert_eq!(
-            app.world().get::<Window>(window).unwrap().present_mode,
+            app.world().get::<Window>(window).expect("test assertion").present_mode,
             PresentMode::Fifo
         );
-        assert_eq!(app.world().resource::<AmbientLight>().brightness, 35.2);
+        assert_eq!(app.world().resource::<GlobalAmbientLight>().brightness, 35.2);
 
         app.world_mut()
             .resource_mut::<IntroJourney>()
             .departure_elapsed = player::INTRO_DEPARTURE_DURATION;
         app.update();
 
-        assert_eq!(app.world().resource::<AmbientLight>().brightness, 22.0);
+        assert_eq!(app.world().resource::<GlobalAmbientLight>().brightness, 22.0);
     }
 
     fn mission_app(phase: GamePhase, position: Vec3) -> (App, Entity) {
@@ -2317,7 +2324,7 @@ mod tests {
 
         app.world_mut()
             .get_mut::<Transform>(player)
-            .unwrap()
+            .expect("test assertion")
             .translation = Vec3::new(0.0, 0.0, -6.0);
         app.update();
 
@@ -2475,13 +2482,13 @@ mod tests {
             .id();
 
         app.update();
-        let initial_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
+        let initial_density = match app.world().get::<DistanceFog>(fog).expect("test assertion").falloff {
             FogFalloff::Exponential { density } => density,
             _ => panic!("expected exponential fog"),
         };
-        let initial_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
+        let initial_intensity = app.world().get::<PointLight>(lamp).expect("test assertion").intensity;
         assert_eq!(
-            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            app.world().get::<PointLight>(house_lamp).expect("test assertion").intensity,
             0.0
         );
         assert!((initial_density - GraphicsQuality::Medium.fog_density() * 1.24).abs() < 0.0001);
@@ -2492,15 +2499,15 @@ mod tests {
             .generator_running = true;
         app.update();
 
-        let running_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
+        let running_density = match app.world().get::<DistanceFog>(fog).expect("test assertion").falloff {
             FogFalloff::Exponential { density } => density,
             _ => panic!("expected exponential fog"),
         };
-        let running_intensity = app.world().get::<PointLight>(lamp).unwrap().intensity;
+        let running_intensity = app.world().get::<PointLight>(lamp).expect("test assertion").intensity;
         assert!((running_density - GraphicsQuality::Medium.fog_density()).abs() < 0.0001);
         assert!(running_intensity < initial_intensity);
         assert_eq!(
-            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            app.world().get::<PointLight>(house_lamp).expect("test assertion").intensity,
             0.0
         );
 
@@ -2508,20 +2515,20 @@ mod tests {
             .resource_mut::<MissionState>()
             .house_lights_on = true;
         app.update();
-        assert!(app.world().get::<PointLight>(house_lamp).unwrap().intensity > 1_500.0);
+        assert!(app.world().get::<PointLight>(house_lamp).expect("test assertion").intensity > 1_500.0);
 
         app.world_mut()
             .resource_mut::<MissionState>()
             .house_lights_on = false;
         app.update();
         assert_eq!(
-            app.world().get::<PointLight>(house_lamp).unwrap().intensity,
+            app.world().get::<PointLight>(house_lamp).expect("test assertion").intensity,
             0.0
         );
 
         app.world_mut().resource_mut::<MissionState>().powered_huts = [true; 3];
         app.update();
-        let final_density = match app.world().get::<DistanceFog>(fog).unwrap().falloff {
+        let final_density = match app.world().get::<DistanceFog>(fog).expect("test assertion").falloff {
             FogFalloff::Exponential { density } => density,
             _ => panic!("expected exponential fog"),
         };

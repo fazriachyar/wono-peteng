@@ -6,6 +6,7 @@ use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAno
 use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, MissionState};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 pub struct PhonePlugin;
@@ -335,12 +336,12 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 border: UiRect::all(Val::Px(1.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(4.0),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.03, 0.04, 0.05, 0.45)),
-            BorderColor(Color::srgba(0.28, 0.36, 0.32, 0.40)),
-            BorderRadius::all(Val::Px(6.0)),
-            PickingBehavior::IGNORE,
+            BorderColor::all(Color::srgba(0.28, 0.36, 0.32, 0.40)),
+            Pickable::IGNORE,
             HudTopBarPanel,
         ))
         .with_children(|p| {
@@ -355,31 +356,31 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 row.spawn((
                     Text::new("Nyawa: 100/100"),
                     TextFont {
-                        font_size: 11.5,
+                        font_size: FontSize::Px(11.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.95, 0.72, 0.72)),
-                    PickingBehavior::IGNORE,
+                    Pickable::IGNORE,
                     HudHealthText,
                 ));
                 row.spawn((
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(7.0),
+                        border_radius: BorderRadius::all(Val::Px(3.5)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.20, 0.05, 0.05, 0.85)),
-                    BorderRadius::all(Val::Px(3.5)),
                 ))
                 .with_children(|track| {
                     track.spawn((
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Percent(100.0),
+                            border_radius: BorderRadius::all(Val::Px(3.5)),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.68, 0.14, 0.14)),
-                        BorderRadius::all(Val::Px(3.5)),
                         HudHealthBarFill,
                     ));
                 });
@@ -396,31 +397,31 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 row.spawn((
                     Text::new("Napas: 100%"),
                     TextFont {
-                        font_size: 11.5,
+                        font_size: FontSize::Px(11.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.76, 0.94, 0.88)),
-                    PickingBehavior::IGNORE,
+                    Pickable::IGNORE,
                     HudStaminaText,
                 ));
                 row.spawn((
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(7.0),
+                        border_radius: BorderRadius::all(Val::Px(3.5)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.05, 0.12, 0.13, 0.85)),
-                    BorderRadius::all(Val::Px(3.5)),
                 ))
                 .with_children(|track| {
                     track.spawn((
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Percent(100.0),
+                            border_radius: BorderRadius::all(Val::Px(3.5)),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.24, 0.78, 0.66)),
-                        BorderRadius::all(Val::Px(3.5)),
                         HudStaminaBarFill,
                     ));
                 });
@@ -440,11 +441,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border: UiRect::all(Val::Px(1.2)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.04, 0.07, 0.06, 0.82)),
-            BorderColor(Color::srgba(0.36, 0.56, 0.44, 0.78)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(Color::srgba(0.36, 0.56, 0.44, 0.78)),
             HudPauseButton,
             PhoneUiAction::PauseGame,
         ))
@@ -452,11 +453,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             btn.spawn((
                 Text::new("||"),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.93)),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
             ));
         });
 
@@ -473,11 +474,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border: UiRect::all(Val::Px(1.2)),
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.82)),
-            BorderColor(Color::srgba(0.36, 0.64, 0.46, 0.80)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(Color::srgba(0.36, 0.64, 0.46, 0.80)),
             HudQuestToggleButton,
             PhoneUiAction::ToggleQuestPanel,
         ))
@@ -485,11 +486,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             btn.spawn((
                 Text::new("Quest 0/4"),
                 TextFont {
-                    font_size: 12.5,
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.95, 0.88)),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
                 QuestToggleBtnText,
             ));
         });
@@ -506,13 +507,13 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 border: UiRect::all(Val::Px(1.0)),
                 flex_direction: FlexDirection::Column,
                 display: Display::None,
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.86)),
-            BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.72)),
-            BorderRadius::all(Val::Px(8.0)),
+            BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.72)),
             Visibility::Hidden,
-            PickingBehavior::IGNORE,
+            Pickable::IGNORE,
             QuestDropdownPanel,
         ))
         .with_children(|panel| {
@@ -523,7 +524,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 },
                 Text::new("WONO PETENG — CHAPTER 1"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.92, 0.87)),
@@ -543,7 +544,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 align_items: AlignItems::FlexStart,
                 ..default()
             },
-            PickingBehavior::IGNORE,
+            Pickable::IGNORE,
             Visibility::Hidden,
             HudClockBannerRoot,
         ))
@@ -554,22 +555,22 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     border: UiRect::all(Val::Px(1.0)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.62)),
-                BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.55)),
-                BorderRadius::all(Val::Px(8.0)),
-                PickingBehavior::IGNORE,
+                BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.55)),
+                Pickable::IGNORE,
             ))
             .with_children(|pill| {
                 pill.spawn((
                     Text::new("DAY 1  •  08:00"),
                     TextFont {
-                        font_size: 13.0,
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.90, 0.96, 0.90)),
-                    PickingBehavior::IGNORE,
+                    Pickable::IGNORE,
                     HudClockBannerText,
                 ));
             });
@@ -587,7 +588,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 align_items: AlignItems::FlexStart,
                 ..default()
             },
-            PickingBehavior::IGNORE,
+            Pickable::IGNORE,
             Visibility::Hidden,
             QuestInfoBannerRoot,
         ))
@@ -600,12 +601,12 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     border: UiRect::all(Val::Px(1.0)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.78)),
-                BorderColor(Color::srgba(0.32, 0.56, 0.44, 0.65)),
-                BorderRadius::all(Val::Px(8.0)),
-                PickingBehavior::IGNORE,
+                BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.65)),
+                Pickable::IGNORE,
             ))
             .with_children(|pill| {
                 pill.spawn((
@@ -615,12 +616,12 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     },
                     Text::new(""),
                     TextFont {
-                        font_size: 12.5,
+                        font_size: FontSize::Px(12.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.92, 0.96, 0.91)),
-                    TextLayout::new_with_justify(JustifyText::Center),
-                    PickingBehavior::IGNORE,
+                    TextLayout::justify(Justify::Center),
+                    Pickable::IGNORE,
                     QuestInfoBannerText,
                 ));
             });
@@ -640,11 +641,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 border: UiRect::all(Val::Px(1.5)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(Val::Px(10.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.86)),
-            BorderColor(Color::srgba(0.32, 0.68, 0.45, 0.85)),
-            BorderRadius::all(Val::Px(10.0)),
+            BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.85)),
             HudPhoneBadgeButton,
             PhoneUiAction::OpenPhone,
         ))
@@ -652,7 +653,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             p.spawn((
                 Text::new("HP BIMA [H]"),
                 TextFont {
-                    font_size: 13.5,
+                    font_size: FontSize::Px(13.5),
                     ..default()
                 },
                 TextColor(Color::srgb(0.86, 0.96, 0.88)),
@@ -673,10 +674,10 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 top: Val::Px(-2.5),
                 ..default()
             },
+            border_radius: BorderRadius::all(Val::Px(3.0)),
             ..default()
         },
         BackgroundColor(Color::srgba(0.9, 0.95, 0.9, 0.65)),
-        BorderRadius::all(Val::Px(3.0)),
         HudCrosshair,
     ));
 
@@ -700,11 +701,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 border: UiRect::all(Val::Px(2.5)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(10.0),
+                border_radius: BorderRadius::all(Val::Px(18.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.03, 0.05, 0.04, 0.95)),
-            BorderColor(Color::srgba(0.32, 0.70, 0.46, 0.88)),
-            BorderRadius::all(Val::Px(18.0)),
+            BorderColor::all(Color::srgba(0.32, 0.70, 0.46, 0.88)),
             Visibility::Hidden,
             PhoneScreenRoot,
         ))
@@ -717,16 +718,16 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.07, 0.12, 0.09, 0.95)),
-                    BorderRadius::all(Val::Px(8.0)),
                 ))
                 .with_children(|bar| {
                     bar.spawn((
                         Text::new("SEKTOR IV | SINYAL 2/2 | BATERAI 100%"),
                         TextFont {
-                            font_size: 12.5,
+                            font_size: FontSize::Px(12.5),
                             ..default()
                         },
                         TextColor(Color::srgb(0.75, 0.94, 0.80)),
@@ -761,19 +762,19 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         border: UiRect::all(Val::Px(1.0)),
                         flex_direction: FlexDirection::Column,
                         overflow: Overflow::scroll_y(),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
                         ..default()
                     },
                     ScrollPosition::default(),
                     PhoneScrollContainer,
                     BackgroundColor(Color::srgba(0.05, 0.09, 0.07, 0.92)),
-                    BorderColor(Color::srgba(0.22, 0.44, 0.30, 0.65)),
-                    BorderRadius::all(Val::Px(10.0)),
+                    BorderColor::all(Color::srgba(0.22, 0.44, 0.30, 0.65)),
                 ))
                 .with_children(|body| {
                     body.spawn((
                         Text::new(""),
                         TextFont {
-                            font_size: 13.5,
+                            font_size: FontSize::Px(13.5),
                             ..default()
                         },
                         TextColor(Color::srgb(0.88, 0.97, 0.90)),
@@ -802,18 +803,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                                     border: UiRect::all(Val::Px(1.0)),
                                     align_items: AlignItems::Center,
                                     justify_content: JustifyContent::Center,
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     ..default()
                                 },
                                 BackgroundColor(Color::srgba(0.08, 0.14, 0.10, 0.92)),
-                                BorderColor(Color::srgba(0.26, 0.52, 0.36, 0.72)),
-                                BorderRadius::all(Val::Px(6.0)),
+                                BorderColor::all(Color::srgba(0.26, 0.52, 0.36, 0.72)),
                                 act,
                             ))
                             .with_children(|btn| {
                                 btn.spawn((
                                     Text::new(label),
                                     TextFont {
-                                        font_size: 11.5,
+                                        font_size: FontSize::Px(11.5),
                                         ..default()
                                     },
                                     TextColor(Color::srgb(0.80, 0.95, 0.85)),
@@ -832,11 +833,11 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.14, 0.44, 0.24, 0.95)),
-                    BorderColor(Color::srgba(0.45, 0.92, 0.60, 0.90)),
-                    BorderRadius::all(Val::Px(8.0)),
+                    BorderColor::all(Color::srgba(0.45, 0.92, 0.60, 0.90)),
                     Visibility::Hidden,
                     PhoneActionButton,
                     PhoneUiAction::ContextAction,
@@ -845,7 +846,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     btn.spawn((
                         Text::new("Lanjut"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.95, 1.0, 0.96)),
@@ -878,25 +879,25 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
                     column_gap: Val::Px(8.0),
                     align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
-                BorderRadius::all(Val::Px(6.0)),
             ))
             .with_children(|rec| {
                 rec.spawn((
                     Node {
                         width: Val::Px(10.0),
                         height: Val::Px(10.0),
+                        border_radius: BorderRadius::all(Val::Px(5.0)),
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.94, 0.20, 0.18)),
-                    BorderRadius::all(Val::Px(5.0)),
                 ));
                 rec.spawn((
                     Text::new("REC  //  CAM-04 POLHUT"),
                     TextFont {
-                        font_size: 14.0,
+                        font_size: FontSize::Px(14.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.96, 0.92, 0.90)),
@@ -910,16 +911,16 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     right: Val::Px(32.0),
                     top: Val::Px(96.0),
                     padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.03, 0.04, 0.04, 0.72)),
-                BorderRadius::all(Val::Px(6.0)),
             ))
             .with_children(|meta| {
                 meta.spawn((
                     Text::new("18:42 | X: 0.0 Z: 0.0 | FLASH: AUTO"),
                     TextFont {
-                        font_size: 13.5,
+                        font_size: FontSize::Px(13.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.86, 0.96, 0.88)),
@@ -928,7 +929,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             });
 
             // 4 Center Focus Brackets
-            let bracket_color = BorderColor(Color::srgba(0.90, 0.96, 0.90, 0.85));
+            let bracket_color = BorderColor::all(Color::srgba(0.90, 0.96, 0.90, 0.85));
             spawn_focus_bracket(vf, true, true, bracket_color);
             spawn_focus_bracket(vf, false, true, bracket_color);
             spawn_focus_bracket(vf, true, false, bracket_color);
@@ -951,17 +952,17 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     align_items: AlignItems::Center,
                     row_gap: Val::Px(8.0),
                     border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.82)),
-                BorderColor(Color::srgba(0.35, 0.72, 0.48, 0.65)),
-                BorderRadius::all(Val::Px(12.0)),
+                BorderColor::all(Color::srgba(0.35, 0.72, 0.48, 0.65)),
             ))
             .with_children(|bar| {
                 bar.spawn((
                     Text::new("Arahkan bidikan ke Genset, Tunggul Patok 3, atau Anomali Malam."),
                     TextFont {
-                        font_size: 13.5,
+                        font_size: FontSize::Px(13.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.92, 0.98, 0.93)),
@@ -978,18 +979,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         Node {
                             padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.16, 0.50, 0.28, 0.95)),
-                        BorderColor(Color::srgba(0.55, 0.96, 0.68, 0.95)),
-                        BorderRadius::all(Val::Px(8.0)),
+                        BorderColor::all(Color::srgba(0.55, 0.96, 0.68, 0.95)),
                         PhoneUiAction::SnapPhoto,
                     ))
                     .with_children(|b| {
                         b.spawn((
                             Text::new("JEPRET FOTO [Klik/C]"),
                             TextFont {
-                                font_size: 13.5,
+                                font_size: FontSize::Px(13.5),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.98, 1.0, 0.98)),
@@ -1001,18 +1002,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         Node {
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.09, 0.14, 0.12, 0.92)),
-                        BorderColor(Color::srgba(0.45, 0.65, 0.55, 0.75)),
-                        BorderRadius::all(Val::Px(8.0)),
+                        BorderColor::all(Color::srgba(0.45, 0.65, 0.55, 0.75)),
                         PhoneUiAction::OpenSms,
                     ))
                     .with_children(|b| {
                         b.spawn((
                             Text::new("Chat HP"),
                             TextFont {
-                                font_size: 13.0,
+                                font_size: FontSize::Px(13.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.88, 0.96, 0.90)),
@@ -1024,18 +1025,18 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                         Node {
                             padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
                             border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.18, 0.08, 0.08, 0.92)),
-                        BorderColor(Color::srgba(0.70, 0.35, 0.35, 0.75)),
-                        BorderRadius::all(Val::Px(8.0)),
+                        BorderColor::all(Color::srgba(0.70, 0.35, 0.35, 0.75)),
                         PhoneUiAction::ClosePhone,
                     ))
                     .with_children(|b| {
                         b.spawn((
                             Text::new("Tutup [H]"),
                             TextFont {
-                                font_size: 13.0,
+                                font_size: FontSize::Px(13.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.98, 0.88, 0.88)),
@@ -1062,7 +1063,7 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
 }
 
 fn spawn_phone_tab_button(
-    parent: &mut ChildBuilder,
+    parent: &mut ChildSpawnerCommands,
     label: &'static str,
     action: PhoneUiAction,
     is_sms_tab: bool,
@@ -1075,18 +1076,18 @@ fn spawn_phone_tab_button(
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(8.0)),
             ..default()
         },
         BackgroundColor(Color::srgba(0.08, 0.14, 0.11, 0.95)),
-        BorderColor(Color::srgba(0.32, 0.58, 0.42, 0.75)),
-        BorderRadius::all(Val::Px(8.0)),
+        BorderColor::all(Color::srgba(0.32, 0.58, 0.42, 0.75)),
         action,
     ));
     entity_cmds.with_children(|btn| {
         let mut text_cmds = btn.spawn((
             Text::new(label),
             TextFont {
-                font_size: 13.0,
+                font_size: FontSize::Px(13.0),
                 ..default()
             },
             TextColor(Color::srgb(0.90, 0.98, 0.92)),
@@ -1098,7 +1099,7 @@ fn spawn_phone_tab_button(
 }
 
 fn spawn_focus_bracket(
-    parent: &mut ChildBuilder,
+    parent: &mut ChildSpawnerCommands,
     is_left: bool,
     is_top: bool,
     border_color: BorderColor,
@@ -1266,22 +1267,22 @@ fn handle_phone_ui_buttons(
                 }
             }
             PhoneUiAction::ScrollUp => {
-                if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
+                if let Ok((mut scroll, computed)) = scroll_q.single_mut() {
                     let content_h = body_computed_q
-                        .get_single()
+                        .single()
                         .map_or(0.0, |c| c.size().y + 24.0);
                     let max_y = (content_h - computed.size().y).max(0.0);
-                    scroll.offset_y = (scroll.offset_y - 96.0).clamp(0.0, max_y);
+                    scroll.0.y = (scroll.0.y - 96.0).clamp(0.0, max_y);
                     phone.scroll_to_bottom = false;
                 }
             }
             PhoneUiAction::ScrollDown => {
-                if let Ok((mut scroll, computed)) = scroll_q.get_single_mut() {
+                if let Ok((mut scroll, computed)) = scroll_q.single_mut() {
                     let content_h = body_computed_q
-                        .get_single()
+                        .single()
                         .map_or(0.0, |c| c.size().y + 24.0);
                     let max_y = (content_h - computed.size().y).max(0.0);
-                    scroll.offset_y = (scroll.offset_y + 96.0).clamp(0.0, max_y);
+                    scroll.0.y = (scroll.0.y + 96.0).clamp(0.0, max_y);
                     phone.scroll_to_bottom = false;
                 }
             }
@@ -1305,7 +1306,7 @@ fn sync_quest_panel_collapse(
     mut dropdown_q: Query<(&mut Node, &mut Visibility), With<QuestDropdownPanel>>,
     mut toggle_q: Query<&mut Text, With<QuestToggleBtnText>>,
 ) {
-    if let Ok(mut toggle_txt) = toggle_q.get_single_mut() {
+    if let Ok(mut toggle_txt) = toggle_q.single_mut() {
         let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
         let (done, total) = if is_day {
             let count = usize::from(intro_journey.briefing_complete)
@@ -1326,7 +1327,7 @@ fn sync_quest_panel_collapse(
         };
         toggle_txt.0 = format!("Quest {done}/{total}");
     }
-    if let Ok((mut dd_node, mut dd_vis)) = dropdown_q.get_single_mut() {
+    if let Ok((mut dd_node, mut dd_vis)) = dropdown_q.single_mut() {
         let show =
             *phase == GamePhase::Playing && !paused.0 && !phone.is_open && !phone.quest_collapsed;
         dd_node.display = if show { Display::Flex } else { Display::None };
@@ -1352,7 +1353,7 @@ fn update_quest_info_banner(
     mut clock_text_q: Query<&mut Text, (With<HudClockBannerText>, Without<QuestInfoBannerText>)>,
 ) {
     let show_clock = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
-    if let Ok(mut c_vis) = clock_root_q.get_single_mut() {
+    if let Ok(mut c_vis) = clock_root_q.single_mut() {
         *c_vis = if show_clock {
             Visibility::Visible
         } else {
@@ -1360,7 +1361,7 @@ fn update_quest_info_banner(
         };
     }
     if show_clock {
-        if let Ok(mut c_txt) = clock_text_q.get_single_mut() {
+        if let Ok(mut c_txt) = clock_text_q.single_mut() {
             let day_num = cycle.as_ref().map_or(1, |c| c.day_number);
             let clock_str = cycle
                 .as_ref()
@@ -1370,7 +1371,7 @@ fn update_quest_info_banner(
     }
 
     if *phase == GamePhase::MainMenu {
-        if let Ok(mut vis) = root_q.get_single_mut() {
+        if let Ok(mut vis) = root_q.single_mut() {
             *vis = Visibility::Hidden;
         }
         return;
@@ -1379,7 +1380,7 @@ fn update_quest_info_banner(
     if !mission.status_hint.is_empty() && mission.status_hint != banner.last_text {
         banner.last_text = mission.status_hint.clone();
         banner.timer.reset();
-        if let Ok(mut txt) = text_q.get_single_mut() {
+        if let Ok(mut txt) = text_q.single_mut() {
             txt.0 = banner.last_text.clone();
         }
     }
@@ -1388,11 +1389,11 @@ fn update_quest_info_banner(
         banner.timer.tick(time.delta());
     }
 
-    if let Ok(mut vis) = root_q.get_single_mut() {
+    if let Ok(mut vis) = root_q.single_mut() {
         let show = *phase == GamePhase::Playing
             && !paused.0
             && !phone.is_open
-            && !banner.timer.finished()
+            && !banner.timer.is_finished()
             && !banner.last_text.is_empty();
         *vis = if show {
             Visibility::Visible
@@ -1405,7 +1406,7 @@ fn update_quest_info_banner(
 fn handle_phone_chat_scroll(
     phase: Res<GamePhase>,
     mut phone: ResMut<PhoneState>,
-    mut wheel_ev: EventReader<MouseWheel>,
+    mut wheel_ev: MessageReader<MouseWheel>,
     mut scroll_q: Query<
         (&mut ScrollPosition, &ComputedNode),
         (With<PhoneScrollContainer>, Without<PhoneBodyText>),
@@ -1424,11 +1425,11 @@ fn handle_phone_chat_scroll(
         }
     }
 
-    let Ok((mut scroll, computed)) = scroll_q.get_single_mut() else {
+    let Ok((mut scroll, computed)) = scroll_q.single_mut() else {
         return;
     };
     let content_h = body_computed_q
-        .get_single()
+        .single()
         .map_or(0.0, |c| c.size().y + 24.0);
     let max_y = (content_h - computed.size().y).max(0.0);
 
@@ -1441,7 +1442,7 @@ fn handle_phone_chat_scroll(
             };
         }
         if delta.abs() > 0.01 {
-            scroll.offset_y = (scroll.offset_y - delta).clamp(0.0, max_y);
+            scroll.0.y = (scroll.0.y - delta).clamp(0.0, max_y);
             phone.scroll_to_bottom = false;
         }
     } else {
@@ -1449,10 +1450,10 @@ fn handle_phone_chat_scroll(
     }
 
     if phone.scroll_to_bottom && max_y > 0.0 {
-        scroll.offset_y = max_y;
+        scroll.0.y = max_y;
         phone.scroll_to_bottom = false;
     } else {
-        scroll.offset_y = scroll.offset_y.clamp(0.0, max_y);
+        scroll.0.y = scroll.0.y.clamp(0.0, max_y);
     }
 }
 
@@ -1720,18 +1721,18 @@ fn detect_framed_target(
     stump_q: &Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: &Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
 ) -> Option<CameraTargetKind> {
-    let Ok(cam_gt) = cam_q.get_single() else {
+    let Ok(cam_gt) = cam_q.single() else {
         return None;
     };
     let cam_pos = cam_gt.translation();
     let cam_fwd = cam_gt.forward().as_vec3();
 
-    if let Ok(gen_gt) = genset_q.get_single() {
+    if let Ok(gen_gt) = genset_q.single() {
         if is_target_framed(cam_pos, cam_fwd, gen_gt.translation() + Vec3::Y * 0.45) {
             return Some(CameraTargetKind::Generator);
         }
     }
-    if let Ok(stump_gt) = stump_q.get_single() {
+    if let Ok(stump_gt) = stump_q.single() {
         if is_target_framed_range(cam_pos, cam_fwd, stump_gt.translation() + Vec3::Y * 0.25, 6.0) {
             return Some(CameraTargetKind::LoggingStump);
         }
@@ -2463,17 +2464,17 @@ fn sync_hud_overlay(
     };
 
     let health_pct = mission.health.clamp(0.0, 100.0);
-    if let Ok(mut hp_txt) = hud.health_text_q.get_single_mut() {
+    if let Ok(mut hp_txt) = hud.health_text_q.single_mut() {
         hp_txt.0 = format!("Nyawa: {}/100", health_pct.round() as u32);
     }
-    if let Ok(mut hp_bar) = hud.health_bar_q.get_single_mut() {
+    if let Ok(mut hp_bar) = hud.health_bar_q.single_mut() {
         hp_bar.width = Val::Percent(health_pct);
     }
 
     let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
     let stamina_locked = stamina.as_ref().is_some_and(|s| s.exhausted_locked);
     let stamina_exhausted = stamina.as_ref().is_some_and(|s| s.exhausted || s.exhausted_locked);
-    if let Ok(mut st_txt) = hud.stamina_text_q.get_single_mut() {
+    if let Ok(mut st_txt) = hud.stamina_text_q.single_mut() {
         st_txt.0 = if stamina_locked {
             "Napas: LELAH!".to_string()
         } else if stamina_exhausted {
@@ -2482,7 +2483,7 @@ fn sync_hud_overlay(
             format!("Napas: {}%", (stamina_frac * 100.0).round() as u32)
         };
     }
-    if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.get_single_mut() {
+    if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.single_mut() {
         st_bar.width = Val::Percent(stamina_frac * 100.0);
         st_col.0 = if stamina_exhausted {
             Color::srgb(0.88, 0.34, 0.22)
@@ -2507,7 +2508,7 @@ fn sync_hud_overlay(
         .as_ref()
         .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
 
-    if let Ok(mut top_text) = hud.top_q.get_single_mut() {
+    if let Ok(mut top_text) = hud.top_q.single_mut() {
         let quest_lines = match *phase {
             GamePhase::MainMenu => "MENU UTAMA".to_string(),
             GamePhase::IntroSmsCutscene => {
@@ -2570,7 +2571,7 @@ fn sync_hud_overlay(
 
     let hide_gameplay_hud = *phase == GamePhase::MainMenu || phone.is_open || paused.0;
 
-    if let Ok((mut node, mut visibility)) = hud.top_panel_q.get_single_mut() {
+    if let Ok((mut node, mut visibility)) = hud.top_panel_q.single_mut() {
         node.left = Val::Px(16.0 + shake_x);
         node.top = Val::Px(28.0 + shake_y);
         *visibility = if hide_gameplay_hud {
@@ -2580,7 +2581,7 @@ fn sync_hud_overlay(
         };
     }
 
-    if let Ok(mut vis) = hud.pause_btn_q.get_single_mut() {
+    if let Ok(mut vis) = hud.pause_btn_q.single_mut() {
         *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
             Visibility::Inherited
         } else {
@@ -2588,7 +2589,7 @@ fn sync_hud_overlay(
         };
     }
 
-    if let Ok(mut vis) = hud.quest_btn_q.get_single_mut() {
+    if let Ok(mut vis) = hud.quest_btn_q.single_mut() {
         *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
             Visibility::Inherited
         } else {
@@ -2597,7 +2598,7 @@ fn sync_hud_overlay(
     }
 
     // Badge notification pill (Desktop)
-    if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.get_single_mut() {
+    if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.single_mut() {
         *vis = if cfg!(not(target_os = "android"))
             && *phase == GamePhase::Playing
             && !phone.is_open
@@ -2609,13 +2610,13 @@ fn sync_hud_overlay(
         };
         if phone.unread_messages > 0 {
             *bg = BackgroundColor(Color::srgba(0.14, 0.42, 0.24, 0.94));
-            *border = BorderColor(Color::srgba(0.45, 0.96, 0.62, 0.95));
+            *border = BorderColor::all(Color::srgba(0.45, 0.96, 0.62, 0.95));
         } else {
             *bg = BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.84));
-            *border = BorderColor(Color::srgba(0.32, 0.68, 0.45, 0.80));
+            *border = BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.80));
         }
     }
-    if let Ok(mut badge_txt) = hud.badge_text_q.get_single_mut() {
+    if let Ok(mut badge_txt) = hud.badge_text_q.single_mut() {
         badge_txt.0 = if phone.unread_messages > 0 {
             format!("PESAN BARU ({}) [H]", phone.unread_messages)
         } else {
@@ -2631,7 +2632,7 @@ fn sync_hud_overlay(
             || *phase == GamePhase::ChapterComplete
             || phone.is_open);
 
-    if let Ok((mut vis, mut ch_node, mut ch_bg)) = hud.crosshair_q.get_single_mut() {
+    if let Ok((mut vis, mut ch_node, mut ch_bg)) = hud.crosshair_q.single_mut() {
         *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 && !show_phone_screen {
             Visibility::Visible
         } else {
@@ -2659,7 +2660,7 @@ fn sync_hud_overlay(
         }
     }
 
-    if let Ok(mut vis) = phone_ui.phone_root_q.get_single_mut() {
+    if let Ok(mut vis) = phone_ui.phone_root_q.single_mut() {
         *vis = if show_phone_screen {
             Visibility::Visible
         } else {
@@ -2667,7 +2668,7 @@ fn sync_hud_overlay(
         };
     }
 
-    if let Ok(mut vis) = phone_ui.viewfinder_root_q.get_single_mut() {
+    if let Ok(mut vis) = phone_ui.viewfinder_root_q.single_mut() {
         *vis = if show_camera_vf {
             Visibility::Visible
         } else {
@@ -2682,11 +2683,11 @@ fn sync_hud_overlay(
             Color::srgba(0.92, 0.96, 0.92, 0.85)
         };
         for mut b_col in &mut phone_ui.bracket_q {
-            *b_col = BorderColor(bracket_col);
+            *b_col = BorderColor::all(bracket_col);
         }
-        if let Ok(mut meta_txt) = phone_ui.vf_meta_q.get_single_mut() {
+        if let Ok(mut meta_txt) = phone_ui.vf_meta_q.single_mut() {
             let pos = hud.player_q
-                .get_single()
+                .single()
                 .map_or(Vec3::ZERO, |tf| tf.translation);
             let flash_str = if phone.camera_flash_timer > 0.0 {
                 "AKTIF"
@@ -2701,7 +2702,7 @@ fn sync_hud_overlay(
                 flash_str
             );
         }
-        if let Ok(mut status_txt) = phone_ui.vf_status_q.get_single_mut() {
+        if let Ok(mut status_txt) = phone_ui.vf_status_q.single_mut() {
             status_txt.0 = match phone.camera_target_kind {
                 Some(CameraTargetKind::Generator) => {
                     if !mission.generator_running {
@@ -2724,7 +2725,7 @@ fn sync_hud_overlay(
     }
 
     if show_phone_screen {
-        if let Ok(mut status_txt) = phone_ui.phone_status_q.get_single_mut() {
+        if let Ok(mut status_txt) = phone_ui.phone_status_q.single_mut() {
             status_txt.0 = format!(
                 "{} | {} | Sinyal {}/2 | Baterai {}%",
                 phase_banner,
@@ -2733,7 +2734,7 @@ fn sync_hud_overlay(
                 battery_percent
             );
         }
-        if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.get_single_mut() {
+        if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.single_mut() {
             sms_tab_txt.0 = if phone.unread_messages > 0 {
                 format!("Pesan ({})", phone.unread_messages)
             } else {
@@ -2744,7 +2745,7 @@ fn sync_hud_overlay(
         let mut show_action = false;
         let mut action_label = String::new();
 
-        if let Ok(mut body_txt) = phone_ui.phone_body_q.get_single_mut() {
+        if let Ok(mut body_txt) = phone_ui.phone_body_q.single_mut() {
             if *phase == GamePhase::IntroSmsCutscene {
                 let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
                 let mut msg = String::from(
@@ -2846,14 +2847,14 @@ fn sync_hud_overlay(
             }
         }
 
-        if let Ok(mut btn_vis) = phone_ui.action_btn_q.get_single_mut() {
+        if let Ok(mut btn_vis) = phone_ui.action_btn_q.single_mut() {
             *btn_vis = if show_action {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
             };
         }
-        if let Ok(mut btn_txt) = phone_ui.action_text_q.get_single_mut() {
+        if let Ok(mut btn_txt) = phone_ui.action_text_q.single_mut() {
             btn_txt.0 = action_label;
         }
     }
@@ -2864,7 +2865,7 @@ fn sync_hud_overlay(
     let fatigue_vignette = stamina
         .as_ref()
         .map_or(0.0, |s| s.fatigue_vignette_alpha.clamp(0.0, 0.62));
-    if let Ok((mut color, mut visibility)) = hud.flash_q.get_single_mut() {
+    if let Ok((mut color, mut visibility)) = hud.flash_q.single_mut() {
         if flash_alpha > 0.005 {
             *color = BackgroundColor(Color::srgba(0.94, 0.98, 0.94, flash_alpha));
             *visibility = Visibility::Visible;

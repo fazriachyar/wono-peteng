@@ -24,12 +24,16 @@ use bevy::input::mouse::MouseMotion;
 use bevy::input::touch::{TouchInput, TouchPhase};
 #[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
-use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
+use bevy_elements::ElementsCamera;
+use bevy_grass::prelude::GrassInteractor;
+use bevy::picking::Pickable;
+use bevy::ui::UiGlobalTransform;
 use bevy::prelude::*;
-use bevy::render::camera::Exposure;
+use bevy::camera::{Exposure, Hdr};
 #[cfg(not(target_os = "android"))]
 use bevy::window::CursorGrabMode;
-use bevy::window::PrimaryWindow;
+use bevy::window::{CursorOptions, PrimaryWindow};
 #[cfg(target_os = "android")]
 use std::collections::HashSet;
 use std::collections::VecDeque;
@@ -384,8 +388,8 @@ enum MobileAction {
 fn collect_desktop_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    mut mouse_motion: EventReader<MouseMotion>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    mut mouse_motion: MessageReader<MouseMotion>,
+    windows: Query<&CursorOptions, With<PrimaryWindow>>,
     mut controls: ResMut<PlayerControls>,
 ) {
     controls.movement = Vec2::new(
@@ -397,8 +401,8 @@ fn collect_desktop_controls(
     controls.look_delta = Vec2::ZERO;
 
     let cursor_locked = windows
-        .get_single()
-        .is_ok_and(|window| window.cursor_options.grab_mode == CursorGrabMode::Locked);
+        .single()
+        .is_ok_and(|cursor| cursor.grab_mode == CursorGrabMode::Locked);
     for event in mouse_motion.read() {
         if cursor_locked {
             controls.look_delta += event.delta;
@@ -442,11 +446,11 @@ fn setup_mobile_controls(
                 width: Val::Px(144.0),
                 height: Val::Px(144.0),
                 border: UiRect::all(Val::Px(2.0)),
+                border_radius: BorderRadius::all(Val::Px(72.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.10, 0.13, 0.16, 0.40)),
-            BorderColor(Color::srgba(0.75, 0.82, 0.88, 0.48)),
-            BorderRadius::all(Val::Px(72.0)),
+            BorderColor::all(Color::srgba(0.75, 0.82, 0.88, 0.48)),
             MobileJoystickVisual,
         ))
         .with_children(|joystick| {
@@ -457,10 +461,10 @@ fn setup_mobile_controls(
                     bottom: Val::Px(45.0),
                     width: Val::Px(54.0),
                     height: Val::Px(54.0),
+                    border_radius: BorderRadius::all(Val::Px(27.0)),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.75, 0.82, 0.88, 0.48)),
-                BorderRadius::all(Val::Px(27.0)),
                 MobileJoystickVisual,
                 MobileJoystickKnob,
             ));
@@ -516,11 +520,11 @@ fn spawn_mobile_action_button(
                 justify_content: JustifyContent::Center,
                 padding: UiRect::horizontal(Val::Px(8.0)),
                 border: UiRect::all(Val::Px(1.5)),
+                border_radius: BorderRadius::all(Val::Px(12.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.05, 0.08, 0.09, 0.82)),
-            BorderColor(Color::srgba(0.58, 0.78, 0.66, 0.78)),
-            BorderRadius::all(Val::Px(12.0)),
+            BorderColor::all(Color::srgba(0.58, 0.78, 0.66, 0.78)),
             visibility,
             MobileActionButton(action),
         ))
@@ -528,11 +532,11 @@ fn spawn_mobile_action_button(
             let mut text_cmd = button.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: FontSize::Px(13.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.96, 0.93)),
-                PickingBehavior::IGNORE,
+                Pickable::IGNORE,
             ));
             if matches!(action, MobileAction::Interact) {
                 text_cmd.insert(MobileInteractLabelText);
@@ -547,12 +551,12 @@ fn collect_mobile_controls(
     paused: Res<GamePaused>,
     phone: Res<PhoneState>,
     touches: Res<Touches>,
-    mut touch_ev: EventReader<TouchInput>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    mut touch_ev: MessageReader<TouchInput>,
+    windows: Query<&CursorOptions, With<PrimaryWindow>>,
     all_ui_buttons: Query<
         (
             Entity,
-            &GlobalTransform,
+            &UiGlobalTransform,
             &ComputedNode,
             &InheritedVisibility,
         ),
@@ -562,7 +566,7 @@ fn collect_mobile_controls(
         Entity,
         Ref<Interaction>,
         &MobileActionButton,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &ComputedNode,
         &InheritedVisibility,
     )>,
@@ -615,7 +619,7 @@ fn collect_mobile_controls(
 
     let sprint_bounds = mobile_buttons.iter().find_map(|(_, _, btn, gt, computed, vis)| {
         if matches!(btn.0, MobileAction::Sprint) && vis.get() {
-            Some((gt.translation().truncate(), computed.size() * 0.5))
+            Some((gt.affine().translation, computed.size() * 0.5))
         } else {
             None
         }
@@ -644,7 +648,7 @@ fn collect_mobile_controls(
     }
 
     let (width, height) = windows
-        .get_single()
+        .single()
         .map_or((1280.0, 720.0), |w| (w.width(), w.height()));
     let joystick_center = Vec2::new(96.0, height - 96.0);
 
@@ -657,7 +661,7 @@ fn collect_mobile_controls(
             if !vis.get() {
                 return false;
             }
-            let center = gt.translation().truncate();
+            let center = gt.affine().translation;
             let half = computed.size() * 0.5;
             half.x > 1.0
                 && half.y > 1.0
@@ -691,7 +695,7 @@ fn collect_mobile_controls(
         }
     }
 
-    if let Ok(mut knob) = knob_q.get_single_mut() {
+    if let Ok(mut knob) = knob_q.single_mut() {
         knob.left = Val::Px(45.0 + controls.movement.x * 32.0);
         knob.bottom = Val::Px(45.0 - controls.movement.y * 32.0);
     }
@@ -700,7 +704,7 @@ fn collect_mobile_controls(
 
     for (entity, interaction, button, gt, computed, vis) in &mobile_buttons {
         let is_visible = vis.get();
-        let center = gt.translation().truncate();
+        let center = gt.affine().translation;
         let half = computed.size() * 0.5;
         let touch_hit = is_visible
             && touches.iter().any(|t| {
@@ -768,7 +772,7 @@ fn sync_mobile_controls(
         };
     }
     if let Some(label) = contextual.label {
-        if let Ok(mut txt) = interact_label_q.get_single_mut() {
+        if let Ok(mut txt) = interact_label_q.single_mut() {
             txt.0 = label.to_string();
         }
     }
@@ -807,6 +811,7 @@ fn spawn_bima_player(
         .spawn((
             Transform::from_xyz(start_x, start_y, start_z),
             Visibility::default(),
+            GrassInteractor::default(),
             PlayerRoot {
                 yaw: 0.0,
                 pitch: -0.04,
@@ -849,6 +854,9 @@ fn spawn_bima_player(
             player
                 .spawn((
                     Camera3d::default(),
+                    Hdr,
+                    AtmosphereSettings::default(),
+                    ElementsCamera::default(),
                     Projection::Perspective(PerspectiveProjection {
                         fov: 70.0_f32.to_radians(),
                         ..default()
@@ -916,7 +924,7 @@ fn spawn_bima_player(
                                     range: 48.0,
                                     inner_angle: 0.32,
                                     outer_angle: 0.58,
-                                    shadows_enabled: true,
+                                    shadow_maps_enabled: true,
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 0.0, -0.16),
@@ -965,7 +973,7 @@ fn spawn_bima_player(
                                     color: Color::srgb(0.65, 0.88, 0.72),
                                     intensity: 18.0,
                                     range: 1.1,
-                                    shadows_enabled: false,
+                                    shadow_maps_enabled: false,
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 0.08, 0.0),
@@ -983,12 +991,12 @@ fn manage_cursor_lock(
     phone: Res<PhoneState>,
     mouse_btn: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if *phase == GamePhase::Playing && !phone.is_open && keys.just_pressed(KeyCode::Escape) {
         paused.0 = !paused.0;
     }
-    let Ok(mut window) = windows.get_single_mut() else {
+    let Ok(mut cursor) = windows.single_mut() else {
         return;
     };
 
@@ -996,11 +1004,11 @@ fn manage_cursor_lock(
         || paused.0
         || (phone.is_open && phone.active_tab != PhoneTab::Camera);
     if should_unlock {
-        window.cursor_options.grab_mode = CursorGrabMode::None;
-        window.cursor_options.visible = true;
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
     } else if mouse_btn.just_pressed(MouseButton::Left) {
-        window.cursor_options.grab_mode = CursorGrabMode::Locked;
-        window.cursor_options.visible = false;
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
     }
 }
 
@@ -1077,10 +1085,10 @@ fn player_look_and_move(
         return;
     }
     let dt = time.delta_secs();
-    let Ok((mut player, mut p_tf)) = player_q.get_single_mut() else {
+    let Ok((mut player, mut p_tf)) = player_q.single_mut() else {
         return;
     };
-    let Ok((mut cam_tf, mut projection, mut camera)) = cam_q.get_single_mut() else {
+    let Ok((mut cam_tf, mut projection, mut camera)) = cam_q.single_mut() else {
         return;
     };
 
@@ -1341,7 +1349,7 @@ fn player_look_and_move(
                         &mut effects.commands,
                         assets_res,
                         "breath_heavy",
-                        PlaybackSettings::DESPAWN.with_volume(Volume::new(0.65)),
+                        PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.65)),
                         None,
                     );
                 }
@@ -1573,7 +1581,7 @@ fn animate_bima_body_and_hands(
     mut prev_daytime: Local<Option<bool>>,
 ) {
     let dt = time.delta_secs();
-    let Ok(player) = player_q.get_single() else {
+    let Ok(player) = player_q.single() else {
         return;
     };
 
@@ -1584,7 +1592,7 @@ fn animate_bima_body_and_hands(
     let entered_night = *prev_daytime == Some(true) && !is_daytime;
     *prev_daytime = Some(is_daytime);
 
-    if let Ok((mut arm, mut r_tf, mut inertia, mut r_vis)) = right_arm_q.get_single_mut() {
+    if let Ok((mut arm, mut r_tf, mut inertia, mut r_vis)) = right_arm_q.single_mut() {
         let target_pos = Vec3::new(
             0.23 + bob_x + player.sway_offset.x,
             -0.21 + bob_y + player.sway_offset.y,
@@ -1637,7 +1645,7 @@ fn animate_bima_body_and_hands(
         };
     }
 
-    if let Ok((mut l_arm, mut l_tf)) = left_arm_q.get_single_mut() {
+    if let Ok((mut l_arm, mut l_tf)) = left_arm_q.single_mut() {
         let want_raised = *phase != GamePhase::MainMenu && phone.is_open;
         let in_camera_mode = phone.is_open && phone.active_tab == PhoneTab::Camera;
         let target_alpha = if want_raised { 1.0 } else { 0.0 };
@@ -1677,7 +1685,7 @@ fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, po
         cue,
         PlaybackSettings::LOOP
             .with_spatial(true)
-            .with_volume(Volume::new(0.76)),
+            .with_volume(Volume::Linear(0.76)),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert(SpatialAudioEmitter {
@@ -1699,7 +1707,7 @@ fn update_contextual_target(
     if *phase != GamePhase::Playing || phone.is_open {
         return;
     }
-    let Ok((_, p_tf, player, carried_cable)) = queries.player.get_single() else {
+    let Ok((_, p_tf, player, carried_cable)) = queries.player.single() else {
         return;
     };
     let forward = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * -Vec3::Z;
@@ -1718,10 +1726,10 @@ fn update_contextual_target(
         }
     };
 
-    if let Ok(tf) = queries.save_point.get_single() {
+    if let Ok(tf) = queries.save_point.single() {
         consider(tf.translation, "Save", 0.0);
     }
-    if let Ok(tf) = queries.bed.get_single() {
+    if let Ok(tf) = queries.bed.single() {
         consider(tf.translation, "Tidur", 0.2);
     }
     for (_sw, tf) in &queries.house_switches {
@@ -1744,7 +1752,7 @@ fn update_contextual_target(
         };
         consider(tf.translation, lbl, 0.0);
     }
-    if let Ok(tf) = queries.kitchen_window.get_single() {
+    if let Ok(tf) = queries.kitchen_window.single() {
         consider(tf.translation, "Periksa Jendela", 0.1);
     }
     for (door, tf) in &queries.doors {
@@ -1762,7 +1770,7 @@ fn update_contextual_target(
             }
         }
     }
-    if let Ok(tf) = queries.generator.get_single() {
+    if let Ok(tf) = queries.generator.single() {
         let lbl = if mission.is_daytime {
             "Cek Genset"
         } else if !mission.generator_running {
@@ -1804,12 +1812,12 @@ fn handle_world_interactions(
     }
 
     if controls.flashlight_just_pressed {
-        if let Ok(mut arm) = queries.flashlight_arm.get_single_mut() {
+        if let Ok(mut arm) = queries.flashlight_arm.single_mut() {
             arm.is_on = !arm.is_on;
-            if let Ok(mut beam) = queries.flashlight_beam.get_single_mut() {
+            if let Ok(mut beam) = queries.flashlight_beam.single_mut() {
                 beam.intensity = if arm.is_on { 280_000.0 } else { 0.0 };
             }
-            if let Ok(mut lens) = queries.flashlight_lens.get_single_mut() {
+            if let Ok(mut lens) = queries.flashlight_lens.single_mut() {
                 lens.0 = if arm.is_on {
                     mats.flashlight_lens_on.clone()
                 } else {
@@ -1823,13 +1831,13 @@ fn handle_world_interactions(
         return;
     }
 
-    let Ok((player_entity, p_tf, player, carried_cable)) = queries.player.get_single() else {
+    let Ok((player_entity, p_tf, player, carried_cable)) = queries.player.single() else {
         return;
     };
     let forward = Quat::from_rotation_y(player.yaw) * -Vec3::Z;
     let eye = p_tf.translation + Vec3::Y * 1.4;
 
-    if let Ok(save_tf) = queries.save_point.get_single() {
+    if let Ok(save_tf) = queries.save_point.single() {
         let to_save = save_tf.translation - eye;
         if to_save.length() < 2.4 && to_save.normalize_or_zero().dot(forward) > 0.35 {
             mission.save_count = mission.save_count.saturating_add(1);
@@ -1845,7 +1853,7 @@ fn handle_world_interactions(
         }
     }
 
-    if let Ok(bed_tf) = queries.bed.get_single() {
+    if let Ok(bed_tf) = queries.bed.single() {
         let to_bed = bed_tf.translation - eye;
         if to_bed.length() < 2.6 && to_bed.normalize_or_zero().dot(forward) > 0.30 {
             if mission.is_daytime && !mission.day_quests_complete() {
@@ -2086,7 +2094,7 @@ fn handle_world_interactions(
         }
     }
 
-    if let Ok(window_tf) = queries.kitchen_window.get_single() {
+    if let Ok(window_tf) = queries.kitchen_window.single() {
         let to_window = window_tf.translation - eye;
         if to_window.length() < 2.6 && to_window.normalize().dot(forward) > 0.25 {
             if !mission.kitchen_knocks_completed {
@@ -2224,7 +2232,7 @@ fn handle_world_interactions(
         }
     }
 
-    if let Ok(g_tf) = queries.generator.get_single() {
+    if let Ok(g_tf) = queries.generator.single() {
         let to_g = (g_tf.translation + Vec3::Y * 0.5) - eye;
         if to_g.length() < 2.8 && to_g.normalize().dot(forward) > 0.35 {
             if mission.is_daytime {
@@ -2250,10 +2258,10 @@ fn handle_world_interactions(
                 mission.status_hint =
                     "Genset menyala! Tekan [C] untuk membuka kamera HP & memotret bukti."
                         .to_string();
-                if let Ok(mut led) = queries.generator_indicator.get_single_mut() {
+                if let Ok(mut led) = queries.generator_indicator.single_mut() {
                     led.0 = mats.indicator_on.clone();
                 }
-                if let Ok(mut light) = queries.generator_light.get_single_mut() {
+                if let Ok(mut light) = queries.generator_light.single_mut() {
                     light.intensity = 420.0;
                 }
             }
@@ -2435,8 +2443,8 @@ mod tests {
             .advance_by(std::time::Duration::from_secs_f32(0.1));
         app.update();
 
-        let player_root = app.world().get::<PlayerRoot>(player).unwrap();
-        let camera_tf = app.world().get::<Transform>(camera).unwrap();
+        let player_root = app.world().get::<PlayerRoot>(player).expect("test assertion");
+        let camera_tf = app.world().get::<Transform>(camera).expect("test assertion");
         let camera_fov = app
             .world()
             .get::<Projection>(camera)
@@ -2444,7 +2452,7 @@ mod tests {
                 Projection::Perspective(perspective) => Some(perspective.fov),
                 _ => None,
             });
-        let root_tf = app.world().get::<Transform>(player).unwrap();
+        let root_tf = app.world().get::<Transform>(player).expect("test assertion");
         let forward = root_tf.rotation * camera_tf.rotation * -Vec3::Z;
         let target_direction = (target - (root_tf.translation + Vec3::Y * 1.66)).normalize();
         assert!(player_root.yaw.abs() < 0.5);

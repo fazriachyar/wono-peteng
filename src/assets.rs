@@ -1,7 +1,7 @@
 use bevy::asset::{Asset, AssetServer};
 use bevy::audio::AudioSource;
 use bevy::prelude::*;
-use bevy::scene::Scene;
+use bevy::world_serialization::WorldAsset;
 use std::collections::HashMap;
 #[cfg(not(target_os = "android"))]
 use std::path::Path;
@@ -41,9 +41,9 @@ pub(crate) fn asset_root_path() -> String {
 
 #[derive(Resource)]
 pub struct GameAssets {
-    pub radio_scene: Option<Handle<Scene>>,
-    pub generator_scene: Option<Handle<Scene>>,
-    pub pine_tree_scene: Option<Handle<Scene>>,
+    pub radio_scene: Option<Handle<WorldAsset>>,
+    pub generator_scene: Option<Handle<WorldAsset>>,
+    pub pine_tree_scene: Option<Handle<WorldAsset>>,
     pub weathered_wall: Option<Handle<Image>>,
     pub heritage_tile: Option<Handle<Image>>,
     pub wood_teak: Option<Handle<Image>>,

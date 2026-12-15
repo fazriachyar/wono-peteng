@@ -12,6 +12,7 @@ use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -516,7 +517,7 @@ fn spawn_world_ch1(
         &mut commands,
         &game_assets,
         "rain_ambience",
-        PlaybackSettings::LOOP.with_volume(Volume::new(0.28)),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.28)),
         None,
     ) {
         commands.entity(menu_rain_entity).insert(MenuRainAudio);
@@ -621,7 +622,7 @@ fn spawn_world_ch1(
         DirectionalLight {
             color: Color::srgb(1.0, 0.96, 0.88),
             illuminance: 22_000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(18.0, 8.0, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -641,7 +642,7 @@ fn spawn_world_ch1(
             color: Color::srgb(1.0, 0.69, 0.38),
             intensity: 220.0,
             range: 8.5,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(0.0, 2.55, 6.85),
@@ -1055,7 +1056,7 @@ fn spawn_world_ch1(
         });
     if let Some(scene) = game_assets.radio_scene.clone() {
         commands.spawn((
-            SceneRoot(scene),
+            WorldAssetRoot(scene),
             Transform::from_translation(radio_position),
             Visibility::Hidden,
             ExternalModelVisual(OptionalModelKind::Radio),
@@ -1214,7 +1215,7 @@ fn spawn_world_ch1(
             color: Color::srgb(1.0, 0.90, 0.76),
             intensity: 24_000.0,
             range: 6.5,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(3.16, floor_y + 0.76, -5.20),
@@ -1314,7 +1315,7 @@ fn spawn_world_ch1(
         ));
         if let Some(scene) = game_assets.generator_scene.clone() {
             parent.spawn((
-                SceneRoot(scene),
+                WorldAssetRoot(scene),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 ExternalModelVisual(OptionalModelKind::Generator),
@@ -1336,7 +1337,7 @@ fn spawn_world_ch1(
                 color: Color::srgb(1.0, 0.86, 0.62),
                 intensity: 0.0,
                 range: 14.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             Transform::from_xyz(0.0, 1.85, 0.4),
@@ -1437,7 +1438,7 @@ fn spawn_boundary_posts(
         commands.spawn((
             Text2d::new("BATAS HUTAN\nLINDUNG - SEKTOR 4"),
             TextFont {
-                font_size: 16.0,
+                font_size: FontSize::Px(16.0),
                 ..default()
             },
             TextColor(Color::srgb(0.22, 0.10, 0.06)),
@@ -1591,7 +1592,7 @@ fn spawn_spatial_loop(
         cue,
         PlaybackSettings::LOOP
             .with_spatial(true)
-            .with_volume(Volume::new(volume)),
+            .with_volume(Volume::Linear(volume)),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert(SpatialAudioEmitter {
@@ -1615,7 +1616,7 @@ fn spawn_spatial_one_shot(
         cue,
         PlaybackSettings::DESPAWN
             .with_spatial(true)
-            .with_volume(Volume::new(volume)),
+            .with_volume(Volume::Linear(volume)),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert(SpatialAudioEmitter {
@@ -1627,17 +1628,17 @@ fn spawn_spatial_one_shot(
 
 fn update_spatial_audio_volumes(
     player_q: Query<&GlobalTransform, With<PlayerCamera>>,
-    emitters: Query<(&SpatialAudioSink, &GlobalTransform, &SpatialAudioEmitter)>,
+    mut emitters: Query<(&mut SpatialAudioSink, &GlobalTransform, &SpatialAudioEmitter)>,
 ) {
-    let Ok(listener) = player_q.get_single() else {
+    let Ok(listener) = player_q.single() else {
         return;
     };
 
-    for (sink, source, emitter) in &emitters {
+    for (mut sink, source, emitter) in &mut emitters {
         let distance = listener.translation().distance(source.translation());
-        sink.set_volume(
+        sink.set_volume(Volume::Linear(
             emitter.base_volume * spatial_attenuation(distance, emitter.reference_distance),
-        );
+        ));
     }
 }
 
@@ -1705,7 +1706,7 @@ fn play_forest_calls(
     }
 
     audio_state.next_call_in = audio_state.rng.gen_range(17.0..29.0);
-    let Ok(listener) = player_q.get_single() else {
+    let Ok(listener) = player_q.single() else {
         return;
     };
     let angle = audio_state.rng.gen_range(0.0..TAU);
@@ -1752,7 +1753,7 @@ fn update_chapter_horror_events(
     if powered_huts > events.observed_powered_huts {
         if events.observed_powered_huts < 2 && powered_huts >= 2 {
             events.porch_flicker_remaining = 2.4;
-            if let Ok((player, _)) = player_q.get_single() {
+            if let Ok((player, _)) = player_q.single() {
                 let player_pos = player.translation();
                 let mut dark_direction =
                     Vec3::new(player_pos.x.signum(), 0.0, player_pos.z.signum());
@@ -1774,7 +1775,7 @@ fn update_chapter_horror_events(
         events.observed_powered_huts = powered_huts;
     }
 
-    let Ok((player, player_root)) = player_q.get_single() else {
+    let Ok((player, player_root)) = player_q.single() else {
         return;
     };
     let player_pos = player.translation();
@@ -1843,7 +1844,7 @@ fn update_horror_appearance(
     if paused.as_ref().is_some_and(|p| p.0) {
         return;
     }
-    let Ok((mut transform, mut visibility, mut horror)) = entity_q.get_single_mut() else {
+    let Ok((mut transform, mut visibility, mut horror)) = entity_q.single_mut() else {
         return;
     };
 
@@ -1925,7 +1926,7 @@ fn update_horror_appearance(
             &mut commands,
             &assets,
             "jumpscare_stinger",
-            PlaybackSettings::DESPAWN.with_volume(Volume::new(0.95)),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.95)),
             None,
         );
         return;
@@ -2025,7 +2026,7 @@ fn update_world_anomaly(
         return;
     }
 
-    let (Ok(player), Ok(generator)) = (player_q.get_single(), generator_q.get_single()) else {
+    let (Ok(player), Ok(generator)) = (player_q.single(), generator_q.single()) else {
         return;
     };
     let player_position = player.translation();
@@ -2303,7 +2304,7 @@ fn spawn_ceiling_bulb(
             color,
             intensity: 0.0,
             range: 16.0,
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_translation(pos - Vec3::Y * 0.06),
@@ -2762,7 +2763,7 @@ fn spawn_remote_huts(
                 color: Color::srgb(1.0, 0.69, 0.39),
                 intensity: 0.0,
                 range: 9.0,
-                shadows_enabled: false,
+                shadow_maps_enabled: false,
                 ..default()
             },
             Transform::from_translation(raised_origin + rotation * Vec3::new(0.0, 2.48, 0.0)),
@@ -3016,7 +3017,7 @@ fn spawn_forest_foliage(
                     });
                 if let Some(scene) = game_assets.pine_tree_scene.clone() {
                     parent.spawn((
-                        SceneRoot(scene),
+                        WorldAssetRoot(scene),
                         Transform::IDENTITY,
                         Visibility::Hidden,
                         ExternalModelVisual(OptionalModelKind::PineTree),
@@ -3268,7 +3269,7 @@ fn animate_main_menu_weather(
 
     if !in_menu {
         for entity in &menu_audio {
-            commands.entity(entity).despawn_recursive();
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -3354,8 +3355,8 @@ fn update_power_cable_visuals(
     panel_q: Query<(&CabinPowerPanel, &Transform), Without<CableVisualSegment>>,
     mut segment_q: Query<(&CableVisualSegment, &mut Transform, &mut Visibility)>,
 ) {
-    let generator_pos = generator_q.get_single().ok().map(|tf| tf.translation);
-    let player = player_q.get_single().ok();
+    let generator_pos = generator_q.single().ok().map(|tf| tf.translation);
+    let player = player_q.single().ok();
 
     for (segment, mut transform, mut visibility) in &mut segment_q {
         let cable_index = segment.cable_id as usize;
@@ -3658,20 +3659,20 @@ mod tests {
             .id();
 
         app.update();
-        assert_eq!(app.world().get::<PointLight>(light).unwrap().intensity, 0.0);
+        assert_eq!(app.world().get::<PointLight>(light).expect("test assertion").intensity, 0.0);
 
         app.world_mut()
             .get_mut::<CabinPowerPanel>(panel)
-            .unwrap()
+            .expect("test assertion")
             .powered = true;
-        app.world_mut().get_mut::<PowerSurge>(light).unwrap().timer = 0.8;
+        app.world_mut().get_mut::<PowerSurge>(light).expect("test assertion").timer = 0.8;
         app.update();
-        assert!(app.world().get::<PointLight>(light).unwrap().intensity > 320.0);
+        assert!(app.world().get::<PointLight>(light).expect("test assertion").intensity > 320.0);
 
-        app.world_mut().get_mut::<PowerSurge>(light).unwrap().timer = 0.0;
+        app.world_mut().get_mut::<PowerSurge>(light).expect("test assertion").timer = 0.0;
         app.update();
         assert_eq!(
-            app.world().get::<PointLight>(light).unwrap().intensity,
+            app.world().get::<PointLight>(light).expect("test assertion").intensity,
             320.0
         );
     }
@@ -3824,7 +3825,7 @@ mod tests {
 
         app.update();
 
-        let offset = app.world().get::<Transform>(particle).unwrap().translation - origin;
+        let offset = app.world().get::<Transform>(particle).expect("test assertion").translation - origin;
         assert!(offset.x.abs() <= 0.3);
         assert!(offset.y.abs() <= 0.14);
         assert!(offset.z.abs() <= 0.2);

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
-use bevy::render::render_asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::asset::RenderAssetUsages;
 use std::f32::consts::{PI, TAU};
 
 /// Ketinggian kontur tanah hutan (rata di sekitar rumah dinas, berbukit alami di luar).

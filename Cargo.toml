@@ -4,28 +4,19 @@ version = "0.3.0"
 edition = "2021"
 
 [dependencies]
-bevy = { version = "0.15", default-features = false, features = [
-    "animation",
-    "bevy_asset",
-    "bevy_audio",
-    "bevy_color",
-    "bevy_core_pipeline",
-    "bevy_gilrs",
+bevy = { version = "0.20", default-features = false, features = [
+    "3d",
+    "ui",
+    "audio",
+    "wav",
+    "vorbis",
+    "gltf_animation",
+    "mesh_picking",
+    "sprite_picking",
+    "ui_picking",
     "bevy_gizmos",
-    "bevy_gltf",
-    "bevy_mesh_picking_backend",
-    "bevy_pbr",
-    "bevy_picking",
-    "bevy_render",
-    "bevy_scene",
-    "bevy_sprite",
-    "bevy_sprite_picking_backend",
-    "bevy_state",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_ui_picking_backend",
-    "bevy_window",
-    "bevy_winit",
+    "bevy_gizmos_render",
+    "bevy_world_serialization",
     "custom_cursor",
     "default_font",
     "hdr",
@@ -34,13 +25,14 @@ bevy = { version = "0.15", default-features = false, features = [
     "smaa_luts",
     "sysinfo_plugin",
     "tonemapping_luts",
-    "vorbis",
-    "wav",
+    "zstd_rust",
     "webgl2",
     "x11",
     "android-native-activity",
-    "android_shared_stdcxx",
 ] }
+bevy_grass = { git = "https://github.com/GEMI/bevy-grass" }
+bevy_flora = { git = "https://github.com/bevy-coven/bevy_flora" }
+bevy_elements = { git = "https://github.com/dark-incorporated/bevy_elements" }
 rand = "0.8"
 
 [target.'cfg(target_os = "android")'.dependencies]

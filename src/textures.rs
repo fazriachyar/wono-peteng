@@ -2,7 +2,7 @@ use crate::assets::GameAssets;
 use bevy::asset::{AssetServer, LoadState};
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::render_asset::RenderAssetUsages;
+use bevy::asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 pub struct ProceduralTexturesPlugin;
