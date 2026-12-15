@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -51,9 +54,11 @@ jobs:
           done
           ls -lh target/release/apk/*.apk
 
-      - name: Upload APK artifacts
-        uses: actions/upload-artifact@v4
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: wono-peteng-apks
-          path: target/release/apk/*.apk
-          if-no-files-found: error
+          tag_name: build-${{ github.run_number }}
+          name: Wono Peteng Build #${{ github.run_number }}
+          files: target/release/apk/*.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
