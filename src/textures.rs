@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use bevy::asset::{AssetServer, LoadState, RenderAssetUsages};
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
@@ -481,12 +481,32 @@ fn to_u8(v: f32) -> u8 {
     v.clamp(0.0, 255.0) as u8
 }
 
+#[inline]
+fn pbr_tex_size(desktop_size: u32) -> u32 {
+    if cfg!(target_os = "android") {
+        (desktop_size / 2).max(64)
+    } else {
+        desktop_size
+    }
+}
+
 fn create_rgba_image(
     width: u32,
     height: u32,
     data: Vec<u8>,
     format: TextureFormat,
     repeat: bool,
+) -> Image {
+    create_rgba_image_with_usage(width, height, data, format, repeat, RenderAssetUsages::default())
+}
+
+fn create_rgba_image_with_usage(
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+    format: TextureFormat,
+    repeat: bool,
+    usages: RenderAssetUsages,
 ) -> Image {
     let mut img = Image::new(
         Extent3d {
@@ -497,7 +517,7 @@ fn create_rgba_image(
         TextureDimension::D2,
         data,
         format,
-        RenderAssetUsages::default(),
+        usages,
     );
     let mode = if repeat {
         ImageAddressMode::Repeat
@@ -507,6 +527,8 @@ fn create_rgba_image(
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: mode,
         address_mode_v: mode,
+        mipmap_filter: ImageFilterMode::Nearest,
+        anisotropy_clamp: 1,
         ..ImageSamplerDescriptor::linear()
     });
     img
@@ -621,26 +643,29 @@ where
     });
 
     let normal_bytes = sobel_normal_map_parallel(&heights, w, h, normal_strength);
-    let a_h = images.add(create_rgba_image(
+    let a_h = images.add(create_rgba_image_with_usage(
         w,
         h,
         albedo,
         TextureFormat::Rgba8UnormSrgb,
         true,
+        RenderAssetUsages::RENDER_WORLD,
     ));
-    let n_h = images.add(create_rgba_image(
+    let n_h = images.add(create_rgba_image_with_usage(
         w,
         h,
         normal_bytes,
         TextureFormat::Rgba8Unorm,
         true,
+        RenderAssetUsages::RENDER_WORLD,
     ));
-    let mr_h = images.add(create_rgba_image(
+    let mr_h = images.add(create_rgba_image_with_usage(
         w,
         h,
         mr_bytes,
         TextureFormat::Rgba8Unorm,
         true,
+        RenderAssetUsages::RENDER_WORLD,
     ));
     (a_h, n_h, mr_h)
 }
@@ -649,8 +674,8 @@ fn build_plaster_pbr(
     images: &mut Assets<Image>,
     wainscot_dark: bool,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
+    let w = pbr_tex_size(512);
+    let h = w;
     generate_pbr_parallel(images, w, h, 3.8, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -683,8 +708,8 @@ fn build_plaster_pbr(
 }
 
 fn build_ceramic_tile_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     generate_pbr_parallel(images, w, h, 3.6, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -711,8 +736,8 @@ fn build_ceramic_tile_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<
 }
 
 fn build_stone_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     generate_pbr_parallel(images, w, h, 4.4, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -740,8 +765,8 @@ fn build_wood_pbr(
     dark_rgb: [u8; 3],
     base_roughness: f32,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
+    let w = pbr_tex_size(512);
+    let h = w;
     let seed_base = (base_rgb[0] as u32).wrapping_mul(31).wrapping_add(base_rgb[1] as u32);
     generate_pbr_parallel(images, w, h, 4.2, move |x, y, w, h| {
         let u = x as f32 / w as f32;
@@ -801,8 +826,8 @@ fn build_metal_pbr(
     base_roughness: f32,
     metallic_val: f32,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     let seed = (base_rgb[0] as u32).wrapping_mul(17);
     generate_pbr_parallel(images, w, h, 2.2, move |x, y, w, h| {
         let u = x as f32 / w as f32;
@@ -824,8 +849,8 @@ fn build_metal_pbr(
 }
 
 fn build_forest_soil_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
+    let w = pbr_tex_size(512);
+    let h = w;
     generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -855,8 +880,8 @@ fn build_forest_soil_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<I
 }
 
 fn build_dirt_trail_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
+    let w = pbr_tex_size(512);
+    let h = w;
     generate_pbr_parallel(images, w, h, 4.8, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -886,8 +911,8 @@ fn build_dirt_trail_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Im
 }
 
 fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 512u32;
-    let h = 512u32;
+    let w = pbr_tex_size(512);
+    let h = w;
     generate_pbr_parallel(images, w, h, 6.5, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -917,8 +942,8 @@ fn build_bark_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, 
 }
 
 fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     let mut data = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -935,18 +960,19 @@ fn build_grass_blade_rgba(images: &mut Assets<Image>) -> Handle<Image> {
             data[idx + 3] = to_u8(alpha * 255.0);
         }
     }
-    images.add(create_rgba_image(
+    images.add(create_rgba_image_with_usage(
         w,
         h,
         data,
         TextureFormat::Rgba8UnormSrgb,
         false,
+        RenderAssetUsages::RENDER_WORLD,
     ))
 }
 
 fn build_rock_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     generate_pbr_parallel(images, w, h, 5.2, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
@@ -969,8 +995,8 @@ fn build_fabric_or_skin_pbr(
     base_roughness: f32,
     weave: bool,
 ) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     let seed = (base_rgb[0] as u32).wrapping_add(19);
     generate_pbr_parallel(images, w, h, 2.0, move |x, y, w, h| {
         let u = x as f32 / w as f32;
@@ -990,8 +1016,8 @@ fn build_fabric_or_skin_pbr(
 }
 
 fn build_skin_pbr(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
-    let w = 256u32;
-    let h = 256u32;
+    let w = pbr_tex_size(256);
+    let h = w;
     generate_pbr_parallel(images, w, h, 1.1, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;

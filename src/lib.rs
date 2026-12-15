@@ -753,6 +753,7 @@ pub fn main() {
                     file_path: assets::asset_root_path(),
                     ..default()
                 })
+                .set(ImagePlugin::default_linear())
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "WONO PETENG — Chapter 1: Pos Sektor IV (Enhanced)".to_string(),
@@ -771,14 +772,6 @@ pub fn main() {
         })
         .init_resource::<GamePhase>()
         .init_state::<GameplayVegetationState>()
-        .add_systems(
-            OnEnter(GameplayVegetationState::ActiveGameplay),
-            vegetation::spawn_forest_flora_on_enter,
-        )
-        .add_systems(
-            OnExit(GameplayVegetationState::ActiveGameplay),
-            vegetation::despawn_forest_flora_on_exit,
-        )
         .init_resource::<GamePaused>()
         .init_resource::<GraphicsSettings>()
         .init_resource::<MenuPage>()
@@ -828,14 +821,10 @@ fn setup_main_menu(mut commands: Commands, settings: Res<GraphicsSettings>) {
 }
 
 fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSettings) {
-    commands.spawn((
+    let mut cam = commands.spawn((
         Camera3d::default(),
         Hdr,
         Tonemapping::TonyMcMapface,
-        Bloom {
-            intensity: 0.10,
-            ..Bloom::NATURAL
-        },
         ColorGrading {
             global: ColorGradingGlobal {
                 exposure: 0.0,
@@ -876,6 +865,12 @@ fn spawn_main_menu_ui_and_camera(commands: &mut Commands, settings: &GraphicsSet
         Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
         MainMenuCamera,
     ));
+    if settings.quality != GraphicsQuality::Low {
+        cam.insert(Bloom {
+            intensity: 0.10,
+            ..Bloom::NATURAL
+        });
+    }
 
     let save_exists = has_save_file();
 

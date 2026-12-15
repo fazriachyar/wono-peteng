@@ -20,9 +20,21 @@ use crate::{GamePhase, GameplayVegetationState};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
 pub const FOREST_RADIUS_METERS: f32 = 75.0;
+#[cfg(target_os = "android")]
+pub const GRASS_SHOW_RADIUS: f32 = 18.0;
+#[cfg(not(target_os = "android"))]
 pub const GRASS_SHOW_RADIUS: f32 = 26.0;
+#[cfg(target_os = "android")]
+pub const GRASS_HIDE_RADIUS: f32 = 20.0;
+#[cfg(not(target_os = "android"))]
 pub const GRASS_HIDE_RADIUS: f32 = 28.0;
+#[cfg(target_os = "android")]
+pub const TREE_SHOW_RADIUS: f32 = 36.0;
+#[cfg(not(target_os = "android"))]
 pub const TREE_SHOW_RADIUS: f32 = 48.0;
+#[cfg(target_os = "android")]
+pub const TREE_HIDE_RADIUS: f32 = 40.0;
+#[cfg(not(target_os = "android"))]
 pub const TREE_HIDE_RADIUS: f32 = 52.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
@@ -713,7 +725,7 @@ pub fn spawn_forest_flora_on_enter(
 
     // Understory bushes & forest ferns around tree bases and path edges
     let understory_limit = if cfg!(target_os = "android") {
-        160_usize
+        96_usize
     } else {
         280_usize
     };

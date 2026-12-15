@@ -6,8 +6,10 @@ use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAno
 use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, MissionState};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Button;
 
 pub struct PhonePlugin;
@@ -1219,7 +1221,10 @@ fn play_phone_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static st
 fn handle_phone_ui_buttons(
     mut commands: Commands,
     assets: Res<GameAssets>,
+    time: Res<Time>,
     touches: Res<Touches>,
+    mut touch_ev: MessageReader<TouchInput>,
+    mut controls: ResMut<PlayerControls>,
     mut phase: ResMut<GamePhase>,
     mut paused: ResMut<GamePaused>,
     mut intro_journey: ResMut<IntroJourney>,
@@ -1235,36 +1240,51 @@ fn handle_phone_ui_buttons(
         Entity,
         Ref<Interaction>,
         &PhoneUiAction,
-        &GlobalTransform,
+        &UiGlobalTransform,
         &ComputedNode,
         &InheritedVisibility,
     )>,
+    mut toggle_cooldown: Local<f32>,
 ) {
+    *toggle_cooldown = (*toggle_cooldown - time.delta_secs()).max(0.0);
+    let touch_starts: Vec<Vec2> = touch_ev
+        .read()
+        .filter(|ev| ev.phase == TouchPhase::Started)
+        .map(|ev| ev.position)
+        .collect();
     if paused.0 {
         return;
     }
     let mut fired_entities = std::collections::HashSet::new();
     for (entity, interaction, action, gt, computed, vis) in &interactions {
-        let center = gt.translation().truncate();
-        let half = computed.size() * 0.5;
+        let inv_scale = computed.inverse_scale_factor();
+        let center = gt.affine().translation * inv_scale;
+        let half = computed.size() * 0.5 * inv_scale;
         let touch_pressed = vis.get()
-            && touches.iter_just_pressed().any(|t| {
+            && (touch_starts.iter().any(|p| {
+                (p.x - center.x).abs() <= half.x + 14.0
+                    && (p.y - center.y).abs() <= half.y + 14.0
+            }) || touches.iter_just_pressed().any(|t| {
                 let p = t.position();
                 (p.x - center.x).abs() <= half.x + 14.0
                     && (p.y - center.y).abs() <= half.y + 14.0
-            });
-        let ui_pressed = interaction.is_changed() && *interaction == Interaction::Pressed;
+            }));
+        let ui_pressed =
+            vis.get() && interaction.is_changed() && *interaction == Interaction::Pressed;
         if !(touch_pressed || ui_pressed) || !fired_entities.insert(entity) {
             continue;
         }
         match action {
             PhoneUiAction::OpenPhone => {
-                if *phase == GamePhase::Playing {
+                if *phase == GamePhase::Playing && *toggle_cooldown <= 0.0 {
                     phone.is_open = !phone.is_open;
                     if phone.is_open && phone.active_tab == PhoneTab::Sms {
                         phone.unread_messages = 0;
                     }
                     phone.dirty_screen = true;
+                    *toggle_cooldown = 0.22;
+                    controls.phone_just_pressed = false;
+                    controls.advance_just_pressed = false;
                 }
             }
             PhoneUiAction::OpenSms => {
@@ -1272,20 +1292,30 @@ fn handle_phone_ui_buttons(
                 phone.active_tab = PhoneTab::Sms;
                 phone.unread_messages = 0;
                 phone.dirty_screen = true;
+                *toggle_cooldown = 0.22;
+                controls.phone_just_pressed = false;
             }
             PhoneUiAction::OpenObjective => {
                 phone.is_open = true;
                 phone.active_tab = PhoneTab::Objective;
                 phone.dirty_screen = true;
+                *toggle_cooldown = 0.22;
+                controls.phone_just_pressed = false;
             }
             PhoneUiAction::OpenCamera => {
                 if *phase == GamePhase::Playing {
                     phone.is_open = true;
                     phone.active_tab = PhoneTab::Camera;
                     phone.dirty_screen = true;
+                    *toggle_cooldown = 0.22;
+                    controls.phone_just_pressed = false;
+                    controls.camera_just_pressed = false;
                 }
             }
             PhoneUiAction::ClosePhone => {
+                if *toggle_cooldown > 0.0 {
+                    continue;
+                }
                 if *phase == GamePhase::IntroSmsCutscene && intro_journey.arrived {
                     intro_journey.briefing_complete = true;
                     intro_journey.departure_finished = true;
@@ -1293,6 +1323,12 @@ fn handle_phone_ui_buttons(
                 }
                 phone.is_open = false;
                 phone.dirty_screen = true;
+                *toggle_cooldown = 0.22;
+                controls.phone_just_pressed = false;
+                controls.camera_just_pressed = false;
+                controls.submit_just_pressed = false;
+                controls.mouse_left_just_pressed = false;
+                controls.advance_just_pressed = false;
             }
             PhoneUiAction::ContextAction => {
                 if *phase == GamePhase::IntroSmsCutscene && intro_journey.arrived {
@@ -1540,11 +1576,13 @@ fn update_cutscene_and_phone_input(
     genset_q: Query<&GlobalTransform, With<GeneratorInteractable>>,
     stump_q: Query<&GlobalTransform, With<LoggingStumpInteractable>>,
     anomaly_q: Query<(&GlobalTransform, &Visibility), With<NightAnomalyTarget>>,
+    mut toggle_cooldown: Local<f32>,
 ) {
     if paused.0 {
         return;
     }
     let dt = time.delta_secs();
+    *toggle_cooldown = (*toggle_cooldown - dt).max(0.0);
     let mission_snapshot = MissionUiSnapshot::from(&*mission);
     if phone.mission_snapshot != Some(mission_snapshot) {
         phone.mission_snapshot = Some(mission_snapshot);
@@ -1697,7 +1735,7 @@ fn update_cutscene_and_phone_input(
         }
     }
 
-    if controls.phone_just_pressed {
+    if controls.phone_just_pressed && *toggle_cooldown <= 0.0 {
         if phone.is_open {
             phone.is_open = false;
         } else {
@@ -1710,6 +1748,7 @@ fn update_cutscene_and_phone_input(
             };
         }
         phone.dirty_screen = true;
+        *toggle_cooldown = 0.22;
     }
 
     if controls.camera_just_pressed {

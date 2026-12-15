@@ -853,15 +853,11 @@ fn spawn_bima_player(
                 });
 
             // 2. KAMERA MATA BIMA + LENGAN KANAN (SENTER) & LENGAN KIRI (HP)
-            player
+            let mut cam_entity = player
                 .spawn((
                     Camera3d::default(),
                     Hdr,
                     Tonemapping::TonyMcMapface,
-                    Bloom {
-                        intensity: 0.10,
-                        ..Bloom::NATURAL
-                    },
                     ColorGrading {
                         global: ColorGradingGlobal {
                             exposure: 0.0,
@@ -907,8 +903,14 @@ fn spawn_bima_player(
                         focus_zoom: 0.0,
                         sprint_fov_alpha: 0.0,
                     },
-                ))
-                .with_children(|cam| {
+                ));
+            if !matches!(settings.quality, crate::GraphicsQuality::Low) {
+                cam_entity.insert(Bloom {
+                    intensity: 0.10,
+                    ..Bloom::NATURAL
+                });
+            }
+            cam_entity.with_children(|cam| {
                     // --- TANGAN KANAN BIMA MEMEGANG SENTER 3D ---
                     cam.spawn((
                         Transform::from_xyz(0.24, -0.22, -0.34),
@@ -954,7 +956,7 @@ fn spawn_bima_player(
                                     range: 48.0,
                                     inner_angle: 0.32,
                                     outer_angle: 0.58,
-                                    shadow_maps_enabled: true,
+                                    shadow_maps_enabled: settings.quality.shadows_enabled(),
                                     ..default()
                                 },
                                 Transform::from_xyz(0.0, 0.0, -0.16),
