@@ -1896,7 +1896,7 @@ fn render_3d_phone_screen_texture(
     if !phone.dirty_screen {
         return;
     }
-    let Some(img) = images.get_mut(&mats.phone_screen_image) else {
+    let Some(mut img) = images.get_mut(&mats.phone_screen_image) else {
         return;
     };
     let Some(data) = img.data.as_mut() else {

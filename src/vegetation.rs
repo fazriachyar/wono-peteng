@@ -1,10 +1,10 @@
-use bevy::light::{Atmosphere, ScatteringMedium};
+use bevy::light::{atmosphere::ScatteringMedium, Atmosphere};
 use bevy::prelude::*;
 use bevy_elements::{CivilDate, Climate, ElementsPlugins, WorldClock};
 use bevy_flora::{BuildInBackground, FloraPlugin, FloraWind, ProceduralTree, TreeAge, TreeLod, TreePreset};
 use bevy_grass::prelude::*;
 
-use crate::player::Player;
+use crate::player::PlayerRoot;
 use crate::{DayNightCycle, GamePhase};
 
 pub const CHUNK_SIZE_METERS: f32 = 16.0;
@@ -175,7 +175,7 @@ fn manage_vegetation_lifecycle(
 
 fn update_vegetation_chunk_lod(
     phase: Res<GamePhase>,
-    player_q: Query<&Transform, With<Player>>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
     mut chunks_q: Query<(&VegetationChunk, &mut Visibility)>,
 ) {
     if *phase != GamePhase::Playing {
@@ -218,7 +218,7 @@ fn sync_vegetation_wind_and_clock(
         return;
     }
     let hour = day_night.hour_of_day.rem_euclid(24.0);
-    *clock = WorldClock::new(CivilDate::new(2026, 6, 21)).at_hour(hour);
+    *clock = WorldClock::new(CivilDate::new(2026, 6, 21)).at_hour(hour.into());
 
     let t = time.elapsed_secs();
     let gust = 0.35 + 0.25 * (t * 0.37).sin() + 0.15 * (t * 0.91).cos();
