@@ -23,13 +23,20 @@ impl Plugin for PhonePlugin {
             .add_systems(Update, setup_phone_hud.run_if(crate::game_has_started))
             .add_systems(
                 Update,
-                (
-                    handle_phone_ui_buttons,
-                    update_cutscene_and_phone_input,
-                    render_3d_phone_screen_texture,
-                )
-                    .chain()
+                handle_phone_ui_buttons
                     .after(PlayerInputSet)
+                    .run_if(crate::game_has_started),
+            )
+            .add_systems(
+                Update,
+                update_cutscene_and_phone_input
+                    .after(handle_phone_ui_buttons)
+                    .run_if(crate::game_has_started),
+            )
+            .add_systems(
+                Update,
+                render_3d_phone_screen_texture
+                    .after(update_cutscene_and_phone_input)
                     .run_if(crate::game_has_started),
             )
             .add_systems(
@@ -335,7 +342,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
     }
     *hud_spawned = true;
 
-    // 1. Top-Left Compact HUD: Bar Nyawa & Bar Napas (hemat ruang layar HP)
     commands
         .spawn((
             Node {
@@ -356,7 +362,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             HudTopBarPanel,
         ))
         .with_children(|p| {
-            // Bar Nyawa
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
@@ -397,7 +402,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 });
             });
 
-            // Bar Napas / Stamina
             p.spawn(Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
@@ -439,7 +443,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             });
         });
 
-    // 1b. Top-Right Tombol Pause (38x38 px, aman dari status bar Android)
     commands
         .spawn((
             Button,
@@ -473,7 +476,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ));
         });
 
-    // 1c. Top-Right Tombol Tunggal Quest (di bawah tombol Pause) + Panel Dropdown Quest
     commands
         .spawn((
             Button,
@@ -545,7 +547,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ));
         });
 
-    // 1d-pre. Top-Center Day & Clock Indicator (DAY X • HH:MM)
     commands
         .spawn((
             Node {
@@ -589,7 +590,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             });
         });
 
-    // 1d. Top-Center Auto-Hide Quest Info Banner (di bawah indikator waktu)
     commands
         .spawn((
             Node {
@@ -640,7 +640,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             });
         });
 
-    // 2. Top-Right Compact Phone Notification Badge / Quick Open Button (Desktop)
     let badge_right = 62.0_f32;
 
     commands
@@ -679,7 +678,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             ));
         });
 
-    // 3. Center Crosshair
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -700,7 +698,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
         HudCrosshair,
     ));
 
-    // 4. Full Smartphone Screen UI (Centered, Clear, Interactive)
     commands
         .spawn((
             Node {
@@ -730,7 +727,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             PhoneScreenRoot,
         ))
         .with_children(|phone_ui| {
-            // Status Bar
             phone_ui
                 .spawn((
                     Node {
@@ -757,7 +753,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ));
                 });
 
-            // App Tab Bar: Pesan | Tugas | Kamera | Tutup
             phone_ui
                 .spawn((
                     Node {
@@ -775,7 +770,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     spawn_phone_tab_button(tabs, "Tutup", PhoneUiAction::ClosePhone, false);
                 });
 
-            // Chat / App Content Area (Scrollable & Constrained inside Phone Frame)
             phone_ui
                 .spawn((
                     Node {
@@ -808,7 +802,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     ));
                 });
 
-            // Scroll Control Bar (Atas / Bawah untuk Desktop & Sentuh)
             phone_ui
                 .spawn((
                     Node {
@@ -857,7 +850,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                     }
                 });
 
-            // Contextual Action Button (Lanjut Briefing / Kirim Konfirmasi Tugas)
             phone_ui
                 .spawn((
                     Button,
@@ -894,7 +886,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 });
         });
 
-    // 5. Full-Screen HUD Kamera Viewfinder (CAM-04)
     commands
         .spawn((
             Node {
@@ -910,7 +901,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             CameraViewfinderRoot,
         ))
         .with_children(|vf| {
-            // Top-Left REC Indicator
             vf.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -947,7 +937,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 ));
             });
 
-            // Top-Right Timestamp & Coordinates
             vf.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -973,14 +962,12 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
                 ));
             });
 
-            // 4 Center Focus Brackets
             let bracket_color = BorderColor::all(Color::srgba(0.90, 0.96, 0.90, 0.85));
             spawn_focus_bracket(vf, true, true, bracket_color);
             spawn_focus_bracket(vf, false, true, bracket_color);
             spawn_focus_bracket(vf, true, false, bracket_color);
             spawn_focus_bracket(vf, false, false, bracket_color);
 
-            // Bottom-Center Viewfinder Status + Shutter / Back / Close Buttons
             vf.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1117,7 +1104,6 @@ fn setup_phone_hud(mut commands: Commands, phase: Res<GamePhase>, mut hud_spawne
             });
         });
 
-    // 6. Full-Screen Camera Shutter / SMS Flash
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -1245,7 +1231,7 @@ fn handle_phone_ui_buttons(
     body_computed_q: Query<&ComputedNode, (With<PhoneBodyText>, Without<PhoneScrollContainer>)>,
     interactions: Query<(
         Entity,
-        Ref<Interaction>,
+        &Interaction,
         &PhoneUiAction,
         &UiGlobalTransform,
         &ComputedNode,
@@ -1272,8 +1258,7 @@ fn handle_phone_ui_buttons(
                 (p.x - center.x).abs() <= half.x + 14.0
                     && (p.y - center.y).abs() <= half.y + 14.0
             });
-        let ui_pressed =
-            vis.get() && interaction.is_changed() && *interaction == Interaction::Pressed;
+        let ui_pressed = vis.get() && *interaction == Interaction::Pressed;
         if !(touch_pressed || ui_pressed) || !fired_entities.insert(entity) {
             continue;
         }
@@ -2709,7 +2694,6 @@ fn sync_hud_overlay(
         };
     }
 
-    // Badge notification pill (Desktop)
     if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.single_mut() {
         *vis = if cfg!(not(target_os = "android"))
             && *phase == GamePhase::Playing
