@@ -3,7 +3,7 @@ use crate::audio::{resolve_failed_audio_players, spawn_audio};
 use crate::meshes::{
     build_detailed_genset_mesh, build_door_handle_mesh, build_grass_clump_mesh,
     build_organic_canopy_mesh, build_organic_rock_mesh, build_organic_tree_trunk_mesh,
-    build_paneled_door_leaf_mesh, build_terrain_mesh, terrain_height_at,
+    build_paneled_door_leaf_mesh, build_terrain_mesh, build_world_uv_box_mesh, terrain_height_at,
 };
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
@@ -1126,22 +1126,40 @@ fn spawn_world_ch1(
         ForbiddenNoteInteractable,
     ));
 
-    spawn_solid_prop(
+    // --- RUANG ARSIP: Lantai kayu rapi, tengah lega, & 3 rak arsip menempel dinding ---
+    spawn_prop(
         &mut commands,
         &mut meshes,
         mats.aged_wood.clone(),
-        Vec3::new(-4.3, floor_y + 0.9, -3.2),
-        Vec3::new(0.65, 1.8, 2.4),
+        Vec3::new(-3.55, floor_y + 0.008, -2.45),
+        Vec3::new(3.68, 0.016, 5.88),
     );
-    spawn_solid_prop(
+    spawn_archive_bookshelf(
         &mut commands,
         &mut meshes,
-        mats.genset_body.clone(),
-        Vec3::new(-3.2, floor_y + 0.22, -4.2),
-        Vec3::new(0.36, 0.44, 0.24),
+        &mats,
+        Vec3::new(-5.21, floor_y, -1.75),
+        true,
+        0,
+    );
+    spawn_archive_bookshelf(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-5.21, floor_y, -3.65),
+        true,
+        1,
+    );
+    spawn_archive_bookshelf(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.45, floor_y, -5.21),
+        false,
+        2,
     );
 
-    // --- KAMAR BELAKANG (KAMAR TIDUR): Lantai kayu bersih, hanya Ranjang Polhut & Meja Nakas Save Game ---
+    // --- KAMAR BELAKANG (KAMAR TIDUR): Lantai kayu bersih, hanya 2 objek utama menempel sudut/dinding ---
     spawn_prop(
         &mut commands,
         &mut meshes,
@@ -1150,111 +1168,95 @@ fn spawn_world_ch1(
         Vec3::new(1.73, 0.016, 5.88),
     );
 
-    // 1. Ranjang Kayu & Kasur Polhut (menempel rapi di sudut belakang-kanan kamar)
+    // 1. Kasur / Ranjang Kayu (1.05m x 1.95m, tinggi 0.52m, menempel rata sudut belakang-kiri)
     spawn_solid_prop(
         &mut commands,
         &mut meshes,
         mats.dark_timber.clone(),
-        Vec3::new(2.84, floor_y + 0.22, -4.34),
-        Vec3::new(1.12, 0.44, 1.98),
+        Vec3::new(2.235, floor_y + 0.17, -4.415),
+        Vec3::new(1.05, 0.34, 1.95),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.dark_timber.clone(),
-        Vec3::new(2.84, floor_y + 0.62, -5.30),
-        Vec3::new(1.14, 0.72, 0.08),
+        Vec3::new(2.235, floor_y + 0.44, -5.355),
+        Vec3::new(1.05, 0.88, 0.07),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.fabric_bed.clone(),
-        Vec3::new(2.84, floor_y + 0.52, -4.32),
-        Vec3::new(1.04, 0.16, 1.88),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.bima_uniform.clone(),
-        Vec3::new(2.84, floor_y + 0.61, -3.96),
-        Vec3::new(1.02, 0.04, 1.12),
+        Vec3::new(2.235, floor_y + 0.43, -4.415),
+        Vec3::new(0.98, 0.18, 1.84),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.paper_logbook.clone(),
-        Vec3::new(2.84, floor_y + 0.65, -5.02),
-        Vec3::new(0.62, 0.10, 0.34),
+        Vec3::new(2.235, floor_y + 0.57, -5.08),
+        Vec3::new(0.56, 0.10, 0.32),
     );
     commands.spawn((
-        Transform::from_xyz(2.84, floor_y + 0.55, -4.34),
+        Transform::from_xyz(2.235, floor_y + 0.52, -4.415),
         BedInteractable,
     ));
 
-    // 2. Meja Nakas, Buku Catatan Save Game, & Lampu Meja Redup di samping kepala kasur
+    // 2. Nakas / Lemari Kecil (0.48m x 0.45m x 0.58m, menempel dinding belakang di samping kepala kasur)
     spawn_solid_prop(
         &mut commands,
         &mut meshes,
         mats.aged_wood.clone(),
-        Vec3::new(1.98, floor_y + 0.27, -5.08),
-        Vec3::new(0.48, 0.54, 0.48),
+        Vec3::new(3.04, floor_y + 0.29, -5.165),
+        Vec3::new(0.48, 0.58, 0.45),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_timber.clone(),
+        Vec3::new(3.04, floor_y + 0.42, -4.935),
+        Vec3::new(0.40, 0.16, 0.025),
+    );
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.brass_metal.clone(),
+        Vec3::new(3.04, floor_y + 0.42, -4.915),
+        Vec3::new(0.10, 0.025, 0.025),
     );
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.24, 0.04, 0.30))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(Vec3::new(0.24, 0.04, 0.30), 1.0))),
         MeshMaterial3d(mats.paper_logbook.clone()),
-        Transform::from_xyz(1.95, floor_y + 0.56, -5.04)
-            .with_rotation(Quat::from_rotation_y(0.14)),
+        Transform::from_xyz(2.98, floor_y + 0.60, -5.14)
+            .with_rotation(Quat::from_rotation_y(0.12)),
         SavePointInteractable,
     ));
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.dark_iron.clone(),
-        Vec3::new(2.10, floor_y + 0.62, -5.20),
-        Vec3::new(0.08, 0.16, 0.08),
+        Vec3::new(3.16, floor_y + 0.65, -5.24),
+        Vec3::new(0.08, 0.14, 0.08),
     );
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.paper_logbook.clone(),
-        Vec3::new(2.10, floor_y + 0.76, -5.20),
-        Vec3::new(0.18, 0.14, 0.18),
+        Vec3::new(3.16, floor_y + 0.78, -5.24),
+        Vec3::new(0.16, 0.13, 0.16),
     );
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.78, 0.48),
-            intensity: 110.0,
-            range: 2.8,
+            intensity: 95.0,
+            range: 2.6,
             shadows_enabled: false,
             ..default()
         },
-        Transform::from_xyz(2.10, floor_y + 0.74, -5.16),
+        Transform::from_xyz(3.16, floor_y + 0.76, -5.20),
     ));
 
-    // Rak arsip, lemari kamar, gudang logistik, dan tungku dapur.
-    for shelf_z in [-4.25_f32, -3.65, -3.05] {
-        spawn_prop(
-            &mut commands,
-            &mut meshes,
-            mats.dark_timber.clone(),
-            Vec3::new(-4.82, floor_y + 0.82, shelf_z),
-            Vec3::new(0.16, 1.64, 0.10),
-        );
-    }
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.aged_wood.clone(),
-        Vec3::new(-4.82, floor_y + 0.50, -3.65),
-        Vec3::new(0.12, 0.10, 1.48),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.paper_logbook.clone(),
-        Vec3::new(-4.55, floor_y + 1.20, -1.35),
-        Vec3::new(0.05, 0.72, 0.95),
-    );
+    // Radio meja ruang depan & tungku dapur
     spawn_prop(
         &mut commands,
         &mut meshes,
@@ -1262,14 +1264,6 @@ fn spawn_world_ch1(
         Vec3::new(-3.35, floor_y + 0.79, 2.58),
         Vec3::new(0.34, 0.12, 0.24),
     );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.paper_logbook.clone(),
-        Vec3::new(-4.95, floor_y + 1.85, 2.15),
-        Vec3::new(0.08, 0.95, 1.55),
-    );
-
     spawn_solid_prop(
         &mut commands,
         &mut meshes,
@@ -1277,46 +1271,12 @@ fn spawn_world_ch1(
         Vec3::new(4.72, floor_y + 0.16, -2.35),
         Vec3::new(0.72, 0.32, 0.48),
     );
-
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.dark_iron.clone(),
         Vec3::new(4.72, floor_y + 0.63, -2.35),
         Vec3::new(0.48, 0.62, 0.34),
-    );
-
-    for rack_x in [-4.75_f32, -3.55] {
-        spawn_solid_prop(
-            &mut commands,
-            &mut meshes,
-            mats.dark_timber.clone(),
-            Vec3::new(rack_x, floor_y + 0.72, -4.72),
-            Vec3::new(0.14, 1.44, 0.68),
-        );
-    }
-    for x in [-4.62_f32, -4.12, -3.62] {
-        spawn_prop(
-            &mut commands,
-            &mut meshes,
-            mats.genset_body.clone(),
-            Vec3::new(x, floor_y + 0.92, -4.72),
-            Vec3::new(0.38, 0.16, 0.58),
-        );
-    }
-    spawn_solid_prop(
-        &mut commands,
-        &mut meshes,
-        mats.genset_body.clone(),
-        Vec3::new(-2.35, floor_y + 0.30, -4.70),
-        Vec3::new(0.34, 0.60, 0.28),
-    );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_iron.clone(),
-        Vec3::new(-2.75, floor_y + 0.18, -3.55),
-        Vec3::new(0.44, 0.10, 0.44),
     );
 
     spawn_solid_prop(
@@ -2190,8 +2150,12 @@ fn spawn_detailed_wall(
     let wainscot_h = 0.95;
     let upper_h = size.y - wainscot_h;
 
+    let wainscot_size = Vec3::new(size.x, wainscot_h, size.z);
+    let trim_size = Vec3::new(size.x + 0.025, 0.06, size.z + 0.025);
+    let upper_size = Vec3::new(size.x, upper_h, size.z);
+
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(size.x, wainscot_h, size.z))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(wainscot_size, 1.2))),
         MeshMaterial3d(mats.wall_wainscot.clone()),
         Transform::from_xyz(base_pos.x, base_pos.y + wainscot_h * 0.5, base_pos.z),
         WallCollider {
@@ -2200,13 +2164,13 @@ fn spawn_detailed_wall(
     ));
 
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(size.x + 0.025, 0.06, size.z + 0.025))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(trim_size, 1.2))),
         MeshMaterial3d(mats.dark_timber.clone()),
         Transform::from_xyz(base_pos.x, base_pos.y + wainscot_h, base_pos.z),
     ));
 
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(size.x, upper_h, size.z))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(upper_size, 1.2))),
         MeshMaterial3d(mats.wall_plaster.clone()),
         Transform::from_xyz(
             base_pos.x,
@@ -2241,7 +2205,7 @@ fn spawn_window_wall_segment(
     };
 
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(lower_size))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(lower_size, 1.2))),
         MeshMaterial3d(mats.wall_wainscot.clone()),
         Transform::from_xyz(base_pos.x, 0.5, base_pos.z),
         WallCollider {
@@ -2249,7 +2213,7 @@ fn spawn_window_wall_segment(
         },
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(upper_size))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(upper_size, 1.2))),
         MeshMaterial3d(mats.wall_plaster.clone()),
         Transform::from_xyz(base_pos.x, 2.6, base_pos.z),
     ));
@@ -2419,7 +2383,7 @@ fn spawn_prop(
     size: Vec3,
 ) {
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(size))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(size, 1.2))),
         MeshMaterial3d(mat),
         Transform::from_translation(pos),
     ));
@@ -2433,13 +2397,128 @@ fn spawn_solid_prop(
     size: Vec3,
 ) {
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(size))),
+        Mesh3d(meshes.add(build_world_uv_box_mesh(size, 1.2))),
         MeshMaterial3d(mat),
         Transform::from_translation(pos),
         WallCollider {
             half_extents: size * 0.5,
         },
     ));
+}
+
+fn spawn_archive_bookshelf(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &GameMaterials,
+    base_center: Vec3,
+    facing_plus_x: bool,
+    variant: usize,
+) {
+    let width = 1.24_f32;
+    let height = 1.76_f32;
+    let depth = 0.36_f32;
+    let board_t = 0.032_f32;
+    let back_t = 0.02_f32;
+
+    let to_world_pos = |lx: f32, ly: f32, lz: f32| -> Vec3 {
+        if facing_plus_x {
+            Vec3::new(base_center.x + lz, base_center.y + ly, base_center.z - lx)
+        } else {
+            Vec3::new(base_center.x + lx, base_center.y + ly, base_center.z + lz)
+        }
+    };
+    let to_world_size = |sx: f32, sy: f32, sz: f32| -> Vec3 {
+        if facing_plus_x {
+            Vec3::new(sz, sy, sx)
+        } else {
+            Vec3::new(sx, sy, sz)
+        }
+    };
+
+    // Collider utama rak agar presisi dengan dimensi visualnya
+    commands.spawn((
+        Transform::from_translation(to_world_pos(0.0, height * 0.5, 0.0)),
+        WallCollider {
+            half_extents: to_world_size(width, height, depth) * 0.5,
+        },
+    ));
+
+    // Papan samping kiri & kanan
+    for side_x in [-(width - board_t) * 0.5, (width - board_t) * 0.5] {
+        spawn_prop(
+            commands,
+            meshes,
+            mats.dark_timber.clone(),
+            to_world_pos(side_x, height * 0.5, 0.0),
+            to_world_size(board_t, height, depth),
+        );
+    }
+
+    // Papan belakang tipis menempel dinding
+    spawn_prop(
+        commands,
+        meshes,
+        mats.dark_timber.clone(),
+        to_world_pos(0.0, height * 0.5, -(depth - back_t) * 0.5),
+        to_world_size(width - board_t * 2.0, height, back_t),
+    );
+
+    // 4 tingkat ambalan horizontal + papan atas
+    let shelf_heights = [0.05_f32, 0.46, 0.88, 1.30, 1.72];
+    for sy in shelf_heights {
+        spawn_prop(
+            commands,
+            meshes,
+            mats.aged_wood.clone(),
+            to_world_pos(0.0, sy, back_t * 0.5),
+            to_world_size(width - board_t * 2.0, board_t, depth - back_t),
+        );
+    }
+
+    // Deretan map/buku arsip rapi sebagian (menyisakan ruang kosong alami)
+    let folder_mats = [
+        mats.folder_cardboard.clone(),
+        mats.folder_dark_green.clone(),
+        mats.folder_dull_gray.clone(),
+    ];
+    let layouts: &[(usize, f32, usize)] = match variant % 3 {
+        0 => &[
+            (0, -0.44, 5),
+            (1, 0.14, 4),
+            (2, -0.38, 6),
+            (3, -0.10, 3),
+        ],
+        1 => &[
+            (0, -0.12, 4),
+            (1, -0.46, 5),
+            (2, 0.12, 4),
+            (3, -0.42, 3),
+        ],
+        _ => &[
+            (0, -0.45, 4),
+            (1, -0.05, 5),
+            (2, -0.40, 3),
+            (3, 0.15, 4),
+        ],
+    };
+
+    for &(shelf_idx, start_x, count) in layouts {
+        let base_y = shelf_heights[shelf_idx] + board_t * 0.5;
+        for i in 0..count {
+            let book_h = 0.24 + ((i + shelf_idx + variant) % 3) as f32 * 0.025;
+            let book_w = 0.042;
+            let book_d = 0.23;
+            let lx = start_x + i as f32 * 0.052;
+            let mat = folder_mats[(i + shelf_idx + variant) % folder_mats.len()].clone();
+            spawn_prop(
+                commands,
+                meshes,
+                mat,
+                to_world_pos(lx, base_y + book_h * 0.5, 0.02),
+                to_world_size(book_w, book_h, book_d),
+            );
+        }
+    }
 }
 
 fn spawn_procedural_tree(

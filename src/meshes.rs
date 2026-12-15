@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy::render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::render::render_asset::RenderAssetUsages;
 use std::f32::consts::{PI, TAU};
 
@@ -944,4 +944,31 @@ pub fn build_detailed_genset_mesh() -> Mesh {
     }
 
     finalize_mesh(pos, norm, uv, col, idx)
+}
+
+/// Membuat mesh kotak dengan UV world-space seragam agar tekstur plester/kayu tidak melar.
+pub fn build_world_uv_box_mesh(size: Vec3, tile_meters: f32) -> Mesh {
+    let mut mesh = Mesh::from(Cuboid::from_size(size));
+    let scale = tile_meters.max(0.1);
+    let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
+        _ => return mesh,
+    };
+    let normals = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
+        _ => return mesh,
+    };
+    let mut uvs = Vec::with_capacity(positions.len());
+    for (p, n) in positions.iter().zip(normals.iter()) {
+        let (u, v) = if n[0].abs() > 0.5 {
+            ((p[2] + size.z * 0.5) / scale, (p[1] + size.y * 0.5) / scale)
+        } else if n[1].abs() > 0.5 {
+            ((p[0] + size.x * 0.5) / scale, (p[2] + size.z * 0.5) / scale)
+        } else {
+            ((p[0] + size.x * 0.5) / scale, (p[1] + size.y * 0.5) / scale)
+        };
+        uvs.push([u, v]);
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh
 }

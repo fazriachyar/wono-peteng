@@ -46,6 +46,9 @@ pub struct GameMaterials {
     pub paper_logbook: Handle<StandardMaterial>,
     pub indicator_off: Handle<StandardMaterial>,
     pub indicator_on: Handle<StandardMaterial>,
+    pub folder_cardboard: Handle<StandardMaterial>,
+    pub folder_dark_green: Handle<StandardMaterial>,
+    pub folder_dull_gray: Handle<StandardMaterial>,
 }
 
 impl FromWorld for GameMaterials {
@@ -89,7 +92,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(plaster.0),
                 normal_map_texture: Some(plaster.1),
                 metallic_roughness_texture: Some(plaster.2),
-                perceptual_roughness: 0.92,
+                perceptual_roughness: 0.86,
                 metallic: 0.0,
                 ..default()
             }),
@@ -97,7 +100,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wainscot.0),
                 normal_map_texture: Some(wainscot.1),
                 metallic_roughness_texture: Some(wainscot.2),
-                perceptual_roughness: 0.92,
+                perceptual_roughness: 0.86,
                 metallic: 0.0,
                 ..default()
             }),
@@ -121,7 +124,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(wood.0),
                 normal_map_texture: Some(wood.1),
                 metallic_roughness_texture: Some(wood.2),
-                perceptual_roughness: 0.85,
+                perceptual_roughness: 0.86,
                 metallic: 0.0,
                 ..default()
             }),
@@ -129,7 +132,7 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(dark_wood.0),
                 normal_map_texture: Some(dark_wood.1),
                 metallic_roughness_texture: Some(dark_wood.2),
-                perceptual_roughness: 0.85,
+                perceptual_roughness: 0.86,
                 metallic: 0.0,
                 ..default()
             }),
@@ -294,6 +297,24 @@ impl FromWorld for GameMaterials {
             indicator_on: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.15, 0.95, 0.30),
                 emissive: LinearRgba::rgb(0.4, 3.5, 0.7),
+                ..default()
+            }),
+            folder_cardboard: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.45, 0.34, 0.22),
+                perceptual_roughness: 0.90,
+                metallic: 0.0,
+                ..default()
+            }),
+            folder_dark_green: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.18, 0.28, 0.20),
+                perceptual_roughness: 0.90,
+                metallic: 0.0,
+                ..default()
+            }),
+            folder_dull_gray: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.32, 0.33, 0.34),
+                perceptual_roughness: 0.90,
+                metallic: 0.0,
                 ..default()
             }),
         }
