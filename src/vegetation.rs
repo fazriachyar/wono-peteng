@@ -65,9 +65,9 @@ impl FromWorld for SharedGrassMaterial {
             base: StandardMaterial {
                 base_color: Color::WHITE,
                 base_color_texture: grass_fiber,
-                alpha_mode: AlphaMode::Mask(0.35),
-                perceptual_roughness: 0.84,
-                reflectance: 0.08,
+                alpha_mode: AlphaMode::Mask(0.38),
+                perceptual_roughness: 0.60,
+                reflectance: 0.24,
                 metallic: 0.0,
                 double_sided: true,
                 cull_mode: None,
@@ -691,28 +691,35 @@ fn build_grass_chunk_mesh(
             let dry_tint = rng.next_f32();
             let lush_tint = rng.next_f32();
 
-            let root_col = [0.035, 0.058, 0.025, 1.0];
+            // Natural tropical forest grass linear-space colors (shaded earthy root -> lush/sun-kissed tip)
+            let root_col = [0.055, 0.095, 0.032, 1.0];
             let mid_col = [
-                0.09 + dry_tint * 0.06,
-                0.17 + lush_tint * 0.06 + dry_tint * 0.02,
-                0.065 + lush_tint * 0.02,
+                0.11 + dry_tint * 0.07,
+                0.22 + lush_tint * 0.08 + dry_tint * 0.02,
+                0.058 + lush_tint * 0.022,
                 1.0,
             ];
             let upper_col = [
-                0.14 + dry_tint * 0.08,
-                0.23 + lush_tint * 0.07 + dry_tint * 0.02,
-                0.085 + dry_tint * 0.025,
+                0.17 + dry_tint * 0.09,
+                0.29 + lush_tint * 0.09 + dry_tint * 0.025,
+                0.078 + dry_tint * 0.028,
                 1.0,
             ];
             let tip_col = [
-                0.20 + dry_tint * 0.12,
-                0.27 + lush_tint * 0.06 + dry_tint * 0.03,
-                0.10 + dry_tint * 0.04,
+                0.24 + dry_tint * 0.14,
+                0.35 + lush_tint * 0.09 + dry_tint * 0.03,
+                0.095 + dry_tint * 0.045,
                 1.0,
             ];
 
             let base_idx = positions.len() as u32;
-            let n_vec = Vec3::new(dir_x * 0.22, 0.97, dir_z * 0.22)
+            let n_root = Vec3::new(dir_x * 0.12, 0.99, dir_z * 0.12)
+                .normalize()
+                .to_array();
+            let n_vec = Vec3::new(dir_x * 0.28, 0.96, dir_z * 0.28)
+                .normalize()
+                .to_array();
+            let n_tip = Vec3::new(dir_x * 0.44, 0.90, dir_z * 0.44)
                 .normalize()
                 .to_array();
 
@@ -733,10 +740,11 @@ fn build_grass_chunk_mesh(
                     min_pt = min_pt.min(Vec3A::from(p_l)).min(Vec3A::from(p_r));
                     max_pt = max_pt.max(Vec3A::from(p_l)).max(Vec3A::from(p_r));
 
+                    let n_seg = if s == 0 { n_root } else { n_vec };
                     positions.push(p_l);
                     positions.push(p_r);
-                    normals.push(n_vec);
-                    normals.push(n_vec);
+                    normals.push(n_seg);
+                    normals.push(n_seg);
                     uvs.push([0.0, t]);
                     uvs.push([1.0, t]);
                     colors.push(seg_c[s]);
@@ -746,7 +754,7 @@ fn build_grass_chunk_mesh(
                 min_pt = min_pt.min(Vec3A::from(p_tip));
                 max_pt = max_pt.max(Vec3A::from(p_tip));
                 positions.push(p_tip);
-                normals.push(n_vec);
+                normals.push(n_tip);
                 uvs.push([0.5, 1.0]);
                 colors.push(tip_col);
 
@@ -963,58 +971,94 @@ fn build_all_ch2_grass_chunks_parallel() -> Vec<PreparedGrassMeshData> {
 /// so entering gameplay is instantaneous with zero hitching and complete textures.
 
 fn build_static_fern_mesh(variant: usize) -> Mesh {
-    let frond_count = 7 + (variant % 3) * 2;
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut normals: Vec<[f32; 3]> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut colors: Vec<[f32; 4]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
+    // Rosette of gracefully arched tropical fern fronds (outer drooping ring + inner upright shoots)
+    let frond_count = 8 + (variant % 3) * 2;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(frond_count * 9);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(frond_count * 9);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(frond_count * 9);
+    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(frond_count * 9);
+    let mut indices: Vec<u32> = Vec::with_capacity(frond_count * 21);
 
     let mut rng = FastRng::from_seed(91_001 + variant as u64 * 1_337);
     for i in 0..frond_count {
+        let is_inner = i % 3 == 0;
         let angle = (i as f32 / frond_count as f32) * TAU + rng.range_f32(-0.18, 0.18);
-        let len = rng.range_f32(0.55, 0.85);
-        let arch = rng.range_f32(0.28, 0.48);
-        let width = rng.range_f32(0.14, 0.22);
+        let len = if is_inner {
+            rng.range_f32(0.42, 0.62)
+        } else {
+            rng.range_f32(0.68, 1.02)
+        };
+        let arch = if is_inner {
+            rng.range_f32(0.36, 0.54)
+        } else {
+            rng.range_f32(0.28, 0.48)
+        };
+        let half_w = if is_inner {
+            rng.range_f32(0.14, 0.20)
+        } else {
+            rng.range_f32(0.20, 0.30)
+        };
         let (sin_a, cos_a) = angle.sin_cos();
         let rx = -sin_a;
         let rz = cos_a;
+        let g_var = rng.range_f32(-0.05, 0.06);
 
         let base = positions.len() as u32;
-        let p0 = [rx * -width * 0.35, 0.02, rz * -width * 0.35];
-        let p1 = [rx * width * 0.35, 0.02, rz * width * 0.35];
-        let mid_r = len * 0.52;
-        let p2 = [
-            cos_a * mid_r - rx * width * 0.65,
-            arch,
-            sin_a * mid_r - rz * width * 0.65,
+        // 4 longitudinal stations along parabolic fern arch + pointed apex
+        let stations: [(f32, f32, f32, [f32; 4]); 4] = [
+            (0.00, 0.45, 0.00, [0.58, 0.66 + g_var, 0.52, 1.0]),
+            (0.30, 0.95, 0.03, [0.76, 0.85 + g_var, 0.68, 1.0]),
+            (0.64, 1.00, 0.04, [0.90, 0.97 + g_var, 0.80, 1.0]),
+            (0.88, 0.65, 0.02, [0.96, 1.03 + g_var, 0.85, 1.0]),
         ];
-        let p3 = [
-            cos_a * mid_r + rx * width * 0.65,
-            arch,
-            sin_a * mid_r + rz * width * 0.65,
-        ];
-        let tip = [cos_a * len, arch * 0.45, sin_a * len];
 
-        positions.extend_from_slice(&[p0, p1, p2, p3, tip]);
-        normals.extend_from_slice(&[[0.0, 1.0, 0.0]; 5]);
-        uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.0, 0.55], [1.0, 0.55], [0.5, 1.0]]);
-        let g_var = rng.range_f32(-0.03, 0.04);
-        colors.extend_from_slice(&[
-            [0.08, 0.18 + g_var, 0.06, 1.0],
-            [0.08, 0.18 + g_var, 0.06, 1.0],
-            [0.14, 0.30 + g_var, 0.10, 1.0],
-            [0.14, 0.30 + g_var, 0.10, 1.0],
-            [0.20, 0.38 + g_var, 0.12, 1.0],
-        ]);
+        for &(t, w_scale, v_lift, col) in &stations {
+            let r = len * t;
+            // Smooth tropical frond arch: rises briskly then droops gracefully toward tip
+            let y = 0.03 + arch * (t * std::f32::consts::PI * 0.88).sin() + (1.0 - t) * 0.02;
+            let slope = arch * (t * std::f32::consts::PI * 0.88).cos() * (std::f32::consts::PI * 0.88) / len;
+            let hw = half_w * w_scale;
+
+            let p_l = [cos_a * r - rx * hw, y + v_lift, sin_a * r - rz * hw];
+            let p_r = [cos_a * r + rx * hw, y + v_lift, sin_a * r + rz * hw];
+            // Smooth curved normal perpendicular to arch + gentle V-fold tilt
+            let n_l = Vec3::new(-cos_a * slope * 0.45 + rx * 0.18, 1.0, -sin_a * slope * 0.45 + rz * 0.18)
+                .normalize()
+                .to_array();
+            let n_r = Vec3::new(-cos_a * slope * 0.45 - rx * 0.18, 1.0, -sin_a * slope * 0.45 - rz * 0.18)
+                .normalize()
+                .to_array();
+
+            positions.push(p_l);
+            positions.push(p_r);
+            normals.push(n_l);
+            normals.push(n_r);
+            uvs.push([0.0, t]);
+            uvs.push([1.0, t]);
+            colors.push(col);
+            colors.push(col);
+        }
+
+        let tip_y = 0.03 + arch * (std::f32::consts::PI * 0.88).sin();
+        let tip = [cos_a * len, tip_y, sin_a * len];
+        let n_tip = Vec3::new(cos_a * 0.45, 0.89, sin_a * 0.45).normalize().to_array();
+        positions.push(tip);
+        normals.push(n_tip);
+        uvs.push([0.5, 1.0]);
+        colors.push([1.00, 1.06 + g_var, 0.88, 1.0]);
+
         indices.extend_from_slice(&[
             base, base + 1, base + 2,
             base + 1, base + 3, base + 2,
             base + 2, base + 3, base + 4,
+            base + 3, base + 5, base + 4,
+            base + 4, base + 5, base + 6,
+            base + 5, base + 7, base + 6,
+            base + 6, base + 7, base + 8,
         ]);
     }
 
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
@@ -1054,16 +1098,16 @@ fn build_static_shrub_mesh(variant: usize) -> Mesh {
             normals.extend_from_slice(&[[0.0, 0.9, 0.15]; 4]);
             uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
             colors.extend_from_slice(&[
-                [0.07, 0.16 + g_var, 0.05, 1.0],
-                [0.07, 0.16 + g_var, 0.05, 1.0],
-                [0.14, 0.28 + g_var, 0.09, 1.0],
-                [0.14, 0.28 + g_var, 0.09, 1.0],
+                [0.55, 0.64 + g_var, 0.50, 1.0],
+                [0.55, 0.64 + g_var, 0.50, 1.0],
+                [0.90, 0.98 + g_var, 0.82, 1.0],
+                [0.90, 0.98 + g_var, 0.82, 1.0],
             ]);
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
 
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);

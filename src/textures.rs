@@ -106,13 +106,13 @@ impl FromWorld for GameMaterials {
             .and_then(|a| a.forest_horizon.clone());
 
         // Schedule heavy 512x512 textures first (LPT) across worker threads in one scope.
-        let job_order: [usize; 21] = [
+        let job_order: [usize; 22] = [
             0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets (capped to 256 albedo / 128 aux on Low)
             2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, // 256x256 PBR sets
-            12, 13, // grass alpha & fiber
+            12, 13, 21, // grass alpha, grass fiber, pinnate fern frond
         ];
         let next_idx = AtomicUsize::new(0);
-        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(21));
+        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(22));
         let worker_count = std::thread::available_parallelism()
             .map_or(4, |c| c.get())
             .clamp(2, 8)
@@ -148,6 +148,7 @@ impl FromWorld for GameMaterials {
                             17 => build_fabric_or_skin_pbr([34, 40, 32], 0.88, true, quality),
                             18 => build_metal_pbr([28, 30, 34], 0.36, 0.86, quality),
                             19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true, quality),
+                            21 => GeneratedTex::Single(build_fern_frond_rgba(quality)),
                             _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false, quality),
                         };
                         if let Ok(mut guard) = results.lock() {
@@ -163,6 +164,7 @@ impl FromWorld for GameMaterials {
             std::array::from_fn(|_| None);
         let mut grass_tex_opt: Option<Handle<Image>> = None;
         let mut grass_fiber_opt: Option<Handle<Image>> = None;
+        let mut fern_tex_opt: Option<Handle<Image>> = None;
 
         if let Ok(mut list) = results.into_inner() {
             for (id, tex) in list.drain(..) {
@@ -176,6 +178,8 @@ impl FromWorld for GameMaterials {
                             grass_tex_opt = Some(h);
                         } else if id == 13 {
                             grass_fiber_opt = Some(h);
+                        } else if id == 21 {
+                            fern_tex_opt = Some(h);
                         }
                     }
                 }
@@ -202,6 +206,7 @@ impl FromWorld for GameMaterials {
         let bark = take_pbr(11);
         let grass_tex = grass_tex_opt.unwrap_or_default();
         let grass_fiber_texture = grass_fiber_opt.unwrap_or_default();
+        let fern_tex = fern_tex_opt.unwrap_or_default();
         let rock = take_pbr(14);
         let skin = take_pbr(15);
         let uniform = take_pbr(16);
@@ -344,16 +349,16 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             grass_foliage: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.70, 0.74, 0.62),
+                base_color: Color::srgb(0.84, 0.90, 0.76),
                 base_color_texture: Some(grass_tex.clone()),
                 #[cfg(not(target_os = "android"))]
                 alpha_mode: AlphaMode::AlphaToCoverage,
                 #[cfg(target_os = "android")]
-                alpha_mode: AlphaMode::Mask(0.45),
+                alpha_mode: AlphaMode::Mask(0.42),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.88,
-                reflectance: 0.08,
+                perceptual_roughness: 0.66,
+                reflectance: 0.20,
                 metallic: 0.0,
                 ..default()
             }),
@@ -472,22 +477,24 @@ impl FromWorld for GameMaterials {
             }),
             foliage_fern: materials.add(StandardMaterial {
                 base_color: Color::WHITE,
-                base_color_texture: Some(grass_tex.clone()),
-                alpha_mode: AlphaMode::Mask(0.38),
+                base_color_texture: Some(fern_tex),
+                alpha_mode: AlphaMode::Mask(0.42),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.86,
-                reflectance: 0.08,
+                perceptual_roughness: 0.62,
+                reflectance: 0.22,
+                metallic: 0.0,
                 ..default()
             }),
             foliage_shrub: materials.add(StandardMaterial {
                 base_color: Color::WHITE,
                 base_color_texture: Some(grass_tex),
-                alpha_mode: AlphaMode::Mask(0.38),
+                alpha_mode: AlphaMode::Mask(0.42),
                 double_sided: true,
                 cull_mode: None,
-                perceptual_roughness: 0.88,
-                reflectance: 0.06,
+                perceptual_roughness: 0.72,
+                reflectance: 0.16,
+                metallic: 0.0,
                 ..default()
             }),
             sky_cloud: materials.add(StandardMaterial {
@@ -1471,22 +1478,117 @@ fn build_bark_pbr(quality: GraphicsQuality) -> GeneratedTex {
     })
 }
 
+/// Natural multi-leaf / grass-clump alpha-masked texture for shrubs and grass cards.
 fn build_grass_blade_rgba(quality: GraphicsQuality) -> Image {
     let w = pbr_albedo_size(256, quality);
     let h = w;
     let mut data = vec![0u8; (w * h * 4) as usize];
+    // 7 organic overlapping tapered blades / shrub leaves radiating upward
+    const BLADES: [(f32, f32, f32, f32, f32); 7] = [
+        (0.16, 0.78, 0.11, -0.22, 0.92),
+        (0.28, 0.90, 0.12, -0.11, 1.00),
+        (0.41, 0.95, 0.13, -0.04, 1.04),
+        (0.52, 0.98, 0.13, 0.03, 1.06),
+        (0.64, 0.92, 0.12, 0.10, 0.98),
+        (0.76, 0.86, 0.11, 0.18, 0.95),
+        (0.86, 0.74, 0.10, 0.25, 0.88),
+    ];
     for y in 0..h {
+        // v = 0 at base, v = 1 at tip
+        let v = y as f32 / (h - 1).max(1) as f32;
         for x in 0..w {
-            let u = x as f32 / w as f32;
-            let v = y as f32 / h as f32;
-            let n = fbm(u * 16.0, v * 8.0, 3, 809);
-            let blade_wave = ((u * TAU * 3.0 + v * 2.2).sin() * 0.5 + 0.5).powf(0.7);
-            let alpha = ((1.0 - v) * 0.3 + blade_wave * 0.9 - 0.22 + (n - 0.5) * 0.2)
-                .clamp(0.0, 1.0);
+            let u = x as f32 / (w - 1).max(1) as f32;
+            let micro = fbm(u * 18.0, v * 12.0, 3, 809);
+            let mottle = fbm(u * 7.0, v * 7.0, 2, 811);
+
+            let mut best_alpha = 0.0_f32;
+            let mut best_vein = 0.0_f32;
+            let mut best_tone = 1.0_f32;
+            for &(cx, height, half_w, lean, tone) in &BLADES {
+                let h_t = v / height;
+                if h_t > 1.02 {
+                    continue;
+                }
+                let curve_x = cx + lean * h_t * h_t + (h_t * 3.14).sin() * 0.015;
+                // Natural leaf/blade profile: slight swell at lower-mid, tapering smoothly to pointed tip
+                let width_profile = (1.0 - h_t.clamp(0.0, 1.0).powf(1.35))
+                    * (0.68 + 0.32 * (h_t.clamp(0.0, 1.0) * std::f32::consts::PI).sin());
+                let cur_hw = (half_w * width_profile).max(0.004);
+                let dist = (u - curve_x).abs() / cur_hw;
+                let edge_noise = (micro - 0.5) * 0.16;
+                let a = (1.0 - (dist + edge_noise - 0.78) * 5.2).clamp(0.0, 1.0);
+                if a > best_alpha {
+                    best_alpha = a;
+                    let midrib = (1.0 - (dist * 4.5).clamp(0.0, 1.0)) * 0.16;
+                    let lateral = (((h_t * 26.0 - dist * 5.0).sin() * 0.5 + 0.5) * 0.06)
+                        * (1.0 - dist.clamp(0.0, 1.0));
+                    best_vein = midrib + lateral;
+                    best_tone = tone;
+                }
+            }
+
+            let root_ao = 0.56 + 0.44 * v.powf(0.65);
+            let sun_tip = 1.0 + v * v * 0.16;
+            let shade = (root_ao * best_tone + best_vein + (mottle - 0.5) * 0.14) * sun_tip;
+            let dry = ((v - 0.74) * 2.2 * mottle).clamp(0.0, 0.30);
+
+            let r = to_u8((66.0 + dry * 54.0 + micro * 16.0) * shade);
+            let g = to_u8((108.0 + dry * 20.0 + micro * 22.0) * shade);
+            let b = to_u8((44.0 + dry * 8.0 + micro * 12.0) * shade);
             let idx = ((y * w + x) * 4) as usize;
-            data[idx] = to_u8(38.0 + n * 30.0);
-            data[idx + 1] = to_u8(62.0 + n * 38.0);
-            data[idx + 2] = to_u8(28.0 + n * 22.0);
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = to_u8(best_alpha * 255.0);
+        }
+    }
+    create_rgba_image_with_usage(
+        w,
+        h,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        false,
+        quality,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// Longitudinal alpha-masked grass-blade fiber texture (central midrib, parallel veins, root AO & tip sheen)
+/// for tapered 3D grass chunk meshes. Kept bright neutral-green so per-blade vertex colors tint cleanly.
+fn build_grass_fiber_rgba(quality: GraphicsQuality) -> Image {
+    let w = pbr_albedo_size(64, quality);
+    let h = pbr_albedo_size(128, quality);
+    let mut data = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let v = y as f32 / (h - 1).max(1) as f32;
+        for x in 0..w {
+            let u = x as f32 / (w - 1).max(1) as f32;
+            let center_dist = (u - 0.5).abs() * 2.0; // 0 at center, 1 at edge
+
+            // Parallel monocot grass veins + crisp central midrib crease
+            let fine_veins = ((u * TAU * 9.0).cos() * 0.5 + 0.5).powf(1.2) * 0.11;
+            let midrib_ridge = (1.0 - (center_dist * 5.5).clamp(0.0, 1.0)).powf(1.6) * 0.16;
+            let midrib_shadow =
+                (1.0 - ((center_dist - 0.16).abs() * 9.0).clamp(0.0, 1.0)) * 0.08;
+            let micro = fbm(u * 14.0, v * 7.0, 3, 823);
+
+            // Subtle root-to-tip gradient so base blends into soil and tip catches sunlight
+            let vertical_grad = 0.72 + 0.24 * v.powf(0.75) + 0.08 * v * v;
+            let edge_darken = 1.0 - center_dist.powf(2.4) * 0.14;
+            let shade = (0.86 + fine_veins + midrib_ridge - midrib_shadow + (micro - 0.5) * 0.10)
+                * vertical_grad
+                * edge_darken;
+
+            // Smooth blade silhouette taper near left/right margins and tip
+            let tip_taper = (1.0 - v * 0.18).max(0.15);
+            let edge_dist = (1.0 - center_dist / tip_taper).clamp(0.0, 1.0);
+            let alpha = (edge_dist * 9.5).clamp(0.0, 1.0);
+
+            let warm_tip = (v * v * 0.14).clamp(0.0, 0.14);
+            let idx = ((y * w + x) * 4) as usize;
+            data[idx] = to_u8((216.0 + warm_tip * 28.0) * shade);
+            data[idx + 1] = to_u8((242.0 + warm_tip * 8.0) * shade);
+            data[idx + 2] = to_u8((196.0 - warm_tip * 18.0) * shade);
             data[idx + 3] = to_u8(alpha * 255.0);
         }
     }
@@ -1501,25 +1603,111 @@ fn build_grass_blade_rgba(quality: GraphicsQuality) -> Image {
     )
 }
 
-/// Longitudinal alpha-masked grass-blade fiber texture (veins + tip sheen) for tapered 3D grass meshes.
-fn build_grass_fiber_rgba(quality: GraphicsQuality) -> Image {
-    let w = pbr_albedo_size(64, quality);
-    let h = pbr_albedo_size(128, quality);
+/// Dedicated tropical pinnate fern frond texture (central rachis + symmetric tapered pinnae leaflets
+/// with fine venation and serrated margins) for 3D arched fern meshes.
+fn build_fern_frond_rgba(quality: GraphicsQuality) -> Image {
+    let w = pbr_albedo_size(256, quality);
+    let h = w;
     let mut data = vec![0u8; (w * h * 4) as usize];
+    const PINNA_PAIRS: usize = 13;
+
     for y in 0..h {
+        // v = 0 at stem base, v = 1 at frond apex
         let v = y as f32 / (h - 1).max(1) as f32;
         for x in 0..w {
             let u = x as f32 / (w - 1).max(1) as f32;
-            let rib = ((u * TAU * 4.0).cos() * 0.5 + 0.5).powf(0.8);
-            let midrib = (1.0 - ((u - 0.5).abs() * 7.5).clamp(0.0, 1.0)) * 0.14;
-            let micro = fbm(u * 12.0, v * 5.0, 2, 823);
-            let shade = (0.78 + rib * 0.14 + midrib + (micro - 0.5) * 0.10) * (0.76 + 0.24 * v);
-            let edge_dist = (0.5 - (u - 0.5).abs()) * 2.0;
-            let alpha = (edge_dist * 14.0).clamp(0.0, 1.0);
+
+            // Gentle organic S-curve along the central stem (rachis)
+            let stem_x = 0.5 + (v * std::f32::consts::PI * 1.35).sin() * 0.018;
+            let dx = u - stem_x;
+            let adx = dx.abs();
+            let side = if dx >= 0.0 { 1.0_f32 } else { -1.0_f32 };
+
+            let micro = fbm(u * 24.0, v * 24.0, 3, 853);
+            let mottle = fbm(u * 8.0, v * 8.0, 2, 863);
+
+            // Central rachis (stem) running from v=0.0 to v=0.96
+            let rachis_hw = (0.017 * (1.0 - v * 0.78)).max(0.003);
+            let rachis_alpha = if v <= 0.97 {
+                (1.0 - (adx / rachis_hw - 0.65) * 4.5).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            // Evaluate 13 pairs of angled, slightly alternating pinnae (leaflets)
+            let mut pinna_alpha = 0.0_f32;
+            let mut pinna_midrib = 0.0_f32;
+            let mut pinna_s = 0.0_f32;
+            for i in 0..PINNA_PAIRS {
+                let frac = i as f32 / (PINNA_PAIRS - 1) as f32;
+                // Slight natural alternation between left and right pinnae
+                let stagger = if side > 0.0 { 0.0 } else { 0.014 };
+                let base_v = 0.09 + frac * 0.82 + stagger * (1.0 - frac * 0.6);
+
+                // Overall tropical fern silhouette: widest at lower-mid, tapering smoothly to apex
+                let env = (frac * std::f32::consts::PI * 0.92 + 0.22).sin().max(0.0)
+                    * (1.0 - frac * 0.62);
+                let pinna_len = (0.45 * env + 0.045).clamp(0.05, 0.46);
+                let pinna_angle = 0.34 + frac * 0.30; // sweeps forward toward tip
+
+                // Project pixel into pinna local coords: s along leaflet [0..1], t across leaflet
+                let s = adx / pinna_len;
+                if s < -0.02 || s > 1.04 {
+                    continue;
+                }
+                let s_clamped = s.clamp(0.0, 1.0);
+                // Slight natural upward sweep along each leaflet
+                let leaflet_v = base_v + adx * pinna_angle + s_clamped * s_clamped * 0.025;
+                let dv = (v - leaflet_v).abs();
+
+                // Leaflet half-width with subtle fern pinnule lobing/serration
+                let serration = 1.0 + 0.14 * (s_clamped * TAU * 5.0).sin();
+                let width_env = (1.0 - s_clamped.powf(1.45))
+                    * (0.45 + 0.55 * (s_clamped * std::f32::consts::PI).sin().sqrt());
+                let max_hw = (0.042 * (1.0 - frac * 0.45) * width_env * serration).max(0.003);
+
+                let dist_across = dv / max_hw;
+                let a = (1.0 - (dist_across + (micro - 0.5) * 0.14 - 0.78) * 5.5).clamp(0.0, 1.0);
+                if a > pinna_alpha {
+                    pinna_alpha = a;
+                    pinna_midrib = (1.0 - (dist_across * 4.2).clamp(0.0, 1.0)) * 0.15;
+                    pinna_s = s_clamped;
+                }
+            }
+
+            // Small pointed terminal leaflet at apex (v in 0.88..0.99)
+            let apex_t = ((v - 0.88) / 0.11).clamp(0.0, 1.0);
+            let apex_alpha = if v >= 0.88 && v <= 0.995 {
+                let apex_hw = 0.065 * (1.0 - apex_t.powf(1.2));
+                (1.0 - (adx / apex_hw.max(0.002) - 0.72) * 5.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            let alpha = rachis_alpha.max(pinna_alpha).max(apex_alpha);
+
+            // Color: fibrous olive-brownish stem vs vibrant natural tropical fern green leaflets
+            let is_stem = (rachis_alpha * (1.0 - pinna_alpha * 0.65)).clamp(0.0, 1.0);
+            let vein_highlight = pinna_midrib + (micro - 0.5) * 0.10;
+            let tip_freshness = (v * 0.24 + pinna_s * 0.16).clamp(0.0, 0.38);
+            let leaf_shade = 0.74 + 0.26 * v.powf(0.6) + vein_highlight + (mottle - 0.5) * 0.14;
+
+            let leaf_r = (58.0 + tip_freshness * 52.0) * leaf_shade;
+            let leaf_g = (118.0 + tip_freshness * 58.0) * leaf_shade;
+            let leaf_b = (42.0 + tip_freshness * 16.0) * leaf_shade;
+
+            let stem_r = (76.0 + micro * 18.0) * (0.72 + 0.28 * v);
+            let stem_g = (88.0 + micro * 18.0) * (0.72 + 0.28 * v);
+            let stem_b = (44.0 + micro * 10.0) * (0.72 + 0.28 * v);
+
+            let r = to_u8(leaf_r * (1.0 - is_stem) + stem_r * is_stem);
+            let g = to_u8(leaf_g * (1.0 - is_stem) + stem_g * is_stem);
+            let b = to_u8(leaf_b * (1.0 - is_stem) + stem_b * is_stem);
+
             let idx = ((y * w + x) * 4) as usize;
-            data[idx] = to_u8(210.0 * shade);
-            data[idx + 1] = to_u8(232.0 * shade);
-            data[idx + 2] = to_u8(198.0 * shade);
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
             data[idx + 3] = to_u8(alpha * 255.0);
         }
     }

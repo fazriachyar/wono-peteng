@@ -762,17 +762,17 @@ fn spawn_world_ch1(
     let cascade_shadow_config: CascadeShadowConfig = CascadeShadowConfigBuilder {
         num_cascades,
         minimum_distance: 0.1,
-        first_cascade_far_bound: 9.0,
-        maximum_distance: 65.0,
+        first_cascade_far_bound: 10.0,
+        maximum_distance: 75.0,
         overlap_proportion: 0.25,
     }
     .into();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.94, 0.84),
-            illuminance: 22_000.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            illuminance: 24_000.0,
             shadow_maps_enabled: true,
-            shadow_depth_bias: 0.04,
+            shadow_depth_bias: 0.03,
             shadow_normal_bias: 1.4,
             ..default()
         },

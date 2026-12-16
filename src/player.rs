@@ -1008,9 +1008,9 @@ fn spawn_bima_player(
                     Some(cache) => cache.get_or_create(&mut images),
                     None => EnvironmentMapLight::hemispherical_gradient(
                         &mut images,
-                        Color::srgb(0.42, 0.54, 0.72),
-                        Color::srgb(0.24, 0.28, 0.32),
-                        Color::srgb(0.12, 0.14, 0.10),
+                        Color::srgb(0.44, 0.64, 0.92),
+                        Color::srgb(0.66, 0.74, 0.82),
+                        Color::srgb(0.13, 0.17, 0.10),
                     )
                     .with_intensity(240.0),
                 };

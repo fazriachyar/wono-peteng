@@ -1,4 +1,4 @@
-use bevy::light::NotShadowCaster;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -155,14 +155,29 @@ fn spawn_world_ch2(
             "Hutan Larangan: Susuri jalur tebing menuju kamp pembalak liar.".to_string();
     }
 
-    // 1. Cahaya redup kanopi Hutan Larangan
+    // 1. Cahaya kanopi Hutan Larangan dengan cascade shadow mobile-friendly
+    #[cfg(target_os = "android")]
+    let num_cascades = 2;
+    #[cfg(not(target_os = "android"))]
+    let num_cascades = 3;
+    let cascade_shadow_config: CascadeShadowConfig = CascadeShadowConfigBuilder {
+        num_cascades,
+        minimum_distance: 0.1,
+        first_cascade_far_bound: 10.0,
+        maximum_distance: 75.0,
+        overlap_proportion: 0.25,
+    }
+    .into();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.46, 0.56, 0.64),
-            illuminance: 2_600.0,
+            color: Color::srgb(1.0, 0.95, 0.86),
+            illuminance: 18_000.0,
             shadow_maps_enabled: true,
+            shadow_depth_bias: 0.03,
+            shadow_normal_bias: 1.4,
             ..default()
         },
+        cascade_shadow_config,
         Transform::from_xyz(-18.0, 32.0, -14.0).looking_at(Vec3::ZERO, Vec3::Y),
         WorldCh2Entity,
     ));
