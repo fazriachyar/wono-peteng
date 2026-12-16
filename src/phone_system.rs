@@ -256,15 +256,21 @@ struct HudTopBarText;
 pub struct QuestInfoBanner {
     pub timer: Timer,
     pub last_text: String,
+    pub secondary_timer: Timer,
+    pub secondary_text: String,
 }
 
 impl Default for QuestInfoBanner {
     fn default() -> Self {
         let mut timer = Timer::from_seconds(4.5, TimerMode::Once);
         timer.set_elapsed(timer.duration());
+        let mut secondary_timer = Timer::from_seconds(4.5, TimerMode::Once);
+        secondary_timer.set_elapsed(secondary_timer.duration());
         Self {
             timer,
             last_text: String::new(),
+            secondary_timer,
+            secondary_text: String::new(),
         }
     }
 }
@@ -286,6 +292,12 @@ struct QuestInfoBannerRoot;
 
 #[derive(Component)]
 struct QuestInfoBannerText;
+
+#[derive(Component)]
+struct QuestInfoBannerSecondaryRoot;
+
+#[derive(Component)]
+struct QuestInfoBannerSecondaryText;
 
 #[derive(Component)]
 struct HudClockBannerRoot;
@@ -680,7 +692,7 @@ fn setup_phone_hud(
 
         });
 
-    // Prompt interaksi di atas tengah ("Tekan [E] untuk ...")
+    // Stack vertikal di atas tengah: Prompt interaksi + notifikasi quest (stack ke bawah, tidak bertumpuk)
     commands
         .spawn((
             Node {
@@ -688,38 +700,147 @@ fn setup_phone_hud(
                 top: Val::Px(64.0),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
-                justify_content: JustifyContent::Center,
+                flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
+                row_gap: Val::Px(6.0),
                 ..default()
             },
             Pickable::IGNORE,
-            Visibility::Hidden,
-            HudTopPromptRoot,
         ))
-        .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.76)),
-                BorderColor::all(Color::srgba(0.45, 0.72, 0.54, 0.72)),
-                Pickable::IGNORE,
-            ))
-            .with_children(|pill| {
-                pill.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(13.5),
+        .with_children(|stack| {
+            stack
+                .spawn((
+                    Node {
+                        display: Display::None,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
                         ..default()
                     },
-                    TextColor(Color::srgb(0.92, 0.97, 0.91)),
                     Pickable::IGNORE,
-                    HudTopPromptText,
-                ));
-            });
+                    Visibility::Hidden,
+                    HudTopPromptRoot,
+                ))
+                .with_children(|wrap| {
+                    wrap.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.02, 0.04, 0.03, 0.76)),
+                        BorderColor::all(Color::srgba(0.45, 0.72, 0.54, 0.72)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|pill| {
+                        pill.spawn((
+                            Text::new(""),
+                            TextFont {
+                                font_size: FontSize::Px(13.5),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.92, 0.97, 0.91)),
+                            Pickable::IGNORE,
+                            HudTopPromptText,
+                        ));
+                    });
+                });
+
+            stack
+                .spawn((
+                    Node {
+                        display: Display::None,
+                        width: Val::Percent(68.0),
+                        max_width: Val::Px(440.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    Visibility::Hidden,
+                    QuestInfoBannerRoot,
+                ))
+                .with_children(|wrap| {
+                    wrap.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.78)),
+                        BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.65)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|pill| {
+                        pill.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                ..default()
+                            },
+                            Text::new(""),
+                            TextFont {
+                                font_size: FontSize::Px(12.5),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.92, 0.96, 0.91)),
+                            TextLayout::justify(Justify::Center),
+                            Pickable::IGNORE,
+                            QuestInfoBannerText,
+                        ));
+                    });
+                });
+
+            stack
+                .spawn((
+                    Node {
+                        display: Display::None,
+                        width: Val::Percent(68.0),
+                        max_width: Val::Px(440.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    Visibility::Hidden,
+                    QuestInfoBannerSecondaryRoot,
+                ))
+                .with_children(|wrap| {
+                    wrap.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.72)),
+                        BorderColor::all(Color::srgba(0.28, 0.48, 0.38, 0.55)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|pill| {
+                        pill.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                ..default()
+                            },
+                            Text::new(""),
+                            TextFont {
+                                font_size: FontSize::Px(12.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.84, 0.90, 0.85)),
+                            TextLayout::justify(Justify::Center),
+                            Pickable::IGNORE,
+                            QuestInfoBannerSecondaryText,
+                        ));
+                    });
+                });
         });
 
     // Hotbar Inventory 4 slot ala Minecraft di tengah bawah (awalnya kotak kosong)
@@ -972,56 +1093,6 @@ fn setup_phone_hud(
                     TextColor(Color::srgb(0.90, 0.96, 0.90)),
                     Pickable::IGNORE,
                     HudClockBannerText,
-                ));
-            });
-        });
-
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(64.0),
-                left: Val::Px(0.0),
-                right: Val::Px(0.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::FlexStart,
-                ..default()
-            },
-            Pickable::IGNORE,
-            Visibility::Hidden,
-            QuestInfoBannerRoot,
-        ))
-        .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    width: Val::Percent(68.0),
-                    max_width: Val::Px(440.0),
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.78)),
-                BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.65)),
-                Pickable::IGNORE,
-            ))
-            .with_children(|pill| {
-                pill.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(12.5),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.92, 0.96, 0.91)),
-                    TextLayout::justify(Justify::Center),
-                    Pickable::IGNORE,
-                    QuestInfoBannerText,
                 ));
             });
         });
@@ -1738,7 +1809,7 @@ fn handle_phone_ui_buttons(
                         ui.phone.unread_messages = 0;
                         ui.phone.dirty_screen = true;
                         ui.mission.status_hint =
-                            "Briefing serah terima pos diterima. Dekati Pintu Utama Pos Sektor IV lalu tekan [E]."
+                            "Briefing diterima! Ikuti jalan tanah di depan menuju Pos Sektor IV."
                                 .to_string();
                     }
                 } else if *ui.phase == GamePhase::Playing {
@@ -1847,10 +1918,54 @@ fn update_quest_info_banner(
     mission: Res<MissionState>,
     cycle: Option<Res<DayNightCycle>>,
     mut banner: ResMut<QuestInfoBanner>,
-    mut root_q: Query<&mut Visibility, (With<QuestInfoBannerRoot>, Without<HudClockBannerRoot>)>,
-    mut text_q: Query<&mut Text, (With<QuestInfoBannerText>, Without<HudClockBannerText>)>,
-    mut clock_root_q: Query<&mut Visibility, (With<HudClockBannerRoot>, Without<QuestInfoBannerRoot>)>,
-    mut clock_text_q: Query<&mut Text, (With<HudClockBannerText>, Without<QuestInfoBannerText>)>,
+    mut root_q: Query<
+        (&mut Visibility, &mut Node),
+        (
+            With<QuestInfoBannerRoot>,
+            Without<HudClockBannerRoot>,
+            Without<QuestInfoBannerSecondaryRoot>,
+        ),
+    >,
+    mut text_q: Query<
+        &mut Text,
+        (
+            With<QuestInfoBannerText>,
+            Without<HudClockBannerText>,
+            Without<QuestInfoBannerSecondaryText>,
+        ),
+    >,
+    mut sec_root_q: Query<
+        (&mut Visibility, &mut Node),
+        (
+            With<QuestInfoBannerSecondaryRoot>,
+            Without<QuestInfoBannerRoot>,
+            Without<HudClockBannerRoot>,
+        ),
+    >,
+    mut sec_text_q: Query<
+        &mut Text,
+        (
+            With<QuestInfoBannerSecondaryText>,
+            Without<QuestInfoBannerText>,
+            Without<HudClockBannerText>,
+        ),
+    >,
+    mut clock_root_q: Query<
+        &mut Visibility,
+        (
+            With<HudClockBannerRoot>,
+            Without<QuestInfoBannerRoot>,
+            Without<QuestInfoBannerSecondaryRoot>,
+        ),
+    >,
+    mut clock_text_q: Query<
+        &mut Text,
+        (
+            With<HudClockBannerText>,
+            Without<QuestInfoBannerText>,
+            Without<QuestInfoBannerSecondaryText>,
+        ),
+    >,
 ) {
     let show_clock = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
     if let Ok(mut c_vis) = clock_root_q.single_mut() {
@@ -1871,13 +1986,25 @@ fn update_quest_info_banner(
     }
 
     if phase.is_pregame() {
-        if let Ok(mut vis) = root_q.single_mut() {
+        if let Ok((mut vis, mut node)) = root_q.single_mut() {
             *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
+        if let Ok((mut vis, mut node)) = sec_root_q.single_mut() {
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
         }
         return;
     }
 
     if !mission.status_hint.is_empty() && mission.status_hint != banner.last_text {
+        if !banner.timer.is_finished() && !banner.last_text.is_empty() {
+            banner.secondary_text = banner.last_text.clone();
+            banner.secondary_timer = banner.timer.clone();
+            if let Ok(mut sec_txt) = sec_text_q.single_mut() {
+                sec_txt.0 = banner.secondary_text.clone();
+            }
+        }
         banner.last_text = mission.status_hint.clone();
         banner.timer.reset();
         if let Ok(mut txt) = text_q.single_mut() {
@@ -1887,9 +2014,10 @@ fn update_quest_info_banner(
 
     if !paused.0 {
         banner.timer.tick(time.delta());
+        banner.secondary_timer.tick(time.delta());
     }
 
-    if let Ok(mut vis) = root_q.single_mut() {
+    if let Ok((mut vis, mut node)) = root_q.single_mut() {
         let show = *phase == GamePhase::Playing
             && !paused.0
             && !phone.is_open
@@ -1900,6 +2028,21 @@ fn update_quest_info_banner(
         } else {
             Visibility::Hidden
         };
+        node.display = if show { Display::Flex } else { Display::None };
+    }
+
+    if let Ok((mut vis, mut node)) = sec_root_q.single_mut() {
+        let show_sec = *phase == GamePhase::Playing
+            && !paused.0
+            && !phone.is_open
+            && !banner.secondary_timer.is_finished()
+            && !banner.secondary_text.is_empty();
+        *vis = if show_sec {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        node.display = if show_sec { Display::Flex } else { Display::None };
     }
 }
 
@@ -3494,7 +3637,7 @@ struct HungerInvHudQueries<'w, 's> {
     prompt_root_q: Query<
         'w,
         's,
-        &'static mut Visibility,
+        (&'static mut Visibility, &'static mut Node),
         (
             With<HudTopPromptRoot>,
             Without<HudHotbarRoot>,
@@ -3600,12 +3743,14 @@ fn sync_hunger_and_inventory_hud(
     } else {
         None
     };
-    for mut vis in &mut q.prompt_root_q {
-        *vis = if prompt_lbl.is_some() {
-            Visibility::Inherited
+    for (mut vis, mut node) in &mut q.prompt_root_q {
+        if prompt_lbl.is_some() {
+            *vis = Visibility::Inherited;
+            node.display = Display::Flex;
         } else {
-            Visibility::Hidden
-        };
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
     }
     if let Some(lbl) = prompt_lbl {
         if let Ok(mut txt) = q.prompt_txt_q.single_mut() {

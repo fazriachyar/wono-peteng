@@ -170,7 +170,7 @@ impl Default for IntroJourney {
     fn default() -> Self {
         Self {
             elapsed: 0.0,
-            arrived: false,
+            arrived: true,
             briefing_complete: false,
             departure_elapsed: 0.0,
             departure_finished: false,

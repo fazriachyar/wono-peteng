@@ -581,6 +581,7 @@ fn spawn_world_ch1(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
     game_assets: Res<GameAssets>,
+    asset_server: Option<Res<AssetServer>>,
     existing_ch1: Query<(), With<crate::WorldCh1Entity>>,
 ) {
     if !existing_ch1.is_empty() {
@@ -851,6 +852,9 @@ fn spawn_world_ch1(
     ));
     spawn_front_path_details(&mut commands, &mut meshes, &mats);
     spawn_asphalt_highway(&mut commands, &mut meshes, &mut materials);
+    if let Some(ref server) = asset_server {
+        spawn_forest_horizon_ring(&mut commands, &mut meshes, &mut materials, server, 103.5, 210.0, 34.0, 14.5);
+    }
 
 
 
@@ -4099,6 +4103,45 @@ fn spawn_asphalt_highway(
             Mesh3d(stripe_mesh.clone()),
             MeshMaterial3d(stripe_mat.clone()),
             Transform::from_xyz(x, road_y + 0.075, road_z),
+            crate::WorldCh1Entity,
+        ));
+    }
+}
+
+pub(crate) fn spawn_forest_horizon_ring(
+    commands: &mut Commands,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    materials: &mut ResMut<Assets<StandardMaterial>>,
+    asset_server: &AssetServer,
+    radius: f32,
+    width: f32,
+    height: f32,
+    center_y: f32,
+) {
+    let horizon_tex: Handle<Image> = asset_server.load("textures/forest_horizon.png");
+    let mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.75, 0.80, 0.78),
+        base_color_texture: Some(horizon_tex),
+        alpha_mode: AlphaMode::Mask(0.45),
+        double_sided: true,
+        cull_mode: None,
+        perceptual_roughness: 0.96,
+        reflectance: 0.02,
+        ..default()
+    });
+    let plane_mesh = meshes.add(Rectangle::new(width, height));
+    let sides = [
+        (Vec3::new(0.0, center_y, -radius), Quat::IDENTITY),
+        (Vec3::new(0.0, center_y, radius), Quat::from_rotation_y(std::f32::consts::PI)),
+        (Vec3::new(-radius, center_y, 0.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        (Vec3::new(radius, center_y, 0.0), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+    ];
+    for (pos, rot) in sides {
+        commands.spawn((
+            Mesh3d(plane_mesh.clone()),
+            MeshMaterial3d(mat.clone()),
+            bevy::light::NotShadowCaster,
+            Transform::from_translation(pos).with_rotation(rot),
             crate::WorldCh1Entity,
         ));
     }

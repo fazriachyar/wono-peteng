@@ -101,6 +101,7 @@ fn spawn_world_ch2(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
     phase: Res<GamePhase>,
+    asset_server: Option<Res<AssetServer>>,
     mut ch2_mission: ResMut<Ch2MissionState>,
     existing_ch2: Query<(), With<WorldCh2Entity>>,
 ) {
@@ -125,6 +126,35 @@ fn spawn_world_ch2(
         Transform::from_xyz(-18.0, 32.0, -14.0).looking_at(Vec3::ZERO, Vec3::Y),
         WorldCh2Entity,
     ));
+
+    if let Some(ref server) = asset_server {
+        let horizon_tex: Handle<Image> = server.load("textures/forest_horizon.png");
+        let h_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.45, 0.52, 0.50),
+            base_color_texture: Some(horizon_tex),
+            alpha_mode: AlphaMode::Mask(0.45),
+            double_sided: true,
+            cull_mode: None,
+            perceptual_roughness: 0.96,
+            reflectance: 0.02,
+            ..default()
+        });
+        let h_mesh = meshes.add(Rectangle::new(136.0, 34.0));
+        for (pos, rot) in [
+            (Vec3::new(0.0, 15.0, -66.0), Quat::IDENTITY),
+            (Vec3::new(0.0, 15.0, 66.0), Quat::from_rotation_y(std::f32::consts::PI)),
+            (Vec3::new(-66.0, 15.0, 0.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+            (Vec3::new(66.0, 15.0, 0.0), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+        ] {
+            commands.spawn((
+                Mesh3d(h_mesh.clone()),
+                MeshMaterial3d(h_mat.clone()),
+                bevy::light::NotShadowCaster,
+                Transform::from_translation(pos).with_rotation(rot),
+                WorldCh2Entity,
+            ));
+        }
+    }
 
     // 2. Terrain lembah bertebing & mulut gua
     let terrain_mesh = meshes.add(build_ch2_terrain_mesh(95.0, 140));
