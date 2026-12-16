@@ -997,6 +997,45 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
 
 
 #[cfg(target_os = "android")]
+fn is_mali_android_gpu() -> bool {
+    unsafe extern "C" {
+        fn __system_property_get(
+            name: *const std::ffi::c_char,
+            value: *mut std::ffi::c_char,
+        ) -> std::ffi::c_int;
+    }
+
+    let read_prop = |prop: &[u8]| -> String {
+        let mut buf = [0_u8; 128];
+        let len = unsafe {
+            __system_property_get(
+                prop.as_ptr().cast::<std::ffi::c_char>(),
+                buf.as_mut_ptr().cast::<std::ffi::c_char>(),
+            )
+        };
+        if len > 0 {
+            let len = (len as usize).min(buf.len());
+            String::from_utf8_lossy(&buf[..len]).to_ascii_lowercase()
+        } else {
+            String::new()
+        }
+    };
+
+    let vulkan_hw = read_prop(b"ro.hardware.vulkan\0");
+    let egl_hw = read_prop(b"ro.hardware.egl\0");
+    let board = read_prop(b"ro.board.platform\0");
+
+    if vulkan_hw.contains("adreno") || egl_hw.contains("adreno") {
+        return false;
+    }
+    vulkan_hw.contains("mali")
+        || egl_hw.contains("mali")
+        || board.starts_with("mt")
+        || board.starts_with("exynos")
+        || std::path::Path::new("/dev/mali0").exists()
+}
+
+#[cfg(target_os = "android")]
 fn android_render_plugin() -> bevy::render::RenderPlugin {
     use bevy::render::settings::{Backends, WgpuSettings};
     bevy::render::RenderPlugin {
@@ -1032,7 +1071,7 @@ pub fn main() {
     let mut app = App::new();
     app.add_plugins(default_plugins);
     #[cfg(target_os = "android")]
-    {
+    if is_mali_android_gpu() {
         use bevy::render::batching::gpu_preprocessing::{
             GpuPreprocessingMode, GpuPreprocessingSupport,
         };
