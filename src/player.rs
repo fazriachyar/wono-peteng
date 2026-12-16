@@ -1200,14 +1200,7 @@ fn spawn_bima_player(
                         if let Some(phone_hand_scene) = game_assets.bima_hand_phone_scene.clone() {
                             arm.spawn((
                                 WorldAssetRoot(phone_hand_scene),
-                                Transform::from_xyz(-0.005, -0.018, -0.010)
-                                    .with_rotation(Quat::from_euler(
-                                        EulerRot::YXZ,
-                                        PI + 0.10,
-                                        -1.18,
-                                        0.04,
-                                    ))
-                                    .with_scale(Vec3::splat(0.30)),
+                                Transform::IDENTITY,
                             ));
                         } else {
                             arm.spawn((

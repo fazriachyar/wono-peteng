@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::VecDeque;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU, PI};
 
 pub const FRONT_PATH_START_Z: f32 = 8.0;
 pub const FRONT_PATH_END_Z: f32 = 75.0;
@@ -1464,9 +1464,9 @@ fn spawn_world_ch1(
     );
     if let Some(shelf_scene) = game_assets.archive_bookshelf_scene.clone() {
         for (pos, yaw, half_ext) in [
-            (Vec3::new(-5.16, floor_y, -1.75), 0.0_f32, Vec3::new(0.22, 1.02, 0.56)),
-            (Vec3::new(-5.16, floor_y, -3.65), 0.0_f32, Vec3::new(0.22, 1.02, 0.56)),
-            (Vec3::new(-3.45, floor_y, -5.16), -FRAC_PI_2, Vec3::new(0.56, 1.02, 0.22)),
+            (Vec3::new(-5.16, floor_y, -1.75), PI, Vec3::new(0.22, 1.02, 0.56)),
+            (Vec3::new(-5.16, floor_y, -3.65), PI, Vec3::new(0.22, 1.02, 0.56)),
+            (Vec3::new(-3.45, floor_y, -5.16), FRAC_PI_2, Vec3::new(0.56, 1.02, 0.22)),
         ] {
             commands
                 .spawn((
