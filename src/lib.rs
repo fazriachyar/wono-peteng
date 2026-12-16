@@ -91,9 +91,9 @@ impl SharedEnvironmentMap {
             .get_or_insert_with(|| {
                 EnvironmentMapLight::hemispherical_gradient(
                     images,
-                    Color::srgb(0.42, 0.54, 0.72),
-                    Color::srgb(0.24, 0.28, 0.32),
-                    Color::srgb(0.12, 0.14, 0.10),
+                    Color::srgb(0.44, 0.64, 0.92),
+                    Color::srgb(0.66, 0.74, 0.82),
+                    Color::srgb(0.13, 0.17, 0.10),
                 )
                 .with_intensity(240.0)
             })
@@ -1450,9 +1450,9 @@ fn spawn_main_menu_ui_and_camera(
             Some(cache) => cache.get_or_create(images),
             None => EnvironmentMapLight::hemispherical_gradient(
                 images,
-                Color::srgb(0.42, 0.54, 0.72),
-                Color::srgb(0.24, 0.28, 0.32),
-                Color::srgb(0.12, 0.14, 0.10),
+                Color::srgb(0.44, 0.64, 0.92),
+                Color::srgb(0.66, 0.74, 0.82),
+                Color::srgb(0.13, 0.17, 0.10),
             )
             .with_intensity(240.0),
         };
@@ -3168,9 +3168,9 @@ fn apply_graphics_settings(
                         Some(cache) => cache.get_or_create(imgs.as_mut()),
                         None => EnvironmentMapLight::hemispherical_gradient(
                             imgs.as_mut(),
-                            Color::srgb(0.42, 0.54, 0.72),
-                            Color::srgb(0.24, 0.28, 0.32),
-                            Color::srgb(0.12, 0.14, 0.10),
+                            Color::srgb(0.44, 0.64, 0.92),
+                            Color::srgb(0.66, 0.74, 0.82),
+                            Color::srgb(0.13, 0.17, 0.10),
                         )
                         .with_intensity(240.0),
                     };
@@ -3329,42 +3329,57 @@ fn animate_horror_atmosphere(
             amb.brightness = 280.0;
         }
     } else {
-        let sky_r = 0.010 + day * 0.410 + twilight * 0.18;
-        let sky_g = 0.014 + day * 0.606 + twilight * 0.08;
-        let sky_b = 0.024 + day * 0.836 + twilight * 0.04;
+        // Natural tropical highland sky: crisp pale azure at midday, warm peach-gold at dawn/dusk
+        let sky_r = 0.010 + day * 0.510 + twilight * 0.24;
+        let sky_g = 0.014 + day * 0.666 + twilight * 0.11;
+        let sky_b = 0.024 + day * 0.836 - twilight * 0.08;
         if let Some(ref mut cc) = clear_color {
-            cc.0 = Color::srgb(sky_r.min(1.0), sky_g.min(1.0), sky_b.min(1.0));
+            cc.0 = Color::srgb(sky_r.clamp(0.0, 1.0), sky_g.clamp(0.0, 1.0), sky_b.clamp(0.0, 1.0));
         }
         if let Some(ref mut amb) = ambient {
+            // Cool sky-blue shadow fill during daytime so shadows retain depth & contrast
+            // instead of being washed out by flat white ambient.
             amb.color = Color::srgb(
-                0.30 + day * 0.60 + twilight * 0.08,
-                0.36 + day * 0.56 + twilight * 0.02,
-                0.50 + day * 0.46 - twilight * 0.04,
+                (0.30 + day * 0.26 + twilight * 0.18).clamp(0.0, 1.0),
+                (0.36 + day * 0.34 + twilight * 0.06).clamp(0.0, 1.0),
+                (0.50 + day * 0.40 - twilight * 0.14).clamp(0.0, 1.0),
             );
             let night_amb = (settings.brightness.ambient_brightness() * 0.75).clamp(10.0, 24.0);
             let day_amb = if settings.quality == GraphicsQuality::Low {
-                1_250.0
+                420.0
             } else {
-                980.0
+                240.0
             };
             amb.brightness = night_amb + day * (day_amb - night_amb);
         }
     }
 
     for mut env in &mut env_map_q {
-        env.intensity = 45.0 + day * 420.0;
+        // Hemispherical sky-to-forest-floor IBL provides realistic directional fill in daylight
+        env.intensity = 45.0 + day * 480.0;
     }
 
     if let Ok(mut fog) = fog_q.single_mut() {
         if in_main_menu {
             fog.color = Color::srgb(0.20, 0.26, 0.34);
             fog.directional_light_color = Color::srgba(0.45, 0.52, 0.65, 0.30);
+            fog.directional_light_exponent = 10.0;
             fog.falloff = FogFalloff::Exponential {
                 density: 0.014 + (t * 0.28).sin() * 0.0004,
             };
         } else if inside_house {
-            fog.color = Color::srgb(0.012, 0.016, 0.024);
-            fog.directional_light_color = Color::srgba(0.06, 0.08, 0.12, 0.10);
+            fog.color = Color::srgb(
+                0.012 + day * 0.26,
+                0.016 + day * 0.31,
+                0.024 + day * 0.36,
+            );
+            fog.directional_light_color = Color::srgba(
+                0.06 + day * 0.36,
+                0.08 + day * 0.34,
+                0.12 + day * 0.28,
+                0.10 + day * 0.16,
+            );
+            fog.directional_light_exponent = 10.0;
             fog.falloff = FogFalloff::Linear {
                 start: 35.0,
                 end: 95.0,
@@ -3375,19 +3390,22 @@ fn animate_horror_atmosphere(
             } else {
                 settings.quality.fog_density() * 1.12 + (mission.horror_tension - 0.18).max(0.0) * 0.0025
             };
-            let day_density = 0.0022;
+            // Humid highland forest aerial perspective in daytime (gives depth & softens distant trees)
+            let day_density = 0.0052;
             let transitioned_density = day_density + (night_density - day_density) * night_progress;
             fog.color = Color::srgb(
-                (0.012 + day * 0.488 + twilight * 0.18).min(1.0),
-                (0.016 + day * 0.664 + twilight * 0.08).min(1.0),
-                (0.026 + day * 0.834 + twilight * 0.03).min(1.0),
+                (0.012 + day * 0.568 + twilight * 0.24).clamp(0.0, 1.0),
+                (0.016 + day * 0.674 + twilight * 0.11).clamp(0.0, 1.0),
+                (0.026 + day * 0.754 - twilight * 0.08).clamp(0.0, 1.0),
             );
+            // Warm sunlit Mie inscattering toward the sun in daylight
             fog.directional_light_color = Color::srgba(
-                0.10 + day * 0.45 + twilight * 0.25,
-                0.14 + day * 0.44 + twilight * 0.10,
-                0.22 + day * 0.48,
-                0.14 + day * 0.28,
+                (0.10 + day * 0.90).clamp(0.0, 1.0),
+                (0.14 + day * 0.76 - twilight * 0.12).clamp(0.0, 1.0),
+                (0.22 + day * 0.50 - twilight * 0.22).clamp(0.0, 1.0),
+                0.14 + day * 0.42,
             );
+            fog.directional_light_exponent = 10.0 + day * 4.0;
             fog.falloff = FogFalloff::Exponential {
                 density: transitioned_density + (t * 0.28).sin() * 0.0003,
             };
@@ -3400,13 +3418,14 @@ fn animate_horror_atmosphere(
             light.illuminance = 1_600.0;
             light.color = Color::srgb(0.76, 0.80, 0.88);
         } else if is_sun_up {
-            // Smooth sun illuminance & golden-hour warmth near horizon
-            let warmth = (1.0 - (sun_arc / 0.45).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            light.illuminance = 1_800.0 + sun_arc * 15_200.0;
+            // Physically-balanced tropical daylight curve: warm golden hour near horizon,
+            // crisp sunlit key at midday contrasting against cool hemispherical sky shadows.
+            let warmth = (1.0 - (sun_arc / 0.48).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            light.illuminance = 2_200.0 + sun_arc.powf(0.85) * 21_800.0;
             light.color = Color::srgb(
                 1.0,
-                0.96 - warmth * 0.30,
-                0.90 - warmth * 0.52,
+                0.96 - warmth * 0.28,
+                0.88 - warmth * 0.46,
             );
         } else {
             // Natural silver-blue moonlight without overexposing or inverting darks

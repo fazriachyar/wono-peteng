@@ -838,10 +838,15 @@ struct CachedPlayerMeshes {
     hand_right: Handle<Mesh>,
     hand_left: Handle<Mesh>,
     sleeve: Handle<Mesh>,
+    sleeve_cuff_tab: Handle<Mesh>,
     flashlight_body: Handle<Mesh>,
     flashlight_lens: Handle<Mesh>,
     torso_lower: Handle<Mesh>,
+    belt_band: Handle<Mesh>,
+    belt_buckle: Handle<Mesh>,
     leg_capsule: Handle<Mesh>,
+    cargo_pocket: Handle<Mesh>,
+    boot_cuff: Handle<Mesh>,
     shoe_box: Handle<Mesh>,
     wrist_watch: Handle<Mesh>,
     phone_chassis: Handle<Mesh>,
@@ -858,10 +863,15 @@ impl PlayerMeshCache {
                 hand_right: meshes.add(build_bima_hand_mesh(false)),
                 hand_left: meshes.add(build_bima_hand_mesh(true)),
                 sleeve: meshes.add(build_bima_sleeve_mesh()),
+                sleeve_cuff_tab: meshes.add(Cuboid::new(0.014, 0.008, 0.022)),
                 flashlight_body: meshes.add(build_flashlight_body_mesh()),
                 flashlight_lens: meshes.add(Cylinder::new(0.024, 0.004)),
                 torso_lower: meshes.add(Capsule3d::new(0.15, 0.28)),
+                belt_band: meshes.add(Cylinder::new(0.154, 0.048)),
+                belt_buckle: meshes.add(Cuboid::new(0.052, 0.044, 0.018)),
                 leg_capsule: meshes.add(Capsule3d::new(0.068, 0.62)),
+                cargo_pocket: meshes.add(Cuboid::new(0.022, 0.13, 0.095)),
+                boot_cuff: meshes.add(Cylinder::new(0.072, 0.11)),
                 shoe_box: meshes.add(Cuboid::new(0.10, 0.09, 0.24)),
                 wrist_watch: meshes.add(Cylinder::new(0.036, 0.018)),
                 phone_chassis: meshes.add(Cuboid::new(0.084, 0.010, 0.156)),
@@ -921,6 +931,19 @@ fn spawn_bima_player(
                         NotShadowCaster,
                         Transform::from_xyz(0.0, 0.04, 0.02).with_scale(Vec3::new(1.15, 1.0, 0.78)),
                     ));
+                    // Ikat pinggang dinas Polhut gelap dengan gesper logam di bagian atas torso_lower
+                    body.spawn((
+                        Mesh3d(pm.belt_band.clone()),
+                        MeshMaterial3d(mats.bima_boots.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, -0.08, 0.02).with_scale(Vec3::new(1.16, 1.0, 0.80)),
+                    ));
+                    body.spawn((
+                        Mesh3d(pm.belt_buckle.clone()),
+                        MeshMaterial3d(mats.brass_metal.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, -0.08, -0.104),
+                    ));
                     for side in [-0.105f32, 0.105f32] {
                         body.spawn((
                             Mesh3d(pm.leg_capsule.clone()),
@@ -928,9 +951,24 @@ fn spawn_bima_player(
                             NotShadowCaster,
                             Transform::from_xyz(side, -0.44, 0.0),
                         ));
+                        // Saku kargo PDL di sisi luar paha
+                        let pocket_x = side + side.signum() * 0.068;
+                        body.spawn((
+                            Mesh3d(pm.cargo_pocket.clone()),
+                            MeshMaterial3d(mats.bima_trousers.clone()),
+                            NotShadowCaster,
+                            Transform::from_xyz(pocket_x, -0.34, 0.0),
+                        ));
+                        // Kerah sepatu bot PDL kulit/karet gelap matte & bodi sepatu
+                        body.spawn((
+                            Mesh3d(pm.boot_cuff.clone()),
+                            MeshMaterial3d(mats.bima_boots.clone()),
+                            NotShadowCaster,
+                            Transform::from_xyz(side, -0.74, -0.005),
+                        ));
                         body.spawn((
                             Mesh3d(pm.shoe_box.clone()),
-                            MeshMaterial3d(mats.dark_iron.clone()),
+                            MeshMaterial3d(mats.bima_boots.clone()),
                             NotShadowCaster,
                             Transform::from_xyz(side, -0.82, -0.04),
                         ));
@@ -1045,7 +1083,15 @@ fn spawn_bima_player(
                                 0.14,
                                 0.0,
                             )),
-                        ));
+                        ))
+                        .with_children(|sleeve| {
+                            sleeve.spawn((
+                                Mesh3d(pm.sleeve_cuff_tab.clone()),
+                                MeshMaterial3d(mats.bima_boots.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.039, 0.0, 0.098),
+                            ));
+                        });
                         arm.spawn((
                             Mesh3d(pm.hand_right),
                             MeshMaterial3d(mats.bima_skin.clone()),
@@ -1099,7 +1145,15 @@ fn spawn_bima_player(
                             NotShadowCaster,
                             Transform::from_xyz(-0.02, -0.02, 0.04)
                                 .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.22, 0.16, 0.0)),
-                        ));
+                        ))
+                        .with_children(|sleeve| {
+                            sleeve.spawn((
+                                Mesh3d(pm.sleeve_cuff_tab),
+                                MeshMaterial3d(mats.bima_boots.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(-0.039, 0.0, 0.098),
+                            ));
+                        });
                         arm.spawn((
                             Mesh3d(pm.wrist_watch),
                             MeshMaterial3d(mats.dark_iron.clone()),

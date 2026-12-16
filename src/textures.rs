@@ -45,6 +45,7 @@ pub struct GameMaterials {
     pub bima_skin: Handle<StandardMaterial>,
     pub bima_uniform: Handle<StandardMaterial>,
     pub bima_trousers: Handle<StandardMaterial>,
+    pub bima_boots: Handle<StandardMaterial>,
     pub flashlight_body: Handle<StandardMaterial>,
     pub flashlight_lens_on: Handle<StandardMaterial>,
     pub flashlight_lens_off: Handle<StandardMaterial>,
@@ -106,13 +107,13 @@ impl FromWorld for GameMaterials {
             .and_then(|a| a.forest_horizon.clone());
 
         // Schedule heavy 512x512 textures first (LPT) across worker threads in one scope.
-        let job_order: [usize; 22] = [
+        let job_order: [usize; 23] = [
             0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets (capped to 256 albedo / 128 aux on Low)
-            2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, // 256x256 PBR sets
+            2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, 22, // 256x256 PBR sets (incl. Bima PDL boots)
             12, 13, 21, // grass alpha, grass fiber, pinnate fern frond
         ];
         let next_idx = AtomicUsize::new(0);
-        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(22));
+        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(23));
         let worker_count = std::thread::available_parallelism()
             .map_or(4, |c| c.get())
             .clamp(2, 8)
@@ -144,11 +145,12 @@ impl FromWorld for GameMaterials {
                             13 => GeneratedTex::Single(build_grass_fiber_rgba(quality)),
                             14 => build_rock_pbr(quality),
                             15 => build_skin_pbr(quality),
-                            16 => build_fabric_or_skin_pbr([70, 74, 54], 0.94, true, quality),
-                            17 => build_fabric_or_skin_pbr([34, 40, 32], 0.88, true, quality),
+                            16 => build_polhut_uniform_pbr(quality),
+                            17 => build_polhut_trousers_pbr(quality),
                             18 => build_metal_pbr([28, 30, 34], 0.36, 0.86, quality),
                             19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true, quality),
                             21 => GeneratedTex::Single(build_fern_frond_rgba(quality)),
+                            22 => build_pdl_boots_pbr(quality),
                             _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false, quality),
                         };
                         if let Ok(mut guard) = results.lock() {
@@ -160,7 +162,7 @@ impl FromWorld for GameMaterials {
         });
 
         let mut images = world.resource_mut::<Assets<Image>>();
-        let mut pbr_handles: [Option<(Handle<Image>, Handle<Image>, Handle<Image>)>; 21] =
+        let mut pbr_handles: [Option<(Handle<Image>, Handle<Image>, Handle<Image>)>; 23] =
             std::array::from_fn(|_| None);
         let mut grass_tex_opt: Option<Handle<Image>> = None;
         let mut grass_fiber_opt: Option<Handle<Image>> = None;
@@ -214,6 +216,7 @@ impl FromWorld for GameMaterials {
         let flashlight = take_pbr(18);
         let fabric = take_pbr(19);
         let paper = take_pbr(20);
+        let boots = take_pbr(22);
 
         let initial_phone_img = create_dynamic_rgba_image(
             256,
@@ -376,8 +379,8 @@ impl FromWorld for GameMaterials {
                 base_color_texture: Some(skin.0),
                 normal_map_texture: Some(skin.1),
                 metallic_roughness_texture: Some(skin.2),
-                perceptual_roughness: 0.68,
-                reflectance: 0.32,
+                perceptual_roughness: 1.0,
+                reflectance: 0.24,
                 metallic: 0.0,
                 ..default()
             }),
@@ -386,6 +389,7 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(uniform.1),
                 metallic_roughness_texture: Some(uniform.2),
                 perceptual_roughness: 1.0,
+                reflectance: 0.10,
                 metallic: 0.0,
                 ..default()
             }),
@@ -394,6 +398,16 @@ impl FromWorld for GameMaterials {
                 normal_map_texture: Some(trousers.1),
                 metallic_roughness_texture: Some(trousers.2),
                 perceptual_roughness: 1.0,
+                reflectance: 0.09,
+                metallic: 0.0,
+                ..default()
+            }),
+            bima_boots: materials.add(StandardMaterial {
+                base_color_texture: Some(boots.0),
+                normal_map_texture: Some(boots.1),
+                metallic_roughness_texture: Some(boots.2),
+                perceptual_roughness: 1.0,
+                reflectance: 0.14,
                 metallic: 0.0,
                 ..default()
             }),
@@ -1767,19 +1781,232 @@ fn build_fabric_or_skin_pbr(
     })
 }
 
+/// Natural Indonesian sawo matang skin PBR (fine pores, knuckle/palm creases, warm crevice shading).
 fn build_skin_pbr(quality: GraphicsQuality) -> GeneratedTex {
     let w = pbr_albedo_size(256, quality);
     let h = w;
-    generate_pbr_raw(w, h, 1.1, quality, |x, y, w, h| {
+    generate_pbr_raw(w, h, 1.65, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
-        let pore = fbm(u * 38.0, v * 38.0, 3, 991);
-        let tone = fbm(u * 5.0, v * 5.0, 2, 997);
-        let shade = 0.94 + tone * 0.08 + (pore - 0.5) * 0.04;
-        let r = to_u8(152.0 * shade);
-        let g = to_u8(116.0 * shade);
-        let b = to_u8(90.0 * shade);
-        ([r, g, b, 255], 0.5 + (pore - 0.5) * 0.14, 0.68, 0.0)
+
+        // Multi-scale dermal pores & organic pigmentation variation
+        let pore_fine = fbm(u * 58.0, v * 58.0, 3, 991);
+        let dermis = domain_warped_fbm(u * 16.0, v * 16.0, 3, 997, 0.65);
+        let tone_macro = fbm(u * 4.5, v * 4.5, 2, 1009);
+
+        // Knuckle & palmar transverse fold creases (subtle recessed skin lines)
+        let crease_warp = (dermis - 0.5) * 0.06;
+        let knuckle_a = (-(((v + crease_warp - 0.32) * 28.0).powi(2))).exp();
+        let knuckle_b = (-(((v + crease_warp - 0.64) * 26.0).powi(2))).exp();
+        let fine_lines = (((v * TAU * 18.0 + dermis * 4.5).sin() * 0.5 + 0.5).powf(4.0)) * 0.22;
+        let crease = ((knuckle_a + knuckle_b) * 0.55 + fine_lines * 0.45).clamp(0.0, 1.0);
+
+        // Subtle warm inter-finger & dorsal-hand tonal shift
+        let warmth = (0.35 + tone_macro * 0.45 + crease * 0.30).clamp(0.0, 1.0);
+        let shade = 0.90 + tone_macro * 0.12 + (dermis - 0.5) * 0.07 + (pore_fine - 0.5) * 0.045
+            - crease * 0.11;
+
+        // Sawo matang palette: warm medium brown with healthy subsurface ochre/reddish crease warmth
+        let r = to_u8((156.0 + warmth * 12.0) * shade);
+        let g = to_u8((108.0 + warmth * 4.0 - crease * 6.0) * shade);
+        let b = to_u8((75.0 - warmth * 4.0 - crease * 8.0) * shade);
+
+        let height = 0.52 + (pore_fine - 0.5) * 0.16 + (dermis - 0.5) * 0.10 - crease * 0.28;
+        // Natural matte-satin skin roughness (0.58-0.76) prevents plastic glare under flashlight/phone light
+        let rough = (0.62 + (1.0 - tone_macro) * 0.06 + crease * 0.10 + (pore_fine - 0.5) * 0.06)
+            .clamp(0.58, 0.78);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
+}
+
+/// Indonesian Polisi Hutan (Polhut) field uniform PBR: deep forest olive-drab ripstop/drill fabric,
+/// stitched cuffs & pocket seams, subtle drape folds, and light lower-hem forest dust.
+fn build_polhut_uniform_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
+    let h = w;
+    generate_pbr_raw(w, h, 2.8, quality, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+
+        // Diagonal cotton-drill twill + crosshatched ripstop reinforcement threads
+        let twill = (((u * 44.0 + v * 44.0) * TAU).sin() * 0.5 + 0.5) * 0.09;
+        let rip_u = ((u * 20.0).fract() - 0.5).abs();
+        let rip_v = ((v * 20.0).fract() - 0.5).abs();
+        let ripstop = if rip_u < 0.055 || rip_v < 0.055 { 0.12 } else { 0.0 };
+
+        let drape = domain_warped_fbm(u * 5.5, v * 5.5, 4, 1021, 0.85);
+        let micro = fbm(u * 30.0, v * 30.0, 3, 1033);
+
+        // Stitched cuff/hem borders near v edges + twin-needle vertical placket/seam
+        let cuff_band = if v < 0.10 || v > 0.90 { 1.0_f32 } else { 0.0 };
+        let cuff_seam = (-(((v - 0.10) * 95.0).powi(2))).exp()
+            + (-(((v - 0.90) * 95.0).powi(2))).exp();
+        let vertical_seam = (-(((u - 0.50) * 90.0).powi(2))).exp()
+            + (-(((u - 0.475) * 140.0).powi(2))).exp() * 0.6;
+
+        // Subtle chest/sleeve pocket flap outline
+        let in_pocket_u = u > 0.16 && u < 0.36;
+        let pocket_flap = if in_pocket_u {
+            (-(((v - 0.42) * 80.0).powi(2))).exp()
+                + (-(((v - 0.58) * 80.0).powi(2))).exp() * 0.7
+        } else {
+            0.0
+        };
+        let seam_groove = (cuff_seam + vertical_seam * 0.85 + pocket_flap).clamp(0.0, 1.0);
+
+        // Light forest dust / dry soil weathering along the lower shirt hem
+        let dust_noise = fbm(u * 10.0, v * 10.0, 3, 1049);
+        let dust_mask = (((v - 0.72) * 3.4) * (0.45 + dust_noise * 0.85)).clamp(0.0, 0.38);
+
+        let shade = (0.86 + drape * 0.20 + twill + ripstop * 0.45 + (micro - 0.5) * 0.08
+            - cuff_band * 0.06
+            - seam_groove * 0.16)
+            .clamp(0.55, 1.18);
+
+        // Deep Polhut forest olive-drab green blended gently with warm soil dust at bottom
+        let base_r = 62.0 * shade;
+        let base_g = 78.0 * shade;
+        let base_b = 48.0 * shade;
+
+        let r = to_u8(base_r * (1.0 - dust_mask) + (96.0 + dust_noise * 18.0) * dust_mask);
+        let g = to_u8(base_g * (1.0 - dust_mask) + (84.0 + dust_noise * 14.0) * dust_mask);
+        let b = to_u8(base_b * (1.0 - dust_mask) + (62.0 + dust_noise * 10.0) * dust_mask);
+
+        let height = 0.50 + twill * 0.55 + ripstop * 0.45 + (drape - 0.5) * 0.24
+            - seam_groove * 0.32
+            + cuff_band * 0.08;
+        let rough = (0.88 + ripstop * 0.04 + dust_mask * 0.08 + (micro - 0.5) * 0.04)
+            .clamp(0.84, 0.97);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
+}
+
+/// Indonesian Polhut PDL field trousers PBR: heavy dark forest-green drill fabric, side seams,
+/// thigh cargo pocket detailing, and light forest mud/soil weathering on the lower calf.
+fn build_polhut_trousers_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
+    let h = w;
+    generate_pbr_raw(w, h, 3.0, quality, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+
+        // Heavy twill drill weave + sturdy ripstop grid
+        let twill = (((u * 40.0 - v * 40.0) * TAU).sin() * 0.5 + 0.5) * 0.10;
+        let rip_u = ((u * 18.0).fract() - 0.5).abs();
+        let rip_v = ((v * 18.0).fract() - 0.5).abs();
+        let ripstop = if rip_u < 0.055 || rip_v < 0.055 { 0.13 } else { 0.0 };
+
+        let folds = domain_warped_fbm(u * 5.0, v * 6.5, 4, 1061, 0.90);
+        let micro = fbm(u * 28.0, v * 28.0, 3, 1069);
+
+        // Outer side seam running vertically at u ~ 0.25 and u ~ 0.75
+        let side_seam = (-(((u - 0.25) * 90.0).powi(2))).exp()
+            + (-(((u - 0.75) * 90.0).powi(2))).exp();
+
+        // Thigh cargo pocket border & top flap (v in 0.28..0.52)
+        let in_cargo_v = v > 0.28 && v < 0.52;
+        let in_cargo_u = (u > 0.16 && u < 0.34) || (u > 0.66 && u < 0.84);
+        let cargo_flap = if in_cargo_u {
+            (-(((v - 0.32) * 85.0).powi(2))).exp()
+                + (-(((v - 0.52) * 85.0).powi(2))).exp() * 0.75
+        } else {
+            0.0
+        };
+        let cargo_side = if in_cargo_v {
+            (-(((u - 0.16) * 95.0).powi(2))).exp()
+                + (-(((u - 0.34) * 95.0).powi(2))).exp()
+                + (-(((u - 0.66) * 95.0).powi(2))).exp()
+                + (-(((u - 0.84) * 95.0).powi(2))).exp()
+        } else {
+            0.0
+        };
+        let seam = (side_seam * 0.85 + cargo_flap + cargo_side * 0.75).clamp(0.0, 1.0);
+
+        // Thin damp forest mud/earth splatter along the lower calf (v > 0.72)
+        let mud_n = domain_warped_fbm(u * 12.0, v * 12.0, 3, 1087, 1.1);
+        let mud_mask = (((v - 0.70) * 3.6) * (mud_n - 0.22).max(0.0) * 1.45).clamp(0.0, 0.58);
+
+        let shade = (0.85 + folds * 0.22 + twill + ripstop * 0.40 + (micro - 0.5) * 0.08
+            - seam * 0.18)
+            .clamp(0.52, 1.18);
+
+        // Deep dark Polhut field trousers (dark forest olive-slate)
+        let base_r = 38.0 * shade;
+        let base_g = 48.0 * shade;
+        let base_b = 34.0 * shade;
+
+        let mud_r = 64.0 + mud_n * 22.0;
+        let mud_g = 52.0 + mud_n * 16.0;
+        let mud_b = 36.0 + mud_n * 10.0;
+
+        let r = to_u8(base_r * (1.0 - mud_mask) + mud_r * mud_mask);
+        let g = to_u8(base_g * (1.0 - mud_mask) + mud_g * mud_mask);
+        let b = to_u8(base_b * (1.0 - mud_mask) + mud_b * mud_mask);
+
+        let height = 0.50 + twill * 0.55 + ripstop * 0.45 + (folds - 0.5) * 0.24 - seam * 0.34
+            + mud_mask * 0.10;
+        let rough = (0.89 + ripstop * 0.04 - mud_mask * 0.10 + (micro - 0.5) * 0.04)
+            .clamp(0.76, 0.97);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
+}
+
+/// Matte dark leather & rubber PDL tactical boots PBR (creased leather grain, stitched welt, muddy lug sole).
+fn build_pdl_boots_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
+    let h = w;
+    generate_pbr_raw(w, h, 3.4, quality, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+
+        // Pebble-grained full-grain leather + flex creases across vamp/ankle
+        let (cell_f1, _) = worley_cellular(u * 38.0, v * 38.0, 1091);
+        let grain = (1.0 - (cell_f1 * 2.1).clamp(0.0, 1.0)) * 0.16;
+        let flex_crease = domain_warped_fbm(u * 7.0, v * 14.0, 3, 1097, 1.2);
+        let micro = fbm(u * 32.0, v * 32.0, 3, 1103);
+
+        // Stitched welt border separating leather upper (v < 0.72) from lugged rubber sole (v >= 0.72)
+        let welt_seam = (-(((v - 0.72) * 85.0).powi(2))).exp();
+        let is_sole = ((v - 0.72) * 35.0).clamp(0.0, 1.0);
+        let tread = (((u * 26.0).sin() * 0.5 + 0.5).powf(2.0)) * is_sole;
+
+        // Forest mud/soil encrusted along sole and lower leather edge
+        let mud_n = domain_warped_fbm(u * 11.0, v * 11.0, 3, 1109, 1.0);
+        let mud_height = ((v - 0.58) * 3.2).clamp(0.0, 1.0);
+        let mud_mask = (mud_height * (mud_n - 0.18).max(0.0) * 1.45).clamp(0.0, 0.65);
+
+        let leather_shade = 0.80 + flex_crease * 0.24 + grain * 0.50 + (micro - 0.5) * 0.08
+            - welt_seam * 0.25;
+        let sole_shade = 0.72 + tread * 0.22 + (micro - 0.5) * 0.10;
+
+        let upper_r = 34.0 * leather_shade;
+        let upper_g = 31.0 * leather_shade;
+        let upper_b = 28.0 * leather_shade;
+
+        let sole_r = 26.0 * sole_shade;
+        let sole_g = 26.0 * sole_shade;
+        let sole_b = 25.0 * sole_shade;
+
+        let base_r = upper_r * (1.0 - is_sole) + sole_r * is_sole;
+        let base_g = upper_g * (1.0 - is_sole) + sole_g * is_sole;
+        let base_b = upper_b * (1.0 - is_sole) + sole_b * is_sole;
+
+        let mud_r = 68.0 + mud_n * 24.0;
+        let mud_g = 54.0 + mud_n * 18.0;
+        let mud_b = 36.0 + mud_n * 12.0;
+
+        let r = to_u8(base_r * (1.0 - mud_mask) + mud_r * mud_mask);
+        let g = to_u8(base_g * (1.0 - mud_mask) + mud_g * mud_mask);
+        let b = to_u8(base_b * (1.0 - mud_mask) + mud_b * mud_mask);
+
+        let height = (0.48 + grain * 0.65 + (flex_crease - 0.5) * 0.28) * (1.0 - is_sole)
+            + (0.36 + tread * 0.45) * is_sole
+            - welt_seam * 0.35
+            + mud_mask * 0.14;
+        // High matte roughness: worn matte leather (~0.80) + matte rubber sole & dry mud (~0.93)
+        let rough = (0.80 + is_sole * 0.12 + mud_mask * 0.08 + (1.0 - flex_crease) * 0.05)
+            .clamp(0.76, 0.96);
+        ([r, g, b, 255], height, rough, 0.0)
     })
 }
 
