@@ -2120,6 +2120,8 @@ fn handle_main_menu_interactions(
                     MenuAction::OpenGraphics => *page = MenuPage::Graphics,
                     MenuAction::QuitGame => {
                         exit_writer.write(AppExit::Success);
+                        #[cfg(target_os = "android")]
+                        force_exit_android_app();
                     }
                     MenuAction::BackToMain => *page = MenuPage::Main,
                     MenuAction::CycleQuality => settings.quality = settings.quality.next(),
@@ -3085,6 +3087,24 @@ fn enable_android_immersive_fullscreen() {
     }
     let _ = env.exception_clear();
     std::mem::forget(activity);
+}
+
+#[cfg(target_os = "android")]
+fn force_exit_android_app() -> ! {
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let activity_ptr = ctx.context();
+    if !vm_ptr.is_null() && !activity_ptr.is_null() {
+        if let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) }) {
+            if let Ok(mut env) = vm.attach_current_thread() {
+                let activity = unsafe { jni::objects::JObject::from_raw(activity_ptr.cast()) };
+                let _ = env.call_method(&activity, "finishAndRemoveTask", "()V", &[]);
+                let _ = env.exception_clear();
+                std::mem::forget(activity);
+            }
+        }
+    }
+    std::process::exit(0);
 }
 
 #[cfg(target_os = "android")]
