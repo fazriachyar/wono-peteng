@@ -2228,7 +2228,11 @@ pub(crate) fn update_contextual_target(
     };
 
     if let Ok(tf) = queries.save_point.single() {
-        consider(tf.translation, "Save", 0.0);
+        let to_s = tf.translation - eye;
+        let d_s = to_s.length();
+        if d_s < 1.95 && to_s.normalize_or_zero().dot(forward) > 0.80 {
+            consider(tf.translation, "Save", 0.0);
+        }
     }
     if let Ok(tf) = queries.bed.single() {
         consider(tf.translation, "Tidur", 0.2);
@@ -2403,18 +2407,47 @@ fn handle_world_interactions(
         return;
     };
     let forward = Quat::from_rotation_y(player.yaw) * -Vec3::Z;
-    let eye = p_tf.translation + Vec3::Y * 1.4;
+    let look_dir = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * -Vec3::Z;
+    let eye = p_tf.translation + Vec3::Y * 1.48;
+
+    // Prioritaskan cek Jendela Kamar/Dapur agar tidak tertimpa tombol Save di nakas sampingnya
+    if let Ok(window_tf) = queries.kitchen_window.single() {
+        let to_window = window_tf.translation - eye;
+        if to_window.length() < 2.6 && to_window.normalize_or_zero().dot(look_dir) > 0.68 {
+            if !mission.kitchen_knocks_completed {
+                mission.status_hint =
+                    "Jendela menghadap hutan. Tunggu sampai tiga ketukan berhenti."
+                        .to_string();
+            } else if !mission.archive_investigation_complete() {
+                mission.status_hint =
+                    "Selesaikan pemeriksaan Buku Log, Kaset, dan Catatan Larangan terlebih dahulu."
+                        .to_string();
+            } else {
+                mission.kitchen_window_checked = true;
+                mission.kitchen_horror_finished = false;
+                mission.horror_tension = 1.0;
+                mission.status_hint =
+                    "Di balik kaca, sosok mengintip dari balik pohon hutan...".to_string();
+                horror_appearances.request(
+                    window_tf.translation,
+                    Some(Vec3::NEG_Z),
+                    HorrorTrigger::KitchenWindow,
+                );
+            }
+            return;
+        }
+    }
 
     if let Ok(save_tf) = queries.save_point.single() {
         let to_save = save_tf.translation - eye;
-        if to_save.length() < 2.4 && to_save.normalize_or_zero().dot(forward) > 0.35 {
+        if to_save.length() < 1.95 && to_save.normalize_or_zero().dot(look_dir) > 0.80 {
             mission.save_count = mission.save_count.saturating_add(1);
             let default_cycle = DayNightCycle::default();
             let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
             crate::save_game_state(&mission, active_cycle);
             play_sfx(&mut commands, &game_assets, "door_creak");
             mission.status_hint = format!(
-                "Progres permainan tersimpan (#{}) di Buku Catatan Pos Sektor IV.",
+                "Checkpoint tersimpan (#{}) di Buku Catatan Pos Sektor IV.",
                 mission.save_count
             );
             return;

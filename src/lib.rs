@@ -1116,6 +1116,436 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
     true
 }
 
+#[derive(Resource, Default, Debug, Clone)]
+pub struct CheckpointSpawnOverride {
+    pub pos: Option<Vec3>,
+}
+
+fn active_world_to_code(world: ActiveWorld) -> u8 {
+    match world {
+        ActiveWorld::Chapter1 => 1,
+        ActiveWorld::Chapter2 => 2,
+        ActiveWorld::World3DukuhSela => 3,
+        ActiveWorld::World4MenaraApi => 4,
+        ActiveWorld::World5PetilasanGua => 5,
+        ActiveWorld::World6PuncakSura => 6,
+    }
+}
+
+fn code_to_active_world(code: u8) -> ActiveWorld {
+    match code {
+        2 => ActiveWorld::Chapter2,
+        3 => ActiveWorld::World3DukuhSela,
+        4 => ActiveWorld::World4MenaraApi,
+        5 => ActiveWorld::World5PetilasanGua,
+        6 => ActiveWorld::World6PuncakSura,
+        _ => ActiveWorld::Chapter1,
+    }
+}
+
+/// Fungsi khusus penyimpanan checkpoint cerita penuh (Base Hub, World 1-6, logistik & posisi pemain).
+/// Tinggal dipanggil kapan saja setiap ada progres cerita baru.
+pub fn save_story_checkpoint(
+    mission: &MissionState,
+    cycle: &DayNightCycle,
+    active_world: ActiveWorld,
+    ch2: &Ch2MissionState,
+    ext: &ExtendedStoryState,
+    player_pos: Option<Vec3>,
+) -> bool {
+    let pos = player_pos.unwrap_or(Vec3::new(0.0, 0.25, 2.0));
+    let payload = format!(
+        concat!(
+            "day_number={}
+hour_of_day={:.4}
+save_count={}
+health={:.2}
+hunger={:.2}
+",
+            "generator_fuel_checked={}
+day_shift_reported={}
+day2_patok_rechecked={}
+",
+            "day2_supply_collected={}
+day2_darma_note_read={}
+day3_fuel_refilled={}
+",
+            "day3_lines_repaired={}
+day3_sos_received={}
+generator_running={}
+",
+            "house_lights_on={}
+radio_instructions_received={}
+logging_evidence_found={}
+",
+            "logging_evidence_reported={}
+boundary_0={}
+boundary_1={}
+boundary_2={}
+boundary_3={}
+",
+            "hut_0={}
+hut_1={}
+hut_2={}
+",
+            "inspected_logbook={}
+archive_tape_played={}
+warning_note_read={}
+",
+            "kitchen_window_checked={}
+returned_to_post={}
+back_door_locked={}
+",
+            "night_calls_answered={}
+active_world={}
+ckpt_x={:.3}
+ckpt_y={:.3}
+ckpt_z={:.3}
+",
+            "ch2_entered={}
+ch2_camp={}
+ch2_badge={}
+ch2_log={}
+ch2_escaped={}
+",
+            "ext_road_supply={}
+ext_crates={}
+ext_drop_day={}
+ext_machete={}
+ext_rep_bat={}
+",
+            "ext_bolt_rope={}
+ext_planks={}
+ext_lamp={}
+ext_seal_dec={}
+",
+            "ext_ch2_clears={}
+ext_ch2_markers={}
+ext_ch2_rep={}
+",
+            "ext_w3_houses={}
+ext_w3_lantern={}
+ext_w3_radio={}
+",
+            "ext_w4_bridge={}
+ext_w4_cables={}
+ext_w4_cal={}
+ext_w4_tape2={}
+",
+            "ext_w5_lamps={}
+ext_w5_frags={}
+ext_w5_insp={}
+ext_w5_rest={}
+",
+            "ext_w6_lanterns={}
+ext_w6_darma={}
+ext_w6_ending={}
+"
+        ),
+        cycle.day_number,
+        cycle.hour_of_day,
+        mission.save_count,
+        mission.health.max(35.0),
+        mission.hunger.max(35.0),
+        mission.generator_fuel_checked,
+        mission.day_shift_reported,
+        mission.day2_patok_rechecked,
+        mission.day2_supply_collected,
+        mission.day2_darma_note_read,
+        mission.day3_fuel_refilled,
+        mission.day3_lines_repaired,
+        mission.day3_sos_received,
+        mission.generator_running,
+        mission.house_lights_on,
+        mission.radio_instructions_received,
+        mission.logging_evidence_found,
+        mission.logging_evidence_reported,
+        mission.boundary_posts_inspected[0],
+        mission.boundary_posts_inspected[1],
+        mission.boundary_posts_inspected[2],
+        mission.boundary_posts_inspected[3],
+        mission.powered_huts[0],
+        mission.powered_huts[1],
+        mission.powered_huts[2],
+        mission.inspected_logbook,
+        mission.archive_tape_played,
+        mission.warning_note_read,
+        mission.kitchen_window_checked,
+        mission.returned_to_post,
+        mission.back_door_locked,
+        mission.night_calls_answered,
+        active_world_to_code(active_world),
+        pos.x,
+        pos.y,
+        pos.z,
+        ch2.entered,
+        ch2.camp_clue_found,
+        ch2.badge_clue_found,
+        ch2.log_book_found,
+        ch2.escaped_forest,
+        ext.road_supply_available,
+        ext.supply_crates_delivered,
+        ext.last_supply_drop_day,
+        ext.has_machete,
+        ext.has_repeater_battery,
+        ext.has_bolt_cutter_rope,
+        ext.has_bridge_planks,
+        ext.has_portable_lamp,
+        ext.archive_seal_order_decoded,
+        ext.ch2_path_clears,
+        ext.ch2_trail_markers_placed,
+        ext.ch2_repeater_powered,
+        ext.w3_houses_searched,
+        ext.w3_hall_lantern_lit,
+        ext.w3_radio_tuned_steps,
+        ext.w4_bridge_planks_fixed,
+        ext.w4_tower_cables_fixed,
+        ext.w4_antenna_calibrated_steps,
+        ext.w4_tape2_collected,
+        ext.w5_cave_lamps_placed,
+        ext.w5_fragments_found,
+        ext.w5_patok_inspected,
+        ext.w5_patok_restored,
+        ext.w6_lanterns_lit,
+        ext.w6_darma_found,
+        ext.w6_ending_reached.unwrap_or(0),
+    );
+    std::fs::write(save_file_path(), payload).is_ok()
+}
+
+/// Memuat checkpoint cerita penuh dari penyimpanan agar Game Over & Continue kembali tepat di progres terakhir.
+pub fn load_story_checkpoint(
+    mission: &mut MissionState,
+    cycle: &mut DayNightCycle,
+    active_world: &mut ActiveWorld,
+    ch2: &mut Ch2MissionState,
+    ext: &mut ExtendedStoryState,
+    spawn_override: &mut CheckpointSpawnOverride,
+) -> bool {
+    if !load_game_state(mission, cycle) {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(save_file_path()) else {
+        return false;
+    };
+    let mut cx: Option<f32> = None;
+    let mut cy: Option<f32> = None;
+    let mut cz: Option<f32> = None;
+    for line in content.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match k {
+            "inspected_logbook" => mission.inspected_logbook = v == "true",
+            "archive_tape_played" => mission.archive_tape_played = v == "true",
+            "warning_note_read" => mission.warning_note_read = v == "true",
+            "kitchen_window_checked" => mission.kitchen_window_checked = v == "true",
+            "returned_to_post" => mission.returned_to_post = v == "true",
+            "back_door_locked" => mission.back_door_locked = v == "true",
+            "night_calls_answered" => {
+                if let Ok(val) = v.parse::<u32>() {
+                    mission.night_calls_answered = val;
+                }
+            }
+            "active_world" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    *active_world = code_to_active_world(val);
+                }
+            }
+            "ckpt_x" => cx = v.parse::<f32>().ok(),
+            "ckpt_y" => cy = v.parse::<f32>().ok(),
+            "ckpt_z" => cz = v.parse::<f32>().ok(),
+            "ch2_entered" => ch2.entered = v == "true",
+            "ch2_camp" => ch2.camp_clue_found = v == "true",
+            "ch2_badge" => ch2.badge_clue_found = v == "true",
+            "ch2_log" => ch2.log_book_found = v == "true",
+            "ch2_escaped" => ch2.escaped_forest = v == "true",
+            "ext_road_supply" => ext.road_supply_available = v == "true",
+            "ext_crates" => {
+                if let Ok(val) = v.parse::<u32>() {
+                    ext.supply_crates_delivered = val;
+                }
+            }
+            "ext_drop_day" => {
+                if let Ok(val) = v.parse::<u32>() {
+                    ext.last_supply_drop_day = val.max(1);
+                }
+            }
+            "ext_machete" => ext.has_machete = v == "true",
+            "ext_rep_bat" => ext.has_repeater_battery = v == "true",
+            "ext_bolt_rope" => ext.has_bolt_cutter_rope = v == "true",
+            "ext_planks" => ext.has_bridge_planks = v == "true",
+            "ext_lamp" => ext.has_portable_lamp = v == "true",
+            "ext_seal_dec" => ext.archive_seal_order_decoded = v == "true",
+            "ext_ch2_clears" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.ch2_path_clears = val.min(3);
+                }
+            }
+            "ext_ch2_markers" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.ch2_trail_markers_placed = val.min(3);
+                }
+            }
+            "ext_ch2_rep" => ext.ch2_repeater_powered = v == "true",
+            "ext_w3_houses" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w3_houses_searched = val.min(4);
+                }
+            }
+            "ext_w3_lantern" => ext.w3_hall_lantern_lit = v == "true",
+            "ext_w3_radio" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w3_radio_tuned_steps = val.min(3);
+                }
+            }
+            "ext_w4_bridge" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w4_bridge_planks_fixed = val.min(3);
+                }
+            }
+            "ext_w4_cables" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w4_tower_cables_fixed = val.min(2);
+                }
+            }
+            "ext_w4_cal" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w4_antenna_calibrated_steps = val.min(3);
+                }
+            }
+            "ext_w4_tape2" => ext.w4_tape2_collected = v == "true",
+            "ext_w5_lamps" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w5_cave_lamps_placed = val.min(3);
+                }
+            }
+            "ext_w5_frags" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w5_fragments_found = val.min(3);
+                }
+            }
+            "ext_w5_insp" => ext.w5_patok_inspected = v == "true",
+            "ext_w5_rest" => ext.w5_patok_restored = v == "true",
+            "ext_w6_lanterns" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w6_lanterns_lit = val.min(3);
+                }
+            }
+            "ext_w6_darma" => ext.w6_darma_found = v == "true",
+            "ext_w6_ending" => {
+                if let Ok(val) = v.parse::<u8>() {
+                    ext.w6_ending_reached = if val > 0 { Some(val) } else { None };
+                }
+            }
+            _ => {}
+        }
+    }
+    if let (Some(x), Some(y), Some(z)) = (cx, cy, cz) {
+        spawn_override.pos = Some(Vec3::new(x, y, z));
+    }
+    mission.health = mission.health.max(80.0);
+    mission.hunger = mission.hunger.max(70.0);
+    mission.status_hint = format!(
+        "Checkpoint dimuat ({}, {}). Melanjutkan progres cerita terakhir.",
+        cycle.phase_banner(),
+        cycle.clock_label()
+    );
+    true
+}
+
+/// Sistem otomatis memanggil `save_story_checkpoint` setiap kali ada progres cerita baru di World 1-6.
+fn auto_save_story_checkpoint_system(
+    phase: Res<GamePhase>,
+    active_world: Res<ActiveWorld>,
+    mission: Res<MissionState>,
+    ch2: Res<Ch2MissionState>,
+    ext: Res<ExtendedStoryState>,
+    cycle: Option<Res<DayNightCycle>>,
+    player_q: Query<&Transform, With<player::PlayerRoot>>,
+    mut last_fingerprint: Local<Option<u64>>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    active_world_to_code(*active_world).hash(&mut h);
+    cycle.as_ref().map_or(1, |c| c.day_number).hash(&mut h);
+    mission.generator_running.hash(&mut h);
+    mission.house_lights_on.hash(&mut h);
+    mission.radio_instructions_received.hash(&mut h);
+    mission.logging_evidence_found.hash(&mut h);
+    mission.logging_evidence_reported.hash(&mut h);
+    mission.day_shift_reported.hash(&mut h);
+    mission.boundary_posts_inspected.hash(&mut h);
+    mission.powered_huts.hash(&mut h);
+    mission.inspected_logbook.hash(&mut h);
+    mission.archive_tape_played.hash(&mut h);
+    mission.warning_note_read.hash(&mut h);
+    mission.kitchen_window_checked.hash(&mut h);
+    mission.back_door_locked.hash(&mut h);
+    mission.day2_patok_rechecked.hash(&mut h);
+    mission.day2_supply_collected.hash(&mut h);
+    mission.day2_darma_note_read.hash(&mut h);
+    mission.day3_fuel_refilled.hash(&mut h);
+    mission.day3_lines_repaired.hash(&mut h);
+    mission.day3_sos_received.hash(&mut h);
+    ch2.camp_clue_found.hash(&mut h);
+    ch2.badge_clue_found.hash(&mut h);
+    ch2.log_book_found.hash(&mut h);
+    ch2.escaped_forest.hash(&mut h);
+    ext.supply_crates_delivered.hash(&mut h);
+    ext.ch2_path_clears.hash(&mut h);
+    ext.ch2_trail_markers_placed.hash(&mut h);
+    ext.ch2_repeater_powered.hash(&mut h);
+    ext.w3_houses_searched.hash(&mut h);
+    ext.w3_hall_lantern_lit.hash(&mut h);
+    ext.w3_radio_tuned_steps.hash(&mut h);
+    ext.w4_bridge_planks_fixed.hash(&mut h);
+    ext.w4_tower_cables_fixed.hash(&mut h);
+    ext.w4_antenna_calibrated_steps.hash(&mut h);
+    ext.w4_tape2_collected.hash(&mut h);
+    ext.w5_cave_lamps_placed.hash(&mut h);
+    ext.w5_fragments_found.hash(&mut h);
+    ext.w5_patok_inspected.hash(&mut h);
+    ext.archive_seal_order_decoded.hash(&mut h);
+    ext.w5_patok_restored.hash(&mut h);
+    ext.w6_lanterns_lit.hash(&mut h);
+    ext.w6_darma_found.hash(&mut h);
+    ext.w6_ending_reached.hash(&mut h);
+    let fp = h.finish();
+
+    if let Some(prev) = *last_fingerprint {
+        if prev != fp {
+            let default_cycle = DayNightCycle::default();
+            let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
+            let p_pos = player_q.single().ok().map(|t| t.translation);
+            save_story_checkpoint(&mission, active_cycle, *active_world, &ch2, &ext, p_pos);
+            *last_fingerprint = Some(fp);
+        }
+    } else {
+        *last_fingerprint = Some(fp);
+    }
+}
+
+fn apply_checkpoint_spawn_override(
+    phase: Res<GamePhase>,
+    mut override_res: ResMut<CheckpointSpawnOverride>,
+    mut player_q: Query<&mut Transform, With<player::PlayerRoot>>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+    let Some(pos) = override_res.pos else {
+        return;
+    };
+    if let Ok(mut tf) = player_q.single_mut() {
+        tf.translation = pos;
+        override_res.pos = None;
+    }
+}
+
 
 #[cfg(target_os = "android")]
 fn is_mali_android_gpu() -> bool {
@@ -1223,6 +1653,7 @@ pub fn main() {
         .init_resource::<Ch2MissionState>()
         .init_resource::<DocumentOverlayState>()
         .init_resource::<ExtendedStoryState>()
+        .init_resource::<CheckpointSpawnOverride>()
         .init_resource::<SharedEnvironmentMap>()
         .add_plugins((
             ProceduralTexturesPlugin,
@@ -1256,6 +1687,8 @@ pub fn main() {
                 sync_main_menu_panels,
                 sync_pause_overlay,
                 sync_game_over_overlay,
+                auto_save_story_checkpoint_system,
+                apply_checkpoint_spawn_override,
                 sync_graphics_labels,
                 update_day_night_cycle,
                 apply_graphics_settings,
@@ -2940,7 +3373,7 @@ fn setup_game_over_overlay(mut commands: Commands) {
                     TextColor(Color::srgba(0.88, 0.82, 0.80, 0.88)),
                 ));
                 for (label, action) in [
-                    ("Muat Save Terakhir", GameOverAction::LoadLastSave),
+                    ("Lanjutkan dari Checkpoint", GameOverAction::LoadLastSave),
                     ("Kembali ke Main Menu", GameOverAction::ReturnToMainMenu),
                 ] {
                     card.spawn((
@@ -2996,14 +3429,22 @@ fn sync_game_over_overlay(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct GameOverStateParams<'w> {
+    active_world: ResMut<'w, ActiveWorld>,
+    ch2_mission: ResMut<'w, Ch2MissionState>,
+    ext_story: ResMut<'w, ExtendedStoryState>,
+    mission: ResMut<'w, MissionState>,
+    cycle: ResMut<'w, DayNightCycle>,
+    spawn_override: ResMut<'w, CheckpointSpawnOverride>,
+    doc_overlay: ResMut<'w, DocumentOverlayState>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_game_over_interactions(
     mut commands: Commands,
     mut phase: ResMut<GamePhase>,
-    mut active_world: ResMut<ActiveWorld>,
-    mut ch2_mission: ResMut<Ch2MissionState>,
-    mut mission: ResMut<MissionState>,
-    mut cycle: ResMut<DayNightCycle>,
+    mut state: GameOverStateParams,
     mut page: ResMut<MenuPage>,
     settings: Res<GraphicsSettings>,
     mut images: Option<ResMut<Assets<Image>>>,
@@ -3053,19 +3494,29 @@ fn handle_game_over_interactions(
         match effective {
             Interaction::Pressed => match action {
                 GameOverAction::LoadLastSave => {
-                    *active_world = ActiveWorld::Chapter1;
-                    *ch2_mission = Ch2MissionState::default();
+                    state.doc_overlay.close();
                     for audio_entity in &transient_audio_q {
                         commands.entity(audio_entity).despawn();
                     }
-                    if load_game_state(&mut mission, &mut cycle) {
+                    if load_story_checkpoint(
+                        &mut state.mission,
+                        &mut state.cycle,
+                        &mut state.active_world,
+                        &mut state.ch2_mission,
+                        &mut state.ext_story,
+                        &mut state.spawn_override,
+                    ) {
                         for e in &player_root_q {
                             commands.entity(e).despawn();
                         }
                         *phase = GamePhase::Playing;
                     } else {
-                        *mission = MissionState::default();
-                        *cycle = DayNightCycle::default();
+                        *state.active_world = ActiveWorld::Chapter1;
+                        *state.ch2_mission = Ch2MissionState::default();
+                        *state.ext_story = ExtendedStoryState::default();
+                        *state.mission = MissionState::default();
+                        *state.cycle = DayNightCycle::default();
+                        state.spawn_override.pos = None;
                         for e in &player_root_q {
                             commands.entity(e).despawn();
                         }
@@ -3073,8 +3524,11 @@ fn handle_game_over_interactions(
                     }
                 }
                 GameOverAction::ReturnToMainMenu => {
-                    *active_world = ActiveWorld::Chapter1;
-                    *ch2_mission = Ch2MissionState::default();
+                    state.doc_overlay.close();
+                    *state.active_world = ActiveWorld::Chapter1;
+                    *state.ch2_mission = Ch2MissionState::default();
+                    *state.ext_story = ExtendedStoryState::default();
+                    state.spawn_override.pos = None;
                     for e in &player_root_q {
                         commands.entity(e).despawn();
                     }

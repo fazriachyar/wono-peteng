@@ -5093,11 +5093,14 @@ fn spawn_asphalt_highway(
         crate::WorldCh1Entity,
     ));
 
-    // Papan Peta & Arsip Ekspedisi Multi-World di Ruang Arsip Pos Sektor IV
+    // Papan Peta & Arsip Ekspedisi Multi-World menempel rata di dinding utara Ruang Arsip (tidak melayang di pintu)
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.35, 1.05, 0.12))),
+        Mesh3d(meshes.add(Cuboid::new(1.25, 0.96, 0.06))),
         MeshMaterial3d(mats.paper_logbook.clone()),
-        Transform::from_xyz(2.55, 1.52, -1.15),
+        NotShadowCaster,
+        Transform::from_xyz(-1.10, 1.52, -5.30),
+        Visibility::Inherited,
+        PropCullable::post_interior(-1.10, -5.30),
         BaseExpeditionBoardInteractable,
         crate::WorldCh1Entity,
     ));
