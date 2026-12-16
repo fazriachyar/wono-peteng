@@ -241,7 +241,8 @@ impl Plugin for WorldCh1Plugin {
                     keep_nearest_point_shadows.run_if(is_ch1_active),
                     sync_optional_model_visibility.run_if(is_ch1_active),
                     update_spatial_audio_volumes.run_if(is_ch1_active),
-                    resolve_failed_audio_players.run_if(is_ch1_active),
+                    resolve_failed_audio_players,
+                    update_dynamic_music_and_night_call,
                 ),
             )
             .add_systems(
@@ -699,11 +700,22 @@ fn spawn_world_ch1(
         &mut commands,
         &game_assets,
         "rain_ambience",
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.28)),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.24)),
         None,
     ) {
         commands
             .entity(menu_rain_entity)
+            .insert((MenuRainAudio, crate::WorldCh1Entity));
+    }
+    if let Some(menu_music_entity) = spawn_audio(
+        &mut commands,
+        &game_assets,
+        "music_main_menu",
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.36)),
+        None,
+    ) {
+        commands
+            .entity(menu_music_entity)
             .insert((MenuRainAudio, crate::WorldCh1Entity));
     }
 
@@ -2513,11 +2525,18 @@ fn update_horror_appearance(
         horror.trigger = Some(HorrorTrigger::CableWalkJumpscare);
         camera_focus.trigger(request.origin + Vec3::Y * 1.55, 0.75);
         camera_focus.trauma = 1.0;
-        spawn_audio(
+        let _ = spawn_audio(
             &mut commands,
             &assets,
             "jumpscare_stinger",
             PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.95)),
+            None,
+        );
+        let _ = spawn_audio(
+            &mut commands,
+            &assets,
+            "music_jumpscare",
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.82)),
             None,
         );
         return;
@@ -2548,11 +2567,18 @@ fn update_horror_appearance(
             mission.health = (mission.health - 8.0).max(0.0);
         }
         mission.status_hint = "Ada sesuatu mengintip dari balik pohon di depanmu!".to_string();
-        spawn_audio(
+        let _ = spawn_audio(
             &mut commands,
             &assets,
             "jumpscare_stinger",
             PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.85)),
+            None,
+        );
+        let _ = spawn_audio(
+            &mut commands,
+            &assets,
+            "music_jumpscare",
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.75)),
             None,
         );
     }
@@ -4449,6 +4475,169 @@ fn animate_hinged_doors(
 }
 
 
+
+
+#[derive(Component)]
+struct IntroFadeMusic {
+    elapsed: f32,
+    duration: f32,
+}
+
+#[derive(Component)]
+struct ForbiddenForestMusic;
+
+#[derive(Default)]
+struct DynamicStoryAudioState {
+    intro_started: bool,
+    night_call_cooldown: f32,
+    unlocked_door_warn_timer: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_dynamic_music_and_night_call(
+    mut commands: Commands,
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    phase: Res<GamePhase>,
+    active_world: Res<crate::ActiveWorld>,
+    game_assets: Res<GameAssets>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut mission: ResMut<MissionState>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
+    mut intro_music_q: Query<(Entity, &mut IntroFadeMusic, &mut AudioSink), Without<ForbiddenForestMusic>>,
+    ch2_music_q: Query<Entity, With<ForbiddenForestMusic>>,
+    mut state: Local<DynamicStoryAudioState>,
+) {
+    let dt = time.delta_secs();
+
+    if *phase == GamePhase::IntroSmsCutscene && !state.intro_started {
+        state.intro_started = true;
+        if let Some(ent) = spawn_audio(
+            &mut commands,
+            &game_assets,
+            "music_intro_fade",
+            PlaybackSettings::LOOP.with_volume(Volume::Linear(0.38)),
+            None,
+        ) {
+            commands.entity(ent).insert(IntroFadeMusic {
+                elapsed: 0.0,
+                duration: 28.0,
+            });
+        }
+    } else if phase.is_pregame() {
+        state.intro_started = false;
+        for (ent, _, _) in &intro_music_q {
+            commands.entity(ent).despawn();
+        }
+    }
+    for (ent, mut intro, mut sink) in &mut intro_music_q {
+        intro.elapsed += dt;
+        let t = (intro.elapsed / intro.duration).clamp(0.0, 1.0);
+        sink.set_volume(Volume::Linear(0.38 * (1.0 - t)));
+        if t >= 1.0 {
+            commands.entity(ent).despawn();
+        }
+    }
+
+    let in_ch2 = *phase == GamePhase::Playing && *active_world == crate::ActiveWorld::Chapter2;
+    if in_ch2 && ch2_music_q.is_empty() {
+        if let Some(ent) = spawn_audio(
+            &mut commands,
+            &game_assets,
+            "music_forbidden_forest",
+            PlaybackSettings::LOOP.with_volume(Volume::Linear(0.34)),
+            None,
+        ) {
+            commands.entity(ent).insert(ForbiddenForestMusic);
+        }
+    } else if !in_ch2 {
+        for ent in &ch2_music_q {
+            commands.entity(ent).despawn();
+        }
+    }
+
+    if *phase != GamePhase::Playing {
+        return;
+    }
+    let is_night = cycle.as_ref().map_or(!mission.is_daytime, |c| !c.is_daytime());
+    let p_pos = player_q.single().map_or(Vec3::ZERO, |t| t.translation);
+    let inside_house = *active_world == crate::ActiveWorld::Chapter1
+        && p_pos.x.abs() < 5.5
+        && p_pos.z.abs() < 5.5;
+
+    if mission.night_call_active {
+        mission.night_call_timer -= dt;
+        if keys.just_pressed(KeyCode::KeyV) {
+            mission.night_call_active = false;
+            mission.night_call_timer = 0.0;
+            mission.night_calls_answered = mission.night_calls_answered.saturating_add(1);
+            mission.horror_tension = (mission.horror_tension + 0.25).min(1.0);
+            let _ = spawn_audio(
+                &mut commands,
+                &game_assets,
+                "breath_heavy",
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.75)),
+                None,
+            );
+            let _ = spawn_audio(
+                &mut commands,
+                &game_assets,
+                "jumpscare_stinger",
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.55)),
+                None,
+            );
+            mission.status_hint =
+                "Kamu menyahuti suara itu... langkah berat dan napas dingin mendekat dari balik pepohonan!"
+                    .to_string();
+        } else if mission.night_call_timer <= 0.0 {
+            mission.night_call_active = false;
+            mission.status_hint =
+                "Kamu diam dan mengabaikan panggilan itu. Suara dari balik pohon perlahan lenyap."
+                    .to_string();
+        }
+    } else if is_night && !inside_house {
+        state.night_call_cooldown -= dt;
+        if state.night_call_cooldown <= 0.0 {
+            state.night_call_cooldown = 52.0;
+            mission.night_call_active = true;
+            mission.night_call_timer = 8.5;
+            let _ = spawn_audio(
+                &mut commands,
+                &game_assets,
+                "distant_night_bird",
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.50)),
+                None,
+            );
+            let _ = spawn_audio(
+                &mut commands,
+                &game_assets,
+                "branch_snap",
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.65)),
+                None,
+            );
+            mission.status_hint =
+                "Terdengar bisikan memanggil 'Bima...' dari balik pohon! Tekan [V] Sahuti — atau diam & abaikan."
+                    .to_string();
+        }
+    } else if state.night_call_cooldown < 18.0 {
+        state.night_call_cooldown = 24.0;
+    }
+
+    if *active_world == crate::ActiveWorld::Chapter1
+        && inside_house
+        && mission.is_after_midnight()
+        && !mission.back_door_locked
+    {
+        state.unlocked_door_warn_timer -= dt;
+        mission.horror_tension = (mission.horror_tension + dt * 0.012).min(0.95);
+        if state.unlocked_door_warn_timer <= 0.0 {
+            state.unlocked_door_warn_timer = 18.0;
+            mission.status_hint =
+                "Pintu Belakang belum dikunci lewat tengah malam! Dekati Pintu Belakang dan tekan [L] untuk mengunci."
+                    .to_string();
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

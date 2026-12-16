@@ -71,6 +71,7 @@ impl Plugin for PlayerPlugin {
                     tag_bima_glb_rig_parts,
                     animate_bima_body_and_hands,
                     handle_world_interactions,
+            handle_back_door_lock_toggle,
                 )
                     .chain()
                     .after(PlayerInputSet)
@@ -2308,6 +2309,43 @@ pub(crate) fn update_contextual_target(
     contextual.label = best.map(|(lbl, _)| lbl);
 }
 
+
+fn handle_back_door_lock_toggle(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    phase: Res<GamePhase>,
+    game_assets: Res<GameAssets>,
+    mut mission: ResMut<MissionState>,
+    cam_q: Query<&GlobalTransform, With<PlayerCamera>>,
+    mut doors: Query<(&mut HingedDoor, &Transform)>,
+) {
+    if *phase != GamePhase::Playing || !keys.just_pressed(KeyCode::KeyL) {
+        return;
+    }
+    let Ok(cam_tf) = cam_q.single() else {
+        return;
+    };
+    let eye = cam_tf.translation();
+    for (mut door, d_tf) in &mut doors {
+        if door.label != "Pintu Belakang" {
+            continue;
+        }
+        let door_center = d_tf.translation + Vec3::Y * 1.1;
+        if (door_center - eye).length() < 3.0 {
+            mission.back_door_locked = !mission.back_door_locked;
+            if mission.back_door_locked {
+                door.is_open = false;
+                mission.status_hint =
+                    "Pintu Belakang DIKUNCI rapat. Aman untuk bertahan di dalam pos.".to_string();
+            } else {
+                mission.status_hint = "Kunci Pintu Belakang dibuka.".to_string();
+            }
+            play_sfx(&mut commands, &game_assets, "door_creak");
+            return;
+        }
+    }
+}
+
 fn handle_world_interactions(
     mut commands: Commands,
     game_assets: Res<GameAssets>,
@@ -2316,6 +2354,7 @@ fn handle_world_interactions(
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
+    mut doc_overlay: ResMut<crate::DocumentOverlayState>,
     mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
     mut cycle: Option<ResMut<DayNightCycle>>,
@@ -2544,30 +2583,42 @@ fn handle_world_interactions(
                             .to_string();
                 } else if mission.inspected_logbook {
                     mission.status_hint =
-                        "Buku Log Pak Darmo: Pos Sektor 4 berdiri tepat di atas batas antara wilayah manusia dan kawasan larangan hutan."
+                        "Buku Log Pak Darma: Pos Sektor 4 berdiri tepat di atas batas antara wilayah manusia dan kawasan larangan hutan."
                             .to_string();
                 } else {
                     mission.inspected_logbook = true;
                     mission.horror_tension = (mission.horror_tension + 0.14).min(0.95);
                     mission.status_hint =
-                        "Buku Log Pak Darmo: Pos Sektor 4 berdiri tepat di atas \"batas\" antara wilayah manusia dan kawasan larangan hutan."
+                        "Buku Log Pak Darma: Pos Sektor 4 berdiri tepat di atas \"batas\" antara wilayah manusia dan kawasan larangan hutan."
                             .to_string();
+                    doc_overlay.open_document(
+                        "BUKU LOG PAK DARMA",
+                        "Ruang Arsip • Pos Sektor IV",
+                        "\"Catatan Pengawasan Sektor IV:\nPos ini dibangun tepat di atas garis batas antara wilayah manusia dan Hutan Larangan (Wono Peteng).\n\nTiga minggu terakhir, patok batas barat sering bergeser sendiri dan pembalak mulai masuk ke Patok 3. Bila listrik padam selepas tengah malam, kunci Pintu Belakang ([L]) dan jangan pernah membuka jendela.\"",
+                        false,
+                    );
                 }
             } else if tape.is_some() {
                 if !mission.returned_to_post || !mission.inspected_logbook {
                     mission.status_hint =
-                        "Baca Buku Log Pak Darmo terlebih dahulu setelah kembali ke Pos."
+                        "Baca Buku Log Pak Darma terlebih dahulu setelah kembali ke Pos."
                             .to_string();
                 } else if mission.archive_tape_played {
                     mission.status_hint =
-                        "Kaset memutar rekaman napas dan langkah tergesa Pak Darmo dari arah pintu belakang."
+                        "Kaset memutar rekaman napas dan langkah tergesa Pak Darma dari arah pintu belakang."
                             .to_string();
                 } else {
                     mission.archive_tape_played = true;
                     mission.horror_tension = (mission.horror_tension + 0.08).min(1.0);
                     mission.status_hint =
-                        "Kaset diputar: suara Pak Darmo berbisik, \"Ada yang berdiri di luar. Jangan buka pintu belakang.\""
+                        "Kaset diputar: suara Pak Darma berbisik, \"Ada yang berdiri di luar. Jangan buka pintu belakang.\""
                             .to_string();
+                    doc_overlay.open_document(
+                        "KASET REKAMAN PAK DARMA",
+                        "▶ MEMUTAR REKAMAN • TAPE-04 (00:17 WIB)",
+                        "[Suara statis pita kaset... napas tergesa...]\n\n\"...Bim—atau siapa pun yang menggantikan saya... kalau kamu dengar ini, jam 12 malam jangan pernah buka pintu belakang. Ada yang berdiri di luar, menirukan suara orang yang kita kenal...\"\n\n[Terdengar tiga ketukan pelan di kaca, lalu pita berhenti.]",
+                        true,
+                    );
                 }
             } else if note.is_some() {
                 if !mission.returned_to_post
@@ -2591,6 +2642,12 @@ fn handle_world_interactions(
                     mission.status_hint =
                         "Catatan: \"Jangan buka pintu belakang setelah pukul 12 malam, dan jangan pernah menjawab ketukan jendela.\""
                             .to_string();
+                    doc_overlay.open_document(
+                        "CATATAN LARANGAN POS SEKTOR IV",
+                        "Tertempel di Dinding Ruang Arsip",
+                        "ATURAN WAJIB SHIFT MALAM:\n1. Pastikan Pintu Belakang DIKUNCI ([L]) sebelum pukul 00:00 WIB.\n2. Jangan pernah menjawab suara yang memanggil namamu dari balik pohon.\n3. Jangan pernah membalas ketukan di jendela dapur setelah tengah malam.",
+                        false,
+                    );
                 } else {
                     mission.status_hint =
                         "Tunggu tiga ketukan dari jendela dapur, lalu periksa jendela itu."
@@ -2642,6 +2699,12 @@ fn handle_world_interactions(
 
     if let Some((idx, _)) = best_door {
         if let Some((mut door, _)) = queries.doors.iter_mut().nth(idx) {
+            if door.label == "Pintu Belakang" && mission.back_door_locked && !door.is_open {
+                play_sfx(&mut commands, &game_assets, "door_creak");
+                mission.status_hint =
+                    "Pintu Belakang terkunci. Tekan [L] untuk membuka kunci.".to_string();
+                return;
+            }
             door.is_open = !door.is_open;
             play_sfx(&mut commands, &game_assets, "door_creak");
             mission.status_hint = if door.is_open {

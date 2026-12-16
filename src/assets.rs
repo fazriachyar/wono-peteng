@@ -81,6 +81,7 @@ pub struct GameAssets {
     pub phone_icon_messages: Option<Handle<Image>>,
     pub phone_icon_notes: Option<Handle<Image>>,
     pub phone_icon_camera: Option<Handle<Image>>,
+    pub phone_icon_gallery: Option<Handle<Image>>,
     pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
@@ -108,6 +109,7 @@ impl GameAssets {
             phone_icon_messages: None,
             phone_icon_notes: None,
             phone_icon_camera: None,
+            phone_icon_gallery: None,
             grass_wind_shader: None,
             audio: HashMap::new(),
         }
@@ -129,6 +131,7 @@ impl GameAssets {
             self.phone_icon_messages.as_ref(),
             self.phone_icon_notes.as_ref(),
             self.phone_icon_camera.as_ref(),
+            self.phone_icon_gallery.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -248,6 +251,10 @@ impl FromWorld for GameAssets {
             ),
             ("wall_knock", "audio/wall_knock.ogg", "audio/wall_knock.wav"),
             ("door_creak", "audio/door_creak.ogg", "audio/door_creak.wav"),
+            ("music_main_menu", "audio/music_main_menu.ogg", "audio/music_main_menu.wav"),
+            ("music_intro_fade", "audio/music_intro_fade.ogg", "audio/music_intro_fade.wav"),
+            ("music_jumpscare", "audio/music_jumpscare.ogg", "audio/music_jumpscare.wav"),
+            ("music_forbidden_forest", "audio/music_forbidden_forest.ogg", "audio/music_forbidden_forest.wav"),
             (
                 "sms_ringtone",
                 "audio/sms_ringtone.ogg",
@@ -302,6 +309,7 @@ impl FromWorld for GameAssets {
         let phone_icon_messages = load_optional(asset_server, "textures/phone_icon_messages.png");
         let phone_icon_notes = load_optional(asset_server, "textures/phone_icon_notes.png");
         let phone_icon_camera = load_optional(asset_server, "textures/phone_icon_camera.png");
+        let phone_icon_gallery = load_optional(asset_server, "textures/phone_icon_gallery.png");
         let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
@@ -344,6 +352,7 @@ impl FromWorld for GameAssets {
             phone_icon_messages,
             phone_icon_notes,
             phone_icon_camera,
+            phone_icon_gallery,
             grass_wind_shader,
             audio,
         }

@@ -68,6 +68,7 @@ impl Plugin for PhonePlugin {
                 (
                     sync_hud_overlay.after(render_3d_phone_screen_texture),
                     sync_android_phone_ui.after(sync_hud_overlay),
+                    sync_document_overlay.after(sync_android_phone_ui),
                     sync_hunger_and_inventory_hud.after(sync_android_phone_ui),
                 ),
             )
@@ -90,6 +91,7 @@ pub enum PhoneTab {
     Home,
     Sms,
     Objective,
+    Gallery,
     Camera,
 }
 
@@ -461,15 +463,32 @@ struct PhoneSmsBadgeText;
 #[derive(Component, Clone, Copy)]
 struct SignalBarSegment(u8);
 
+#[derive(Component)]
+struct DocumentOverlayRoot;
+
+#[derive(Component)]
+struct DocumentOverlayCard;
+
+#[derive(Component)]
+struct DocumentOverlayTitleText;
+
+#[derive(Component)]
+struct DocumentOverlaySubText;
+
+#[derive(Component)]
+struct DocumentOverlayBodyText;
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum PhoneUiAction {
     OpenPhone,
     OpenHome,
     OpenSms,
     OpenObjective,
+    OpenGallery,
     OpenCamera,
     ClosePhone,
     ClosePhoneBackdrop,
+    CloseDocumentOverlay,
     ContextAction,
     SnapPhoto,
     ScrollUp,
@@ -525,9 +544,9 @@ fn spawn_android_app_icon(
             Button,
             Interaction::None,
             Node {
-                width: Val::Px(82.0),
-                min_width: Val::Px(64.0),
-                min_height: Val::Px(88.0),
+                width: Val::Px(68.0),
+                min_width: Val::Px(56.0),
+                min_height: Val::Px(80.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::FlexStart,
@@ -543,9 +562,9 @@ fn spawn_android_app_icon(
         .with_children(|tile| {
             let mut icon_box = tile.spawn((
                 Node {
-                    width: Val::Px(58.0),
-                    height: Val::Px(58.0),
-                    border_radius: BorderRadius::all(Val::Px(15.0)),
+                    width: Val::Px(50.0),
+                    height: Val::Px(50.0),
+                    border_radius: BorderRadius::all(Val::Px(13.0)),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
                     border: UiRect::all(Val::Px(1.0)),
@@ -1613,6 +1632,14 @@ fn setup_phone_hud(
                                             );
                                             spawn_android_app_icon(
                                                 dock,
+                                                "Galeri",
+                                                assets.phone_icon_gallery.clone(),
+                                                Color::srgb(0.32, 0.22, 0.62),
+                                                PhoneUiAction::OpenGallery,
+                                                false,
+                                            );
+                                            spawn_android_app_icon(
+                                                dock,
                                                 "Kamera",
                                                 assets.phone_icon_camera.clone(),
                                                 Color::srgb(0.24, 0.34, 0.46),
@@ -1900,6 +1927,113 @@ fn setup_phone_hud(
                             });
                     });
                 });
+        });
+
+    // --- OVERLAY BACA DOKUMEN & PEMUTAR KASET DIEGETIC ---
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.02, 0.68)),
+            Visibility::Hidden,
+            Pickable::IGNORE,
+            DocumentOverlayRoot,
+        ))
+        .with_children(|ov| {
+            ov.spawn((
+                Node {
+                    width: Val::Px(460.0),
+                    max_width: Val::Percent(92.0),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    border_radius: BorderRadius::all(Val::Px(14.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.11, 0.09, 0.07, 0.97)),
+                BorderColor::all(Color::srgba(0.66, 0.56, 0.40, 0.85)),
+                Pickable::default(),
+                DocumentOverlayCard,
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    Text::new("DOKUMEN ARSIP"),
+                    TextFont {
+                        font_size: FontSize::Px(17.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.96, 0.89, 0.74)),
+                    Pickable::IGNORE,
+                    DocumentOverlayTitleText,
+                ));
+                card.spawn((
+                    Text::new("Pos Sektor IV"),
+                    TextFont {
+                        font_size: FontSize::Px(12.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.76, 0.72, 0.60)),
+                    Pickable::IGNORE,
+                    DocumentOverlaySubText,
+                ));
+                card.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(1.5),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.62, 0.52, 0.36, 0.45)),
+                    Pickable::IGNORE,
+                ));
+                card.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.93, 0.90, 0.84)),
+                    Pickable::IGNORE,
+                    DocumentOverlayBodyText,
+                ));
+                card.spawn((
+                    Button,
+                    Interaction::None,
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(40.0),
+                        margin: UiRect::top(Val::Px(6.0)),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.22, 0.17, 0.12, 0.95)),
+                    BorderColor::all(Color::srgba(0.72, 0.60, 0.42, 0.80)),
+                    Pickable::default(),
+                    PhoneUiAction::CloseDocumentOverlay,
+                ))
+                .with_children(|btn| {
+                    btn.spawn((
+                        Text::new("Tutup Dokumen [Esc]"),
+                        TextFont {
+                            font_size: FontSize::Px(13.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.96, 0.92, 0.84)),
+                        Pickable::IGNORE,
+                    ));
+                });
+            });
         });
 
     commands
@@ -2234,6 +2368,7 @@ struct PhoneUiSystemParams<'w, 's> {
 fn handle_phone_ui_buttons(
     mut commands: Commands,
     mut ui: PhoneUiSystemParams,
+    mut doc_overlay: ResMut<crate::DocumentOverlayState>,
     phone_body_q: Query<
         (&UiGlobalTransform, &ComputedNode, &InheritedVisibility),
         (With<PhoneBodyFrame>, Without<PhoneUiAction>),
@@ -2326,6 +2461,17 @@ fn handle_phone_ui_buttons(
                 ui.phone.dirty_screen = true;
                 *toggle_cooldown = 0.22;
                 ui.controls.phone_just_pressed = false;
+            }
+            PhoneUiAction::OpenGallery => {
+                ui.phone.is_open = true;
+                ui.phone.active_tab = PhoneTab::Gallery;
+                ui.phone.dirty_screen = true;
+                *toggle_cooldown = 0.22;
+                ui.controls.phone_just_pressed = false;
+            }
+            PhoneUiAction::CloseDocumentOverlay => {
+                doc_overlay.close();
+                *toggle_cooldown = 0.18;
             }
             PhoneUiAction::OpenCamera => {
                 if *ui.phase == GamePhase::Playing {
@@ -3202,6 +3348,7 @@ fn render_3d_phone_screen_texture(
                     PhoneTab::Home => (12, 24, 30),
                     PhoneTab::Sms => (10, 22, 16),
                     PhoneTab::Objective => (14, 24, 20),
+                    PhoneTab::Gallery => (16, 14, 28),
                     PhoneTab::Camera => (6, 12, 10),
                 }
             };
@@ -3260,6 +3407,16 @@ fn render_3d_phone_screen_texture(
             if mission.report_sent && phone.pending_sms.is_none() {
                 fill_rect(data, w, h, 44, 386, 196, 48, [34, 92, 58]);
                 fill_rect(data, w, h, 56, 402, 165, 7, [200, 255, 210]);
+            }
+        }
+        PhoneTab::Gallery => {
+            fill_rect(data, w, h, 18, 52, 220, 26, [52, 38, 92]);
+            for i in 0..3 {
+                let y0 = 92 + i * 74;
+                fill_rect(data, w, h, 20, y0, 216, 62, [30, 26, 50]);
+                fill_rect(data, w, h, 28, y0 + 10, 56, 42, [70, 95, 118]);
+                fill_rect(data, w, h, 96, y0 + 16, 126, 8, [195, 188, 235]);
+                fill_rect(data, w, h, 96, y0 + 34, 96, 6, [145, 140, 185]);
             }
         }
         PhoneTab::Objective => {
@@ -4438,6 +4595,24 @@ fn sync_hud_overlay(
                                 mission.day3_lines_repaired,
                             );
                         }
+                        PhoneTab::Gallery => {
+                            let _ = write!(
+                                body_txt.0,
+                                "GALERI FOTO BUKTI & ARSIP POLHUT\n----------------------------------------\n[FOTO BUKTI LAPANGAN]\n• Foto Genset Pos: {}\n• Foto Pembalakan Patok 3: {}\n• Foto Anomali Malam: {}\n\n[ARSIP & DOKUMEN TERKUMPUL]\n• Buku Log Pos Sektor IV: {}\n• Transkrip Kaset Pak Darma: {}\n• Catatan Larangan 00:00 WIB: {}\n• Catatan Pembalak (Hutan Larangan): {}\n• Lencana & Senter Pak Darma: {}\n• Buku Log Gua Hutan Larangan: {}\n\n[CATATAN KEAMANAN SHIFT]\n• Pintu Belakang: {}\n• Suara Malam Disahuti: {} kali{}",
+                                if mission.generator_photographed { "TERSIMPAN (Dilaporkan)" } else { "Belum difoto" },
+                                if mission.logging_evidence_found { "TERSIMPAN (Patok 3)" } else { "Belum difoto" },
+                                if mission.night_anomaly_photographed { "TERSIMPAN (Sosok Hutan)" } else { "Belum tertangkap" },
+                                if mission.inspected_logbook { "Dibaca — Pos berdiri di atas batas Wono Peteng" } else { "Belum diperiksa" },
+                                if mission.archive_tape_played { "Diputar — 'Jangan buka pintu belakang'" } else { "Belum diputar" },
+                                if mission.warning_note_read { "Dibaca — Kunci pintu [L] & abaikan ketukan" } else { "Belum dibaca" },
+                                if camp_clue_found { "Ditemukan — Pembalak melihat petugas menuju gua" } else { "Belum ditemukan" },
+                                if badge_clue_found { "Ditemukan — Register DARMA-04 (Jalur Tebing)" } else { "Belum ditemukan" },
+                                if log_book_found { "Ditemukan — Patok 3 adalah penanda batas lama" } else { "Belum ditemukan" },
+                                if mission.back_door_locked { "TERKUNCI RAPAT" } else { "Belum dikunci (tekan [L] dekat pintu)" },
+                                mission.night_calls_answered,
+                                if mission.night_calls_answered > 0 { " (Waspada: Pantangan terlanggar!)" } else { " (Patuh pantangan)" },
+                            );
+                        }
                         PhoneTab::Home | PhoneTab::Camera => {}
                     }
                 }
@@ -4622,15 +4797,42 @@ struct AndroidPhoneUiCache {
     last_battery: Option<u8>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_android_phone_ui(
     phase: Res<GamePhase>,
+    active_world: Res<ActiveWorld>,
     intro_journey: Res<IntroJourney>,
-    phone: Res<PhoneState>,
+    mut phone: ResMut<PhoneState>,
     mission: Res<MissionState>,
+    ch2_mission: Res<Ch2MissionState>,
     cycle: Option<Res<DayNightCycle>>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
     mut q: AndroidPhoneUiQueries,
     mut cache: Local<AndroidPhoneUiCache>,
 ) {
+    // Radar Sinyal SOS Real-Time (Hari 3 menuju Gerbang Hutan Larangan & Chapter 2 menuju Gua Pak Darma)
+    let sos_distance_m: Option<f32> = if *active_world == ActiveWorld::Chapter2 {
+        Some(ch2_mission.signal_distance_m)
+    } else if mission.day3_sos_received {
+        let p = player_q.single().map_or(Vec3::ZERO, |t| t.translation);
+        Some(Vec2::new(p.x, p.z).distance(Vec2::new(0.0, -36.0)))
+    } else {
+        None
+    };
+    if let Some(dist) = sos_distance_m {
+        let radar_bars: u8 = if dist <= 16.0 {
+            4
+        } else if dist <= 34.0 {
+            3
+        } else if dist <= 56.0 {
+            2
+        } else {
+            1
+        };
+        if phone.signal_bars != radar_bars {
+            phone.signal_bars = radar_bars;
+        }
+    }
     if cache.last_signal != Some(phone.signal_bars) {
         cache.last_signal = Some(phone.signal_bars);
         for (seg, mut bg) in &mut q.signal_bars_q {
@@ -4741,7 +4943,9 @@ fn sync_android_phone_ui(
         }
     }
     if let Ok(mut t) = q.summary_text_q.single_mut() {
-        let desired = if phone.unread_messages > 0 {
+        let desired = if let Some(dist) = sos_distance_m {
+            format!("Radar SOS Pak Darma: {}/4 ({:.0} m)", phone.signal_bars, dist)
+        } else if phone.unread_messages > 0 {
             format!("{} pesan baru dari Pak Hendra", phone.unread_messages)
         } else if phone.typing_active {
             "Pak Hendra sedang mengetik...".to_owned()
@@ -4761,6 +4965,7 @@ fn sync_android_phone_ui(
         } else {
             match phone.active_tab {
                 PhoneTab::Objective => "Catatan Tugas • Polhut",
+                PhoneTab::Gallery => "Galeri & Arsip • Polhut",
                 _ => "Pesan • Pak Hendra",
             }
         };
@@ -4768,6 +4973,76 @@ fn sync_android_phone_ui(
             t.0.clear();
             t.0.push_str(desired);
         }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn sync_document_overlay(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut doc: ResMut<crate::DocumentOverlayState>,
+    mut root_q: Query<&mut Visibility, With<DocumentOverlayRoot>>,
+    mut card_q: Query<(&mut BackgroundColor, &mut BorderColor), With<DocumentOverlayCard>>,
+    mut title_q: Query<
+        &mut Text,
+        (
+            With<DocumentOverlayTitleText>,
+            Without<DocumentOverlaySubText>,
+            Without<DocumentOverlayBodyText>,
+        ),
+    >,
+    mut sub_q: Query<
+        &mut Text,
+        (
+            With<DocumentOverlaySubText>,
+            Without<DocumentOverlayTitleText>,
+            Without<DocumentOverlayBodyText>,
+        ),
+    >,
+    mut body_q: Query<
+        &mut Text,
+        (
+            With<DocumentOverlayBodyText>,
+            Without<DocumentOverlayTitleText>,
+            Without<DocumentOverlaySubText>,
+        ),
+    >,
+) {
+    if doc.is_open && keys.just_pressed(KeyCode::Escape) {
+        doc.close();
+    }
+    if let Ok(mut vis) = root_q.single_mut() {
+        let want = if doc.is_open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+    if !doc.is_open || !doc.is_changed() {
+        return;
+    }
+    if let Ok((mut bg, mut border)) = card_q.single_mut() {
+        if doc.is_cassette {
+            bg.0 = Color::srgba(0.07, 0.09, 0.11, 0.97);
+            *border = BorderColor::all(Color::srgba(0.42, 0.72, 0.58, 0.88));
+        } else {
+            bg.0 = Color::srgba(0.11, 0.09, 0.07, 0.97);
+            *border = BorderColor::all(Color::srgba(0.66, 0.56, 0.40, 0.85));
+        }
+    }
+    if let Ok(mut t) = title_q.single_mut() {
+        t.0.clear();
+        t.0.push_str(&doc.title);
+    }
+    if let Ok(mut t) = sub_q.single_mut() {
+        t.0.clear();
+        t.0.push_str(&doc.subtitle);
+    }
+    if let Ok(mut t) = body_q.single_mut() {
+        t.0.clear();
+        t.0.push_str(&doc.body);
     }
 }
 

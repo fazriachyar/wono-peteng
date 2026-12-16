@@ -600,6 +600,35 @@ pub struct MissionState {
     pub save_count: u32,
     pub status_hint: String,
     pub horror_tension: f32,
+    pub back_door_locked: bool,
+    pub night_calls_answered: u32,
+    pub night_call_active: bool,
+    pub night_call_timer: f32,
+}
+
+#[derive(Resource, Default, Clone, Debug)]
+pub struct DocumentOverlayState {
+    pub is_open: bool,
+    pub is_cassette: bool,
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+}
+
+impl DocumentOverlayState {
+    pub fn open_document(&mut self, title: &str, subtitle: &str, body: &str, is_cassette: bool) {
+        self.is_open = true;
+        self.is_cassette = is_cassette;
+        self.title.clear();
+        self.title.push_str(title);
+        self.subtitle.clear();
+        self.subtitle.push_str(subtitle);
+        self.body.clear();
+        self.body.push_str(body);
+    }
+    pub fn close(&mut self) {
+        self.is_open = false;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -801,6 +830,10 @@ impl Default for MissionState {
             save_count: 0,
             status_hint: "Berjalan menuju teras Pos Pengawasan Sektor 4...".to_string(),
             horror_tension: 0.18,
+            back_door_locked: false,
+            night_calls_answered: 0,
+            night_call_active: false,
+            night_call_timer: 0.0,
         }
     }
 }
@@ -1100,6 +1133,7 @@ pub fn main() {
         .init_resource::<PendingGameStart>()
         .init_resource::<ActiveWorld>()
         .init_resource::<Ch2MissionState>()
+        .init_resource::<DocumentOverlayState>()
         .init_resource::<SharedEnvironmentMap>()
         .add_plugins((
             ProceduralTexturesPlugin,

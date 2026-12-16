@@ -552,6 +552,7 @@ fn update_ch2_contextual_and_interactions(
     mut mission: ResMut<MissionState>,
     mut ch2_mission: ResMut<Ch2MissionState>,
     mut contextual: ResMut<ContextualTarget>,
+    mut doc_overlay: ResMut<crate::DocumentOverlayState>,
     mut q: Ch2InteractionQueries,
 ) {
     if *phase != GamePhase::Playing {
@@ -664,14 +665,36 @@ fn update_ch2_contextual_and_interactions(
                     Ch2ClueKind::LoggerCamp => {
                         ch2_mission.camp_clue_found = true;
                         ch2_mission.status_hint = "Catatan pembalak: mereka kabur melihat petugas pos masuk ke arah gua! HP menangkap sinyal SOS lemah.".to_string();
+                        doc_overlay.open_document(
+                            "CATATAN PEMBALAK LIAR",
+                            "Kamp Liar • Hutan Larangan",
+                            ""Kami tinggalkan gergaji dan kayu di Patok 3. Malam tadi petugas pos tua itu jalan lurus masuk ke arah gua sambil membawa senter yang berkedip. Tidak ada suara langkahnya. Jangan ada yang kembali ke sektor ini!"",
+                            false,
+                        );
                     }
                     Ch2ClueKind::RangerBadge => {
                         ch2_mission.badge_clue_found = true;
                         ch2_mission.status_hint = "Lencana Pak Darma (petugas lama) ditemukan! Sinyal terkuat berasal dari dalam Gua Hutan Larangan.".to_string();
+                        doc_overlay.open_document(
+                            "LENCANA & SENTER PAK DARMA",
+                            "Jalur Tebing • Sinyal SOS Menguat",
+                            "Lencana dinas Polisi Hutan bernomor register DARMA-04 tergeletak di samping senter yang kacanya retak.
+
+Di balik lencana tergores pesan singkat: "GUA = BATAS. JANGAN MENYAHUT."",
+                            false,
+                        );
                     }
                     Ch2ClueKind::LastLogBook => {
                         ch2_mission.log_book_found = true;
                         ch2_mission.status_hint = "Buku Log Terakhir ditemukan! Cepat keluar dari Gua menuju Gerbang Pos!".to_string();
+                        doc_overlay.open_document(
+                            "BUKU LOG TERAKHIR PAK DARMA",
+                            "Ujung Gua Hutan Larangan",
+                            ""Hari ke-14. Patok 3 yang ditebang para pembalak bukan sekadar batas administratif—itu penanda batas lama Wono Peteng.
+
+Jika ada petugas baru yang menemukan buku ini: bawa kembali ke Pos Sektor IV, jangan lihat ke belakang di lorong gua, dan bersiaplah menuju Menara Pemancar. Kabut batas mulai melebar..."",
+                            false,
+                        );
                     }
                 }
             }
