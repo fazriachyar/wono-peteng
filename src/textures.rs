@@ -31,6 +31,7 @@ pub struct GameMaterials {
     pub porch_stone: Handle<StandardMaterial>,
     pub aged_wood: Handle<StandardMaterial>,
     pub dark_timber: Handle<StandardMaterial>,
+    pub roof_tiles: Handle<StandardMaterial>,
     pub brass_metal: Handle<StandardMaterial>,
     pub dark_iron: Handle<StandardMaterial>,
     pub genset_body: Handle<StandardMaterial>,
@@ -107,13 +108,13 @@ impl FromWorld for GameMaterials {
             .and_then(|a| a.forest_horizon.clone());
 
         // Schedule heavy 512x512 textures first (LPT) across worker threads in one scope.
-        let job_order: [usize; 23] = [
-            0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets (capped to 256 albedo / 128 aux on Low)
+        let job_order: [usize; 24] = [
+            0, 1, 4, 5, 9, 10, 11, 23, // 512x512 heavy PBR sets (incl. terracotta clay roof tiles)
             2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, 22, // 256x256 PBR sets (incl. Bima PDL boots)
             12, 13, 21, // grass alpha, grass fiber, pinnate fern frond
         ];
         let next_idx = AtomicUsize::new(0);
-        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(23));
+        let results: Mutex<Vec<(usize, GeneratedTex)>> = Mutex::new(Vec::with_capacity(24));
         let worker_count = std::thread::available_parallelism()
             .map_or(4, |c| c.get())
             .clamp(2, 8)
@@ -151,6 +152,7 @@ impl FromWorld for GameMaterials {
                             19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true, quality),
                             21 => GeneratedTex::Single(build_fern_frond_rgba(quality)),
                             22 => build_pdl_boots_pbr(quality),
+                            23 => build_clay_roof_tiles_pbr(quality),
                             _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false, quality),
                         };
                         if let Ok(mut guard) = results.lock() {
@@ -162,7 +164,7 @@ impl FromWorld for GameMaterials {
         });
 
         let mut images = world.resource_mut::<Assets<Image>>();
-        let mut pbr_handles: [Option<(Handle<Image>, Handle<Image>, Handle<Image>)>; 23] =
+        let mut pbr_handles: [Option<(Handle<Image>, Handle<Image>, Handle<Image>)>; 24] =
             std::array::from_fn(|_| None);
         let mut grass_tex_opt: Option<Handle<Image>> = None;
         let mut grass_fiber_opt: Option<Handle<Image>> = None;
@@ -217,6 +219,7 @@ impl FromWorld for GameMaterials {
         let fabric = take_pbr(19);
         let paper = take_pbr(20);
         let boots = take_pbr(22);
+        let roof = take_pbr(23);
 
         let initial_phone_img = create_dynamic_rgba_image(
             256,
@@ -280,6 +283,15 @@ impl FromWorld for GameMaterials {
                 metallic_roughness_texture: Some(dark_wood.2),
                 perceptual_roughness: 0.90,
                 reflectance: 0.08,
+                metallic: 0.0,
+                ..default()
+            }),
+            roof_tiles: materials.add(StandardMaterial {
+                base_color_texture: Some(roof.0),
+                normal_map_texture: Some(roof.1),
+                metallic_roughness_texture: Some(roof.2),
+                perceptual_roughness: 1.0,
+                reflectance: 0.12,
                 metallic: 0.0,
                 ..default()
             }),
@@ -2010,6 +2022,73 @@ fn build_pdl_boots_pbr(quality: GraphicsQuality) -> GeneratedTex {
     })
 }
 
+
+/// Indonesian weathered terracotta clay roof tiles (genteng tanah liat) PBR:
+/// overlapping corrugated courses, per-tile firing tint, soot streaks, and highland forest moss.
+fn build_clay_roof_tiles_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(512, quality);
+    let h = w;
+    generate_pbr_raw(w, h, 4.8, quality, |x, y, w, h| {
+        let u = x as f32 / w as f32;
+        let v = y as f32 / h as f32;
+
+        // 8 tile columns across U, 6 overlapping horizontal courses along V
+        let cols = 8.0_f32;
+        let rows = 6.0_f32;
+        let row_f = v * rows;
+        let row_idx = row_f.floor();
+        let row_t = row_f.fract(); // 0 at bottom overlap lip -> 1 at upper tuck
+
+        // Subtle half-tile stagger every alternate row like traditional genteng
+        let col_f = u * cols + (row_idx as i32 % 2) as f32 * 0.5;
+        let col_idx = col_f.floor();
+        let col_t = col_f.fract();
+
+        // Deterministic per-tile firing variation
+        let tile_hash = hash2(col_idx as i32 + 17, row_idx as i32 + 31, 1217);
+        let tile_tone = 0.86 + tile_hash * 0.28;
+
+        // Curved terracotta S-wave / barrel flute profile + vertical interlock channel
+        let flute = ((col_t * TAU).cos() * 0.5 + 0.5).powf(0.85);
+        let interlock = (1.0 - (col_t * 14.0).clamp(0.0, 1.0))
+            .max(1.0 - ((1.0 - col_t) * 14.0).clamp(0.0, 1.0));
+
+        // Horizontal overlap shadow lip at bottom of each course (row_t near 0)
+        let overlap_step = (row_t * 1.15).clamp(0.0, 1.0);
+        let overlap_shadow = (1.0 - (row_t * 7.5).clamp(0.0, 1.0)) * 0.34;
+
+        let clay_grain = fbm(u * 42.0, v * 42.0, 3, 1223);
+        let weather = domain_warped_fbm(u * 6.0, v * 6.0, 4, 1231, 1.1);
+        let moss_n = fbm(u * 14.0, v * 14.0, 3, 1249);
+        // Forest moss gathers in tile interlock channels and overlap lips
+        let moss_mask = ((moss_n - 0.52) * 2.6 * (0.35 + interlock * 0.55 + overlap_shadow * 1.4))
+            .clamp(0.0, 0.58);
+        let soot = ((weather - 0.52) * 1.8).clamp(0.0, 0.34);
+
+        let shade = (0.76 + flute * 0.24 - interlock * 0.18 - overlap_shadow - soot * 0.28
+            + (clay_grain - 0.5) * 0.10)
+            * tile_tone;
+
+        // Warm Indonesian terracotta clay palette
+        let clay_r = (158.0 + (tile_hash - 0.5) * 26.0) * shade;
+        let clay_g = (78.0 + (tile_hash - 0.5) * 16.0) * shade;
+        let clay_b = (50.0 + (tile_hash - 0.5) * 10.0) * shade;
+
+        let moss_r = 46.0 + moss_n * 18.0;
+        let moss_g = 68.0 + moss_n * 24.0;
+        let moss_b = 34.0 + moss_n * 12.0;
+
+        let r = to_u8(clay_r * (1.0 - moss_mask) + moss_r * moss_mask);
+        let g = to_u8(clay_g * (1.0 - moss_mask) + moss_g * moss_mask);
+        let b = to_u8(clay_b * (1.0 - moss_mask) + moss_b * moss_mask);
+
+        let height = 0.25 + flute * 0.42 + (1.0 - overlap_step) * 0.24 - interlock * 0.22
+            + (clay_grain - 0.5) * 0.08;
+        let rough = (0.82 + soot * 0.08 + moss_mask * 0.10 + (clay_grain - 0.5) * 0.06)
+            .clamp(0.76, 0.96);
+        ([r, g, b, 255], height, rough, 0.0)
+    })
+}
 
 #[cfg(test)]
 mod tests {

@@ -1158,3 +1158,109 @@ pub fn build_world_uv_box_mesh(size: Vec3, tile_meters: f32) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }
+
+/// Membuat mesh atap limasan Jawa (4 bidang miring genteng + wuwungan/bubungan + 4 jurai + soffit bawah)
+/// dengan UV sejajar kemiringan agar alur genteng mengalir rapi dari bubungan ke tritisan.
+pub fn build_limasan_roof_mesh(
+    half_x: f32,
+    half_z: f32,
+    ridge_half_z: f32,
+    height: f32,
+    tile_meters: f32,
+) -> Mesh {
+    let mut pos: Vec<[f32; 3]> = Vec::new();
+    let mut norm: Vec<[f32; 3]> = Vec::new();
+    let mut uv: Vec<[f32; 2]> = Vec::new();
+    let mut col: Vec<[f32; 4]> = Vec::new();
+    let mut idx: Vec<u32> = Vec::new();
+
+    let scale = tile_meters.max(0.2);
+    let bl = Vec3::new(-half_x, 0.0, -half_z);
+    let br = Vec3::new(half_x, 0.0, -half_z);
+    let fr = Vec3::new(half_x, 0.0, half_z);
+    let fl = Vec3::new(-half_x, 0.0, half_z);
+    let rb = Vec3::new(0.0, height, -ridge_half_z);
+    let rf = Vec3::new(0.0, height, ridge_half_z);
+
+    let mut push_slope_tri = |a: Vec3, b: Vec3, c: Vec3, u_axis: Vec3, v_axis: Vec3, origin: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        let base = pos.len() as u32;
+        for v in [a, b, c] {
+            let rel = v - origin;
+            let ao = 0.86 + (v.y / height.max(0.1)).clamp(0.0, 1.0) * 0.14;
+            pos.push(v.to_array());
+            norm.push(n.to_array());
+            uv.push([rel.dot(u_axis) / scale, rel.dot(v_axis) / scale]);
+            col.push([ao, ao, ao, 1.0]);
+        }
+        idx.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+
+    // 1. Sisi Depan (+Z)
+    let front_v = (rf - Vec3::new(0.0, 0.0, half_z)).normalize_or_zero();
+    push_slope_tri(fl, fr, rf, Vec3::X, front_v, fl);
+
+    // 2. Sisi Belakang (-Z)
+    let back_v = (rb - Vec3::new(0.0, 0.0, -half_z)).normalize_or_zero();
+    push_slope_tri(br, bl, rb, -Vec3::X, back_v, br);
+
+    // 3. Sisi Timur (+X) — trapesium
+    let east_v = (Vec3::new(0.0, height, 0.0) - Vec3::new(half_x, 0.0, 0.0)).normalize_or_zero();
+    push_slope_tri(fr, br, rb, -Vec3::Z, east_v, fr);
+    push_slope_tri(fr, rb, rf, -Vec3::Z, east_v, fr);
+
+    // 4. Sisi Barat (-X) — trapesium
+    let west_v = (Vec3::new(0.0, height, 0.0) - Vec3::new(-half_x, 0.0, 0.0)).normalize_or_zero();
+    push_slope_tri(bl, fl, rf, Vec3::Z, west_v, bl);
+    push_slope_tri(bl, rf, rb, Vec3::Z, west_v, bl);
+
+    // 5. Penutup bawah tritisan (soffit) agar tidak berlubang saat dilihat dari bawah
+    let soffit_base = pos.len() as u32;
+    for v in [fl, bl, br, fr] {
+        pos.push(v.to_array());
+        norm.push([0.0, -1.0, 0.0]);
+        uv.push([v.x / scale, v.z / scale]);
+        col.push([0.38, 0.34, 0.30, 1.0]);
+    }
+    idx.extend_from_slice(&[
+        soffit_base,
+        soffit_base + 1,
+        soffit_base + 2,
+        soffit_base,
+        soffit_base + 2,
+        soffit_base + 3,
+    ]);
+
+    // 6. Wuwungan / bubungan atas & 4 jurai miring genteng tanah liat
+    let cap_col = [0.88, 0.78, 0.72, 1.0];
+    push_cylinder(
+        &mut pos,
+        &mut norm,
+        &mut uv,
+        &mut col,
+        &mut idx,
+        rb + Vec3::new(0.0, 0.04, -0.06),
+        rf + Vec3::new(0.0, 0.04, 0.06),
+        0.13,
+        0.13,
+        8,
+        cap_col,
+    );
+    for (top, corner) in [(rb, bl), (rb, br), (rf, fl), (rf, fr)] {
+        push_cylinder(
+            &mut pos,
+            &mut norm,
+            &mut uv,
+            &mut col,
+            &mut idx,
+            top + Vec3::Y * 0.03,
+            corner + Vec3::Y * 0.03,
+            0.10,
+            0.10,
+            8,
+            cap_col,
+        );
+    }
+
+    finalize_mesh(pos, norm, uv, col, idx)
+}

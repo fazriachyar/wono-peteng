@@ -1,8 +1,9 @@
 use crate::assets::GameAssets;
 use crate::audio::{resolve_failed_audio_players, spawn_audio};
 use crate::meshes::{
-    build_detailed_genset_mesh, build_door_handle_mesh, build_organic_rock_mesh,
-    build_paneled_door_leaf_mesh, build_terrain_mesh, build_world_uv_box_mesh, terrain_height_at,
+    build_detailed_genset_mesh, build_door_handle_mesh, build_limasan_roof_mesh,
+    build_organic_rock_mesh, build_paneled_door_leaf_mesh, build_terrain_mesh,
+    build_world_uv_box_mesh, terrain_height_at,
 };
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
@@ -860,12 +861,12 @@ fn spawn_world_ch1(
         crate::WorldCh1Entity,
     ));
 
-    // Berkas Arsip Pak Darma (Opsi 1 Hari 2) di meja arsip posko
+    // Berkas Arsip Pak Darma (Opsi 1 Hari 2) diletakkan rata di atas meja ruang arsip (floor_y 0.14 + meja 0.76 + half 0.03 = 0.93)
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.36, 0.06, 0.28))),
         MeshMaterial3d(mats.paper_logbook.clone()),
         NotShadowCaster,
-        Transform::from_xyz(-3.4, 0.96, -2.1),
+        Transform::from_xyz(-3.4, 0.93, -2.1),
         Visibility::Inherited,
         PropCullable::post_interior(-3.4, -2.1),
         Day2DarmaArchiveInteractable,
@@ -1156,21 +1157,36 @@ fn spawn_world_ch1(
 
     // Kamar Belakang dibiarkan utuh tanpa sekat/pintu tambahan.
 
-    // Plafon Kayu & Atap Limasan
+    // Plafon Kayu Interior + Atap Limasan Genteng Tanah Liat + Lisplang Kayu
     spawn_prop(
         &mut commands,
         &mut meshes,
         mats.dark_timber.clone(),
-        Vec3::new(0.0, 3.06, 0.0),
-        Vec3::new(11.6, 0.16, 13.6),
+        Vec3::new(0.0, 3.04, 0.0),
+        Vec3::new(11.4, 0.14, 13.4),
     );
-    spawn_prop(
-        &mut commands,
-        &mut meshes,
-        mats.dark_timber.clone(),
-        Vec3::new(0.0, 3.48, 0.0),
-        Vec3::new(8.4, 0.68, 10.6),
-    );
+    let roof_mesh = meshes.add(build_limasan_roof_mesh(6.25, 7.25, 2.05, 2.35, 1.55));
+    commands.spawn((
+        Mesh3d(roof_mesh),
+        MeshMaterial3d(mats.roof_tiles.clone()),
+        Transform::from_xyz(0.0, 3.05, 0.0),
+        crate::WorldCh1Entity,
+    ));
+    // Lisplang kayu keliling tepi tritisan atap
+    for (pos, size) in [
+        (Vec3::new(0.0, 3.02, 7.24), Vec3::new(12.56, 0.18, 0.06)),
+        (Vec3::new(0.0, 3.02, -7.24), Vec3::new(12.56, 0.18, 0.06)),
+        (Vec3::new(-6.24, 3.02, 0.0), Vec3::new(0.06, 0.18, 14.52)),
+        (Vec3::new(6.24, 3.02, 0.0), Vec3::new(0.06, 0.18, 14.52)),
+    ] {
+        spawn_prop(
+            &mut commands,
+            &mut meshes,
+            mats.dark_timber.clone(),
+            pos,
+            size,
+        );
+    }
 
     // 4. PINTU BERPANEL + GAGANG KUNINGAN REALISTIS
     let main_door_mesh = meshes.add(build_paneled_door_leaf_mesh(1.32, 2.18, 0.055));
@@ -1222,9 +1238,9 @@ fn spawn_world_ch1(
         1.30,
     );
 
-    // Satu saklar utama pos di dinding barat dekat papan catatan / meja log agar tidak tumpang tindih dengan pintu kamar.
+    // Saklar utama pos dipasang rata di dinding timur tepat di sebelah meja supply (x=3.4, z=3.1).
     for (position, yaw, label) in [
-        (Vec3::new(-5.22, 1.30, 1.55), -FRAC_PI_2, "Saklar Lampu Pos"),
+        (Vec3::new(5.35, 1.30, 3.10), FRAC_PI_2, "Saklar Lampu Pos"),
     ] {
         let sw_box = meshes.add(Cuboid::new(0.18, 0.28, 0.055));
         let sw_toggle = meshes.add(Cuboid::new(0.055, 0.09, 0.018));
@@ -1341,13 +1357,20 @@ fn spawn_world_ch1(
         crate::WorldCh1Entity,
     ));
 
-    // --- RUANG ARSIP: Lantai kayu rapi, tengah lega, & 3 rak arsip menempel dinding ---
+    // --- RUANG ARSIP: Lantai kayu rapi, meja arsip ringkas (penopang berkas Pak Darma), & 3 rak arsip ---
     spawn_interior_prop(
         &mut commands,
         &mut meshes,
         mats.aged_wood.clone(),
         Vec3::new(-3.55, floor_y + 0.008, -2.45),
         Vec3::new(3.68, 0.016, 5.88),
+    );
+    spawn_table_with_legs(
+        &mut commands,
+        &mut meshes,
+        &mats,
+        Vec3::new(-3.4, floor_y, -2.1),
+        Vec3::new(1.10, 0.76, 0.65),
     );
     spawn_archive_bookshelf(
         &mut commands,
@@ -2616,10 +2639,11 @@ fn spawn_window_wall_segment(
     } else {
         Vec3::new(0.24, 0.8, span)
     };
+    // Kaca masuk sedikit ke dalam kusen kayu (span - 0.08, tinggi 1.12) agar tidak ada celah transparan di pinggir
     let glass_size = if along_x {
-        Vec3::new((span - 0.14).max(0.2), 1.08, 0.012)
+        Vec3::new((span - 0.08).max(0.2), 1.12, 0.016)
     } else {
-        Vec3::new(0.012, 1.08, (span - 0.14).max(0.2))
+        Vec3::new(0.016, 1.12, (span - 0.08).max(0.2))
     };
 
     commands.spawn((
@@ -2637,41 +2661,115 @@ fn spawn_window_wall_segment(
         Transform::from_xyz(base_pos.x, 2.6, base_pos.z),
         crate::WorldCh1Entity,
     ));
+
+    // Kusen kayu lengkap (ambang bawah/sill, ambang atas/header, & tiang kusen kiri-kanan menutup penuh celah dinding)
     let sill_size = if along_x {
-        Vec3::new(span + 0.04, 0.06, 0.28)
+        Vec3::new(span + 0.08, 0.08, 0.30)
     } else {
-        Vec3::new(0.28, 0.06, span + 0.04)
+        Vec3::new(0.30, 0.08, span + 0.08)
+    };
+    let header_size = if along_x {
+        Vec3::new(span + 0.06, 0.09, 0.28)
+    } else {
+        Vec3::new(0.28, 0.09, span + 0.06)
+    };
+    let jamb_size = if along_x {
+        Vec3::new(0.09, 1.22, 0.28)
+    } else {
+        Vec3::new(0.28, 1.22, 0.09)
     };
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::from_size(sill_size))),
         MeshMaterial3d(mats.dark_timber.clone()),
         NotShadowCaster,
-        Transform::from_xyz(base_pos.x, 1.02, base_pos.z),
+        Transform::from_xyz(base_pos.x, 1.03, base_pos.z),
         crate::WorldCh1Entity,
     ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::from_size(header_size))),
+        MeshMaterial3d(mats.dark_timber.clone()),
+        NotShadowCaster,
+        Transform::from_xyz(base_pos.x, 2.165, base_pos.z),
+        crate::WorldCh1Entity,
+    ));
+    let jamb_mesh = meshes.add(Cuboid::from_size(jamb_size));
+    let jamb_offset = (span * 0.5 - 0.04).max(0.1);
+    for side in [-jamb_offset, jamb_offset] {
+        let pos = if along_x {
+            Vec3::new(base_pos.x + side, 1.60, base_pos.z)
+        } else {
+            Vec3::new(base_pos.x, 1.60, base_pos.z + side)
+        };
+        commands.spawn((
+            Mesh3d(jamb_mesh.clone()),
+            MeshMaterial3d(mats.dark_timber.clone()),
+            NotShadowCaster,
+            Transform::from_translation(pos),
+            crate::WorldCh1Entity,
+        ));
+    }
+
+    // Bingkai daun jendela bagian dalam (menjepit keliling kaca dengan rapat)
+    let sash_rail_size = if along_x {
+        Vec3::new((span - 0.14).max(0.2), 0.05, 0.10)
+    } else {
+        Vec3::new(0.10, 0.05, (span - 0.14).max(0.2))
+    };
+    let sash_rail_mesh = meshes.add(Cuboid::from_size(sash_rail_size));
+    for sy in [1.085_f32, 2.105_f32] {
+        commands.spawn((
+            Mesh3d(sash_rail_mesh.clone()),
+            MeshMaterial3d(mats.aged_wood.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(base_pos.x, sy, base_pos.z),
+            crate::WorldCh1Entity,
+        ));
+    }
+    let sash_stile_size = if along_x {
+        Vec3::new(0.05, 1.07, 0.10)
+    } else {
+        Vec3::new(0.10, 1.07, 0.05)
+    };
+    let sash_stile_mesh = meshes.add(Cuboid::from_size(sash_stile_size));
+    let stile_offset = (span * 0.5 - 0.095).max(0.08);
+    for side in [-stile_offset, stile_offset] {
+        let pos = if along_x {
+            Vec3::new(base_pos.x + side, 1.595, base_pos.z)
+        } else {
+            Vec3::new(base_pos.x, 1.595, base_pos.z + side)
+        };
+        commands.spawn((
+            Mesh3d(sash_stile_mesh.clone()),
+            MeshMaterial3d(mats.aged_wood.clone()),
+            NotShadowCaster,
+            Transform::from_translation(pos),
+            crate::WorldCh1Entity,
+        ));
+    }
+
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::from_size(glass_size))),
         MeshMaterial3d(mats.glass_window.clone()),
         NotShadowCaster,
-        Transform::from_xyz(base_pos.x, 1.6, base_pos.z),
+        Transform::from_xyz(base_pos.x, 1.60, base_pos.z),
         crate::WorldCh1Entity,
     ));
 
     let mullion_size = if along_x {
-        Vec3::new(0.055, 1.10, 0.09)
+        Vec3::new(0.048, 1.06, 0.09)
     } else {
-        Vec3::new(0.09, 1.10, 0.055)
+        Vec3::new(0.09, 1.06, 0.048)
     };
     let mullion_mesh = meshes.add(Cuboid::from_size(mullion_size));
-    for offset in [-0.28_f32, 0.0, 0.28] {
+    for offset in [-0.24_f32, 0.0, 0.24] {
         let position = if along_x {
-            Vec3::new(base_pos.x + span * offset, 1.6, base_pos.z)
+            Vec3::new(base_pos.x + span * offset, 1.595, base_pos.z)
         } else {
-            Vec3::new(base_pos.x, 1.6, base_pos.z + span * offset)
+            Vec3::new(base_pos.x, 1.595, base_pos.z + span * offset)
         };
         commands.spawn((
             Mesh3d(mullion_mesh.clone()),
-            MeshMaterial3d(mats.dark_timber.clone()),
+            MeshMaterial3d(mats.aged_wood.clone()),
             NotShadowCaster,
             Transform::from_translation(position),
             crate::WorldCh1Entity,
@@ -2679,15 +2777,15 @@ fn spawn_window_wall_segment(
     }
 
     let crossbar_size = if along_x {
-        Vec3::new(span - 0.08, 0.055, 0.09)
+        Vec3::new((span - 0.14).max(0.2), 0.048, 0.09)
     } else {
-        Vec3::new(0.09, 0.055, span - 0.08)
+        Vec3::new(0.09, 0.048, (span - 0.14).max(0.2))
     };
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::from_size(crossbar_size))),
-        MeshMaterial3d(mats.dark_timber.clone()),
+        MeshMaterial3d(mats.aged_wood.clone()),
         NotShadowCaster,
-        Transform::from_xyz(base_pos.x, 1.6, base_pos.z),
+        Transform::from_xyz(base_pos.x, 1.60, base_pos.z),
         crate::WorldCh1Entity,
     ));
 }
