@@ -14,6 +14,8 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
 use bevy::ui_widgets::Button;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
+#[cfg(target_os = "android")]
+use bevy::window::WindowFocused;
 use bevy_flora::TreePool;
 
 mod assets;
