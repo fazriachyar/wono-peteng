@@ -67,7 +67,8 @@ impl Plugin for PhonePlugin {
                 Update,
                 (
                     sync_hud_overlay.after(render_3d_phone_screen_texture),
-                    sync_hunger_and_inventory_hud.after(sync_hud_overlay),
+                    sync_android_phone_ui.after(sync_hud_overlay),
+                    sync_hunger_and_inventory_hud.after(sync_android_phone_ui),
                 ),
             )
             .add_systems(
@@ -86,6 +87,7 @@ impl Plugin for PhonePlugin {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhoneTab {
+    Home,
     Sms,
     Objective,
     Camera,
@@ -423,13 +425,51 @@ struct PhoneScrollContainer;
 #[derive(Component)]
 struct QuestToggleBtnText;
 
+#[derive(Component)]
+struct PhoneBodyFrame;
+
+#[derive(Component)]
+struct PhoneHomeView;
+
+#[derive(Component)]
+struct PhoneAppView;
+
+#[derive(Component)]
+struct PhoneStatusClockText;
+
+#[derive(Component)]
+struct PhoneStatusBatteryText;
+
+#[derive(Component)]
+struct PhoneHomeClockText;
+
+#[derive(Component)]
+struct PhoneHomeSummaryText;
+
+#[derive(Component)]
+struct PhoneAppTitleText;
+
+#[derive(Component)]
+struct PhoneAppBackButton;
+
+#[derive(Component)]
+struct PhoneSmsBadgeRoot;
+
+#[derive(Component)]
+struct PhoneSmsBadgeText;
+
+#[derive(Component, Clone, Copy)]
+struct SignalBarSegment(u8);
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum PhoneUiAction {
     OpenPhone,
+    OpenHome,
     OpenSms,
     OpenObjective,
     OpenCamera,
     ClosePhone,
+    ClosePhoneBackdrop,
     ContextAction,
     SnapPhoto,
     ScrollUp,
@@ -438,9 +478,151 @@ enum PhoneUiAction {
     PauseGame,
 }
 
+fn spawn_signal_bars(parent: &mut ChildSpawnerCommands, bar_width: f32, max_height: f32) {
+    parent
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::FlexEnd,
+                column_gap: Val::Px(2.0),
+                height: Val::Px(max_height),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|bars| {
+            let heights = [0.34_f32, 0.56, 0.78, 1.0];
+            for (idx, frac) in heights.iter().enumerate() {
+                bars.spawn((
+                    Node {
+                        width: Val::Px(bar_width),
+                        height: Val::Px((max_height * *frac).round()),
+                        border_radius: BorderRadius::all(Val::Px(1.2)),
+                        ..default()
+                    },
+                    BackgroundColor(if idx < 2 {
+                        Color::srgba(0.78, 0.98, 0.84, 0.96)
+                    } else {
+                        Color::srgba(0.60, 0.68, 0.64, 0.30)
+                    }),
+                    Pickable::IGNORE,
+                    SignalBarSegment(idx as u8),
+                ));
+            }
+        });
+}
+
+fn spawn_android_app_icon(
+    parent: &mut ChildSpawnerCommands,
+    label: &'static str,
+    icon_handle: Option<Handle<Image>>,
+    fallback_bg: Color,
+    action: PhoneUiAction,
+    is_sms: bool,
+) {
+    parent
+        .spawn((
+            Button,
+            Interaction::None,
+            Node {
+                width: Val::Px(82.0),
+                min_width: Val::Px(64.0),
+                min_height: Val::Px(88.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::FlexStart,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::all(Val::Px(4.0)),
+                border_radius: BorderRadius::all(Val::Px(14.0)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            Pickable::default(),
+            action,
+        ))
+        .with_children(|tile| {
+            let mut icon_box = tile.spawn((
+                Node {
+                    width: Val::Px(58.0),
+                    height: Val::Px(58.0),
+                    border_radius: BorderRadius::all(Val::Px(15.0)),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(if icon_handle.is_some() {
+                    Color::NONE
+                } else {
+                    fallback_bg
+                }),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+                Pickable::IGNORE,
+            ));
+            if let Some(handle) = icon_handle {
+                icon_box.insert(ImageNode::new(handle));
+            }
+            if is_sms {
+                icon_box.with_children(|badge_host| {
+                    badge_host
+                        .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                right: Val::Px(-5.0),
+                                top: Val::Px(-5.0),
+                                min_width: Val::Px(20.0),
+                                height: Val::Px(20.0),
+                                padding: UiRect::horizontal(Val::Px(5.0)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                border_radius: BorderRadius::all(Val::Px(10.0)),
+                                border: UiRect::all(Val::Px(1.5)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.90, 0.20, 0.18)),
+                            BorderColor::all(Color::srgb(0.98, 0.98, 0.98)),
+                            Visibility::Hidden,
+                            Pickable::IGNORE,
+                            PhoneSmsBadgeRoot,
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("1"),
+                                TextFont {
+                                    font_size: FontSize::Px(11.0),
+                                    ..default()
+                                },
+                                TextColor(Color::WHITE),
+                                Pickable::IGNORE,
+                                PhoneSmsBadgeText,
+                            ));
+                        });
+                });
+            }
+
+            let mut label_cmd = tile.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.96, 0.98, 0.97)),
+                TextShadow {
+                    offset: Vec2::new(0.0, 1.2),
+                    color: Color::srgba(0.0, 0.0, 0.0, 0.85),
+                },
+                Pickable::IGNORE,
+            ));
+            if is_sms {
+                label_cmd.insert(PhoneSmsTabText);
+            }
+        });
+}
+
 fn setup_phone_hud(
     mut commands: Commands,
     phase: Res<GamePhase>,
+    assets: Res<GameAssets>,
     mut images: ResMut<Assets<Image>>,
     mut hud_spawned: Local<bool>,
 ) {
@@ -1074,6 +1256,7 @@ fn setup_phone_hud(
                 Node {
                     padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
                     border: UiRect::all(Val::Px(1.0)),
+                    column_gap: Val::Px(10.0),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     border_radius: BorderRadius::all(Val::Px(8.0)),
@@ -1094,6 +1277,7 @@ fn setup_phone_hud(
                     Pickable::IGNORE,
                     HudClockBannerText,
                 ));
+                spawn_signal_bars(pill, 3.0, 12.0);
             });
         });
 
@@ -1155,192 +1339,566 @@ fn setup_phone_hud(
         HudCrosshair,
     ));
 
+    // --- UI HP ANDROID REALISTIS (Home Screen Wallpaper + Ikon Aplikasi + Klik Luar untuk Keluar) ---
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Percent(50.0),
-                top: Val::Percent(50.0),
-                width: Val::Px(420.0),
-                max_width: Val::Percent(92.0),
-                height: Val::Px(520.0),
-                max_height: Val::Percent(88.0),
-                margin: UiRect {
-                    left: Val::Px(-210.0),
-                    top: Val::Px(-260.0),
-                    ..default()
-                },
-                padding: UiRect::all(Val::Px(14.0)),
-                border: UiRect::all(Val::Px(2.5)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(10.0),
-                border_radius: BorderRadius::all(Val::Px(18.0)),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.05, 0.04, 0.95)),
-            BorderColor::all(Color::srgba(0.32, 0.70, 0.46, 0.88)),
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.02, 0.44)),
             Visibility::Hidden,
             Pickable::IGNORE,
             PhoneScreenRoot,
         ))
-        .with_children(|phone_ui| {
-            phone_ui
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.07, 0.12, 0.09, 0.95)),
-                    Pickable::IGNORE,
-                ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        Text::new("SEKTOR IV | SINYAL 2/2 | BATERAI 100%"),
-                        TextFont {
-                            font_size: FontSize::Px(12.5),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.75, 0.94, 0.80)),
-                        Pickable::IGNORE,
-                        PhoneStatusText,
-                    ));
-                });
+        .with_children(|overlay| {
+            // Area luar HP: klik/ketuk di luar bingkai HP langsung menutup HP
+            overlay.spawn((
+                Button,
+                Interaction::None,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    bottom: Val::Px(0.0),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                Pickable::default(),
+                PhoneUiAction::ClosePhoneBackdrop,
+            ));
 
-            phone_ui
+            // Bingkai bodi smartphone Android matte-titanium (menyerap klik agar tidak menutup HP)
+            overlay
                 .spawn((
                     Node {
-                        width: Val::Percent(100.0),
-                        column_gap: Val::Px(6.0),
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|tabs| {
-                    spawn_phone_tab_button(tabs, "Pesan", PhoneUiAction::OpenSms, true);
-                    spawn_phone_tab_button(tabs, "Tugas", PhoneUiAction::OpenObjective, false);
-                    spawn_phone_tab_button(tabs, "Kamera", PhoneUiAction::OpenCamera, false);
-                    spawn_phone_tab_button(tabs, "Tutup", PhoneUiAction::ClosePhone, false);
-                });
-
-            phone_ui
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_grow: 1.0,
-                        flex_shrink: 1.0,
-                        min_height: Val::Px(0.0),
-                        padding: UiRect::all(Val::Px(12.0)),
-                        border: UiRect::all(Val::Px(1.0)),
+                        width: Val::Px(340.0),
+                        max_width: Val::Percent(90.0),
+                        height: Val::Px(640.0),
+                        max_height: Val::Percent(89.0),
+                        padding: UiRect::all(Val::Px(10.0)),
+                        border: UiRect::all(Val::Px(3.0)),
                         flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        border_radius: BorderRadius::all(Val::Px(36.0)),
                         ..default()
                     },
-                    ScrollPosition::default(),
-                    PhoneScrollContainer,
-                    BackgroundColor(Color::srgba(0.05, 0.09, 0.07, 0.92)),
-                    BorderColor::all(Color::srgba(0.22, 0.44, 0.30, 0.65)),
-                    Pickable::IGNORE,
+                    BackgroundColor(Color::srgb(0.06, 0.07, 0.08)),
+                    BorderColor::all(Color::srgba(0.32, 0.36, 0.40, 0.92)),
+                    Pickable::default(),
+                    PhoneBodyFrame,
                 ))
-                .with_children(|body| {
-                    body.spawn((
-                        Text::new(""),
-                        TextFont {
-                            font_size: FontSize::Px(13.5),
+                .with_children(|bezel| {
+                    // Layar utama HP dengan wallpaper Android hutan malam hasil Gemini
+                    let mut screen_cmd = bezel.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            overflow: Overflow::clip(),
+                            border_radius: BorderRadius::all(Val::Px(26.0)),
                             ..default()
                         },
-                        TextColor(Color::srgb(0.88, 0.97, 0.90)),
+                        BackgroundColor(Color::srgb(0.05, 0.09, 0.11)),
                         Pickable::IGNORE,
-                        PhoneBodyText,
                     ));
-                });
-
-            phone_ui
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        column_gap: Val::Px(8.0),
-                        justify_content: JustifyContent::FlexEnd,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|scroll_bar| {
-                    for (label, act) in [
-                        ("^ Atas", PhoneUiAction::ScrollUp),
-                        ("v Bawah", PhoneUiAction::ScrollDown),
-                    ] {
-                        scroll_bar
+                    if let Some(wp) = assets.phone_wallpaper.clone() {
+                        screen_cmd.insert(ImageNode::new(wp));
+                    }
+                    screen_cmd.with_children(|screen| {
+                        // 1. Android Status Bar (Jam live kiri | Punch-hole kamera tengah | Bar Sinyal + Baterai kanan)
+                        screen
                             .spawn((
-                                Button,
-                                Interaction::None,
                                 Node {
-                                    min_width: Val::Px(44.0),
-                                    min_height: Val::Px(44.0),
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
+                                    width: Val::Percent(100.0),
+                                    height: Val::Px(34.0),
+                                    padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
                                     align_items: AlignItems::Center,
-                                    justify_content: JustifyContent::Center,
-                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.08, 0.14, 0.10, 0.92)),
-                                BorderColor::all(Color::srgba(0.26, 0.52, 0.36, 0.72)),
-                                Pickable::default(),
-                                act,
+                                BackgroundColor(Color::srgba(0.02, 0.04, 0.05, 0.52)),
+                                Pickable::IGNORE,
                             ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(label),
+                            .with_children(|sbar| {
+                                sbar.spawn((
+                                    Text::new("08:00"),
                                     TextFont {
-                                        font_size: FontSize::Px(11.5),
+                                        font_size: FontSize::Px(13.0),
                                         ..default()
                                     },
-                                    TextColor(Color::srgb(0.80, 0.95, 0.85)),
+                                    TextColor(Color::srgb(0.95, 0.98, 0.96)),
+                                    Pickable::IGNORE,
+                                    PhoneStatusClockText,
+                                ));
+                                sbar.spawn((
+                                    Node {
+                                        width: Val::Px(11.0),
+                                        height: Val::Px(11.0),
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.02, 0.02, 0.03)),
+                                    BorderColor::all(Color::srgba(0.28, 0.34, 0.38, 0.85)),
                                     Pickable::IGNORE,
                                 ));
+                                sbar.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(7.0),
+                                        ..default()
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|right_ind| {
+                                    spawn_signal_bars(right_ind, 3.0, 12.0);
+                                    right_ind.spawn((
+                                        Text::new("100%"),
+                                        TextFont {
+                                            font_size: FontSize::Px(12.0),
+                                            ..default()
+                                        },
+                                        TextColor(Color::srgb(0.88, 0.97, 0.90)),
+                                        Pickable::IGNORE,
+                                        PhoneStatusBatteryText,
+                                    ));
+                                });
                             });
-                    }
-                });
 
-            phone_ui
-                .spawn((
-                    Button,
-                    Interaction::None,
-                    Node {
-                        width: Val::Percent(100.0),
-                        min_width: Val::Px(44.0),
-                        min_height: Val::Px(44.0),
-                        height: Val::Px(44.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.14, 0.44, 0.24, 0.95)),
-                    BorderColor::all(Color::srgba(0.45, 0.92, 0.60, 0.90)),
-                    Visibility::Hidden,
-                    Pickable::default(),
-                    PhoneActionButton,
-                    PhoneUiAction::ContextAction,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("Lanjut"),
-                        TextFont {
-                            font_size: FontSize::Px(14.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.95, 1.0, 0.96)),
-                        Pickable::IGNORE,
-                        PhoneActionButtonText,
-                    ));
+                        // 2. ANDROID HOME SCREEN (Wallpaper + Widget Jam + 3 Ikon Aplikasi)
+                        screen
+                            .spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    flex_grow: 1.0,
+                                    flex_direction: FlexDirection::Column,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect {
+                                        left: Val::Px(16.0),
+                                        right: Val::Px(16.0),
+                                        top: Val::Px(32.0),
+                                        bottom: Val::Px(12.0),
+                                    },
+                                    ..default()
+                                },
+                                Visibility::Inherited,
+                                Pickable::IGNORE,
+                                PhoneHomeView,
+                            ))
+                            .with_children(|home| {
+                                // Widget Jam Besar & Tanggal Android
+                                home.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        flex_direction: FlexDirection::Column,
+                                        align_items: AlignItems::Center,
+                                        row_gap: Val::Px(4.0),
+                                        ..default()
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|clock_box| {
+                                    clock_box.spawn((
+                                        Text::new("08:00"),
+                                        TextFont {
+                                            font_size: FontSize::Px(48.0),
+                                            ..default()
+                                        },
+                                        TextColor(Color::srgb(0.97, 0.99, 0.98)),
+                                        TextShadow {
+                                            offset: Vec2::new(0.0, 2.0),
+                                            color: Color::srgba(0.0, 0.0, 0.0, 0.65),
+                                        },
+                                        Pickable::IGNORE,
+                                        PhoneHomeClockText,
+                                    ));
+                                    clock_box.spawn((
+                                        Text::new("HARI 1  •  SIANG  •  POS SEKTOR IV"),
+                                        TextFont {
+                                            font_size: FontSize::Px(12.0),
+                                            ..default()
+                                        },
+                                        TextColor(Color::srgba(0.86, 0.96, 0.90, 0.92)),
+                                        TextShadow {
+                                            offset: Vec2::new(0.0, 1.0),
+                                            color: Color::srgba(0.0, 0.0, 0.0, 0.70),
+                                        },
+                                        Pickable::IGNORE,
+                                        PhoneStatusText,
+                                    ));
+                                });
+
+                                // Kartu ringkasan kaca transparan
+                                home.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(16.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.04, 0.08, 0.09, 0.56)),
+                                    BorderColor::all(Color::srgba(0.65, 0.85, 0.76, 0.24)),
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|card| {
+                                    card.spawn((
+                                        Text::new("Pos Sektor IV • Sentuh ikon aplikasi"),
+                                        TextFont {
+                                            font_size: FontSize::Px(12.0),
+                                            ..default()
+                                        },
+                                        TextColor(Color::srgb(0.90, 0.96, 0.93)),
+                                        Pickable::IGNORE,
+                                        PhoneHomeSummaryText,
+                                    ));
+                                });
+
+                                // Bagian bawah Home Screen: Dock 3 Ikon Aplikasi + Petunjuk Keluar + Gesture Bar
+                                home.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        flex_direction: FlexDirection::Column,
+                                        align_items: AlignItems::Center,
+                                        row_gap: Val::Px(12.0),
+                                        ..default()
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|bottom| {
+                                    bottom
+                                        .spawn((
+                                            Node {
+                                                width: Val::Percent(100.0),
+                                                padding: UiRect::axes(Val::Px(8.0), Val::Px(12.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(22.0)),
+                                                flex_direction: FlexDirection::Row,
+                                                justify_content: JustifyContent::SpaceAround,
+                                                align_items: AlignItems::Center,
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgba(0.05, 0.09, 0.10, 0.58)),
+                                            BorderColor::all(Color::srgba(0.70, 0.88, 0.80, 0.20)),
+                                            Pickable::IGNORE,
+                                        ))
+                                        .with_children(|dock| {
+                                            spawn_android_app_icon(
+                                                dock,
+                                                "Pesan",
+                                                assets.phone_icon_messages.clone(),
+                                                Color::srgb(0.10, 0.62, 0.42),
+                                                PhoneUiAction::OpenSms,
+                                                true,
+                                            );
+                                            spawn_android_app_icon(
+                                                dock,
+                                                "Catatan",
+                                                assets.phone_icon_notes.clone(),
+                                                Color::srgb(0.84, 0.48, 0.10),
+                                                PhoneUiAction::OpenObjective,
+                                                false,
+                                            );
+                                            spawn_android_app_icon(
+                                                dock,
+                                                "Kamera",
+                                                assets.phone_icon_camera.clone(),
+                                                Color::srgb(0.24, 0.34, 0.46),
+                                                PhoneUiAction::OpenCamera,
+                                                false,
+                                            );
+                                        });
+
+                                    bottom.spawn((
+                                        Text::new("Ketuk di luar HP untuk keluar"),
+                                        TextFont {
+                                            font_size: FontSize::Px(10.5),
+                                            ..default()
+                                        },
+                                        TextColor(Color::srgba(0.82, 0.90, 0.86, 0.72)),
+                                        Pickable::IGNORE,
+                                    ));
+
+                                    bottom.spawn((
+                                        Node {
+                                            width: Val::Px(104.0),
+                                            height: Val::Px(4.0),
+                                            border_radius: BorderRadius::all(Val::Px(2.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.95, 0.98, 0.96, 0.78)),
+                                        Pickable::IGNORE,
+                                    ));
+                                });
+                            });
+
+                        // 3. ANDROID APP VIEW (Halaman Aplikasi Pesan / Catatan Tugas)
+                        screen
+                            .spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    flex_grow: 1.0,
+                                    min_height: Val::Px(0.0),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(8.0),
+                                    padding: UiRect {
+                                        left: Val::Px(12.0),
+                                        right: Val::Px(12.0),
+                                        top: Val::Px(8.0),
+                                        bottom: Val::Px(10.0),
+                                    },
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.05, 0.08, 0.08, 0.95)),
+                                Visibility::Hidden,
+                                Pickable::IGNORE,
+                                PhoneAppView,
+                            ))
+                            .with_children(|app_view| {
+                                app_view
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            padding: UiRect::axes(Val::Px(4.0), Val::Px(4.0)),
+                                            column_gap: Val::Px(8.0),
+                                            align_items: AlignItems::Center,
+                                            ..default()
+                                        },
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|hdr| {
+                                        hdr.spawn((
+                                            Button,
+                                            Interaction::None,
+                                            Node {
+                                                min_width: Val::Px(44.0),
+                                                min_height: Val::Px(36.0),
+                                                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                                                align_items: AlignItems::Center,
+                                                justify_content: JustifyContent::Center,
+                                                border_radius: BorderRadius::all(Val::Px(10.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgba(0.10, 0.17, 0.14, 0.92)),
+                                            BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.65)),
+                                            Pickable::default(),
+                                            PhoneAppBackButton,
+                                            PhoneUiAction::OpenHome,
+                                        ))
+                                        .with_children(|b| {
+                                            b.spawn((
+                                                Text::new("< Home"),
+                                                TextFont {
+                                                    font_size: FontSize::Px(12.0),
+                                                    ..default()
+                                                },
+                                                TextColor(Color::srgb(0.88, 0.97, 0.92)),
+                                                Pickable::IGNORE,
+                                            ));
+                                        });
+
+                                        hdr.spawn((
+                                            Text::new("Pesan • Pak Hendra"),
+                                            TextFont {
+                                                font_size: FontSize::Px(14.5),
+                                                ..default()
+                                            },
+                                            TextColor(Color::srgb(0.94, 0.98, 0.95)),
+                                            Pickable::IGNORE,
+                                            PhoneAppTitleText,
+                                        ));
+                                    });
+
+                                app_view
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_grow: 1.0,
+                                            flex_shrink: 1.0,
+                                            min_height: Val::Px(0.0),
+                                            padding: UiRect::all(Val::Px(12.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            overflow: Overflow::scroll_y(),
+                                            border_radius: BorderRadius::all(Val::Px(14.0)),
+                                            ..default()
+                                        },
+                                        ScrollPosition::default(),
+                                        PhoneScrollContainer,
+                                        BackgroundColor(Color::srgba(0.08, 0.12, 0.11, 0.95)),
+                                        BorderColor::all(Color::srgba(0.24, 0.42, 0.34, 0.55)),
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|body| {
+                                        body.spawn((
+                                            Text::new(""),
+                                            TextFont {
+                                                font_size: FontSize::Px(13.0),
+                                                ..default()
+                                            },
+                                            TextColor(Color::srgb(0.90, 0.97, 0.92)),
+                                            Pickable::IGNORE,
+                                            PhoneBodyText,
+                                        ));
+                                    });
+
+                                app_view
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            column_gap: Val::Px(8.0),
+                                            justify_content: JustifyContent::FlexEnd,
+                                            ..default()
+                                        },
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|scroll_bar| {
+                                        for (label, act) in [
+                                            ("^ Atas", PhoneUiAction::ScrollUp),
+                                            ("v Bawah", PhoneUiAction::ScrollDown),
+                                        ] {
+                                            scroll_bar
+                                                .spawn((
+                                                    Button,
+                                                    Interaction::None,
+                                                    Node {
+                                                        min_width: Val::Px(44.0),
+                                                        min_height: Val::Px(34.0),
+                                                        padding: UiRect::axes(
+                                                            Val::Px(10.0),
+                                                            Val::Px(4.0),
+                                                        ),
+                                                        border: UiRect::all(Val::Px(1.0)),
+                                                        align_items: AlignItems::Center,
+                                                        justify_content: JustifyContent::Center,
+                                                        border_radius: BorderRadius::all(
+                                                            Val::Px(8.0),
+                                                        ),
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(Color::srgba(
+                                                        0.09, 0.15, 0.12, 0.92,
+                                                    )),
+                                                    BorderColor::all(Color::srgba(
+                                                        0.28, 0.50, 0.38, 0.65,
+                                                    )),
+                                                    Pickable::default(),
+                                                    act,
+                                                ))
+                                                .with_children(|btn| {
+                                                    btn.spawn((
+                                                        Text::new(label),
+                                                        TextFont {
+                                                            font_size: FontSize::Px(11.0),
+                                                            ..default()
+                                                        },
+                                                        TextColor(Color::srgb(0.84, 0.96, 0.88)),
+                                                        Pickable::IGNORE,
+                                                    ));
+                                                });
+                                        }
+                                    });
+
+                                app_view
+                                    .spawn((
+                                        Button,
+                                        Interaction::None,
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            min_width: Val::Px(44.0),
+                                            min_height: Val::Px(40.0),
+                                            height: Val::Px(40.0),
+                                            align_items: AlignItems::Center,
+                                            justify_content: JustifyContent::Center,
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(12.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.12, 0.48, 0.28, 0.96)),
+                                        BorderColor::all(Color::srgba(0.45, 0.92, 0.62, 0.88)),
+                                        Visibility::Hidden,
+                                        Pickable::default(),
+                                        PhoneActionButton,
+                                        PhoneUiAction::ContextAction,
+                                    ))
+                                    .with_children(|btn| {
+                                        btn.spawn((
+                                            Text::new("Lanjut"),
+                                            TextFont {
+                                                font_size: FontSize::Px(13.5),
+                                                ..default()
+                                            },
+                                            TextColor(Color::srgb(0.96, 1.0, 0.97)),
+                                            Pickable::IGNORE,
+                                            PhoneActionButtonText,
+                                        ));
+                                    });
+
+                                app_view
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            padding: UiRect::top(Val::Px(4.0)),
+                                            justify_content: JustifyContent::SpaceAround,
+                                            align_items: AlignItems::Center,
+                                            ..default()
+                                        },
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|nav| {
+                                        for (lbl, act) in [
+                                            ("◀", PhoneUiAction::OpenHome),
+                                            ("●", PhoneUiAction::OpenHome),
+                                            ("✕", PhoneUiAction::ClosePhone),
+                                        ] {
+                                            nav.spawn((
+                                                Button,
+                                                Interaction::None,
+                                                Node {
+                                                    width: Val::Px(56.0),
+                                                    height: Val::Px(28.0),
+                                                    align_items: AlignItems::Center,
+                                                    justify_content: JustifyContent::Center,
+                                                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(Color::srgba(
+                                                    1.0, 1.0, 1.0, 0.06,
+                                                )),
+                                                Pickable::default(),
+                                                act,
+                                            ))
+                                            .with_children(|nb| {
+                                                nb.spawn((
+                                                    Text::new(lbl),
+                                                    TextFont {
+                                                        font_size: FontSize::Px(13.0),
+                                                        ..default()
+                                                    },
+                                                    TextColor(Color::srgba(
+                                                        0.90, 0.96, 0.92, 0.85,
+                                                    )),
+                                                    Pickable::IGNORE,
+                                                ));
+                                            });
+                                        }
+                                    });
+                            });
+                    });
                 });
         });
 
@@ -1515,11 +2073,11 @@ fn setup_phone_hud(
                         BackgroundColor(Color::srgba(0.09, 0.14, 0.12, 0.92)),
                         BorderColor::all(Color::srgba(0.45, 0.65, 0.55, 0.75)),
                         Pickable::default(),
-                        PhoneUiAction::OpenSms,
+                        PhoneUiAction::OpenHome,
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new("Chat HP"),
+                            Text::new("Beranda"),
                             TextFont {
                                 font_size: FontSize::Px(13.0),
                                 ..default()
@@ -1578,46 +2136,6 @@ fn setup_phone_hud(
     ));
 }
 
-fn spawn_phone_tab_button(
-    parent: &mut ChildSpawnerCommands,
-    label: &'static str,
-    action: PhoneUiAction,
-    is_sms_tab: bool,
-) {
-    let mut entity_cmds = parent.spawn((
-        Button,
-        Interaction::None,
-        Node {
-            flex_grow: 1.0,
-            min_width: Val::Px(44.0),
-            min_height: Val::Px(44.0),
-            height: Val::Px(44.0),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(8.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.08, 0.14, 0.11, 0.95)),
-        BorderColor::all(Color::srgba(0.32, 0.58, 0.42, 0.75)),
-        Pickable::default(),
-        action,
-    ));
-    entity_cmds.with_children(|btn| {
-        let mut text_cmds = btn.spawn((
-            Text::new(label),
-            TextFont {
-                font_size: FontSize::Px(13.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.90, 0.98, 0.92)),
-            Pickable::IGNORE,
-        ));
-        if is_sms_tab {
-            text_cmds.insert(PhoneSmsTabText);
-        }
-    });
-}
 
 fn spawn_focus_bracket(
     parent: &mut ChildSpawnerCommands,
@@ -1716,6 +2234,10 @@ struct PhoneUiSystemParams<'w, 's> {
 fn handle_phone_ui_buttons(
     mut commands: Commands,
     mut ui: PhoneUiSystemParams,
+    phone_body_q: Query<
+        (&UiGlobalTransform, &ComputedNode, &InheritedVisibility),
+        (With<PhoneBodyFrame>, Without<PhoneUiAction>),
+    >,
     mut toggle_cooldown: Local<f32>,
 ) {
     *toggle_cooldown = (*toggle_cooldown - ui.time.delta_secs()).max(0.0);
@@ -1733,15 +2255,33 @@ fn handle_phone_ui_buttons(
     let active_touches = &touch_starts[..touch_count];
     let mut fired_entities = [Entity::PLACEHOLDER; 16];
     let mut fired_count = 0usize;
+    let phone_body_rect = phone_body_q.single().ok().and_then(|(gt, comp, vis)| {
+        if vis.get() {
+            let inv = comp.inverse_scale_factor();
+            Some((gt.affine().translation * inv, comp.size() * 0.5 * inv))
+        } else {
+            None
+        }
+    });
+
     for (entity, interaction, action, gt, computed, vis) in &ui.interactions {
         let inv_scale = computed.inverse_scale_factor();
         let center = gt.affine().translation * inv_scale;
         let half = computed.size() * 0.5 * inv_scale;
-        let touch_pressed = vis.get()
-            && active_touches.iter().any(|p| {
-                (p.x - center.x).abs() <= half.x + 14.0
-                    && (p.y - center.y).abs() <= half.y + 14.0
-            });
+        let touch_pressed = if *action == PhoneUiAction::ClosePhoneBackdrop {
+            vis.get()
+                && active_touches.iter().any(|p| {
+                    phone_body_rect.is_none_or(|(bc, bh)| {
+                        (p.x - bc.x).abs() > bh.x || (p.y - bc.y).abs() > bh.y
+                    })
+                })
+        } else {
+            vis.get()
+                && active_touches.iter().any(|p| {
+                    (p.x - center.x).abs() <= half.x + 14.0
+                        && (p.y - center.y).abs() <= half.y + 14.0
+                })
+        };
         let ui_pressed = vis.get() && *interaction == Interaction::Pressed;
         if !(touch_pressed || ui_pressed) || fired_entities[..fired_count].contains(&entity) {
             continue;
@@ -1754,13 +2294,22 @@ fn handle_phone_ui_buttons(
             PhoneUiAction::OpenPhone => {
                 if *ui.phase == GamePhase::Playing && *toggle_cooldown <= 0.0 {
                     ui.phone.is_open = !ui.phone.is_open;
-                    if ui.phone.is_open && ui.phone.active_tab == PhoneTab::Sms {
-                        ui.phone.unread_messages = 0;
+                    if ui.phone.is_open {
+                        ui.phone.active_tab = PhoneTab::Home;
                     }
                     ui.phone.dirty_screen = true;
                     *toggle_cooldown = 0.22;
                     ui.controls.phone_just_pressed = false;
                     ui.controls.advance_just_pressed = false;
+                }
+            }
+            PhoneUiAction::OpenHome => {
+                if *ui.phase == GamePhase::Playing && *toggle_cooldown <= 0.0 {
+                    ui.phone.is_open = true;
+                    ui.phone.active_tab = PhoneTab::Home;
+                    ui.phone.dirty_screen = true;
+                    *toggle_cooldown = 0.16;
+                    ui.controls.phone_just_pressed = false;
                 }
             }
             PhoneUiAction::OpenSms => {
@@ -1788,7 +2337,7 @@ fn handle_phone_ui_buttons(
                     ui.controls.camera_just_pressed = false;
                 }
             }
-            PhoneUiAction::ClosePhone => {
+            PhoneUiAction::ClosePhone | PhoneUiAction::ClosePhoneBackdrop => {
                 if *toggle_cooldown > 0.0 {
                     continue;
                 }
@@ -2355,12 +2904,7 @@ fn update_cutscene_and_phone_input(
             phone.is_open = false;
         } else {
             phone.is_open = true;
-            phone.active_tab = if mission.generator_running && !mission.generator_photographed {
-                PhoneTab::Objective
-            } else {
-                phone.unread_messages = 0;
-                PhoneTab::Sms
-            };
+            phone.active_tab = PhoneTab::Home;
         }
         phone.dirty_screen = true;
         *toggle_cooldown = 0.22;
@@ -2655,6 +3199,7 @@ fn render_3d_phone_screen_texture(
                 (12, 20, 15)
             } else {
                 match phone.active_tab {
+                    PhoneTab::Home => (12, 24, 30),
                     PhoneTab::Sms => (10, 22, 16),
                     PhoneTab::Objective => (14, 24, 20),
                     PhoneTab::Camera => (6, 12, 10),
@@ -2689,6 +3234,13 @@ fn render_3d_phone_screen_texture(
     fill_rect(data, w, h, 249, 12, 2, 5, [120, 145, 128]);
 
     match phone.active_tab {
+        PhoneTab::Home => {
+            fill_rect(data, w, h, 56, 76, 144, 26, [220, 238, 230]);
+            fill_rect(data, w, h, 78, 114, 100, 10, [140, 190, 170]);
+            fill_rect(data, w, h, 24, 316, 56, 56, [30, 175, 118]);
+            fill_rect(data, w, h, 100, 316, 56, 56, [226, 138, 34]);
+            fill_rect(data, w, h, 176, 316, 56, 56, [74, 106, 138]);
+        }
         PhoneTab::Sms => {
             let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
             for i in 0..count {
@@ -3713,19 +4265,10 @@ fn sync_hud_overlay(
             if cache.last_phone_status != Some(status_key) {
                 cache.last_phone_status = Some(status_key);
                 status_txt.0.clear();
-                if clock_wib {
-                    let _ = write!(
-                        status_txt.0,
-                        "HARI {day_num} - {phase_time_str} | {clock_hour:02}:{clock_min:02} WIB | Sinyal {}/2 | Baterai {battery_percent}%",
-                        phone.signal_bars
-                    );
-                } else {
-                    let _ = write!(
-                        status_txt.0,
-                        "HARI {day_num} - {phase_time_str} | {clock_hour:02}:{clock_min:02} | Sinyal {}/2 | Baterai {battery_percent}%",
-                        phone.signal_bars
-                    );
-                }
+                let _ = write!(
+                    status_txt.0,
+                    "HARI {day_num}  •  {phase_time_str}  •  POS SEKTOR IV"
+                );
             }
         }
         if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.single_mut() {
@@ -3895,7 +4438,7 @@ fn sync_hud_overlay(
                                 mission.day3_lines_repaired,
                             );
                         }
-                        PhoneTab::Camera => {}
+                        PhoneTab::Home | PhoneTab::Camera => {}
                     }
                 }
             }
@@ -3940,6 +4483,290 @@ fn sync_hud_overlay(
             }
         } else if *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+struct AndroidPhoneUiQueries<'w, 's> {
+    home_view_q: Query<
+        'w,
+        's,
+        (&'static mut Visibility, &'static mut Node),
+        (
+            With<PhoneHomeView>,
+            Without<PhoneAppView>,
+            Without<PhoneAppBackButton>,
+            Without<PhoneSmsBadgeRoot>,
+        ),
+    >,
+    app_view_q: Query<
+        'w,
+        's,
+        (&'static mut Visibility, &'static mut Node),
+        (
+            With<PhoneAppView>,
+            Without<PhoneHomeView>,
+            Without<PhoneAppBackButton>,
+            Without<PhoneSmsBadgeRoot>,
+        ),
+    >,
+    back_btn_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<PhoneAppBackButton>,
+            Without<PhoneHomeView>,
+            Without<PhoneAppView>,
+            Without<PhoneSmsBadgeRoot>,
+        ),
+    >,
+    sms_badge_root_q: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<PhoneSmsBadgeRoot>,
+            Without<PhoneHomeView>,
+            Without<PhoneAppView>,
+            Without<PhoneAppBackButton>,
+        ),
+    >,
+    status_clock_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneStatusClockText>,
+            Without<PhoneHomeClockText>,
+            Without<PhoneStatusBatteryText>,
+            Without<PhoneHomeSummaryText>,
+            Without<PhoneAppTitleText>,
+            Without<PhoneSmsBadgeText>,
+        ),
+    >,
+    home_clock_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneHomeClockText>,
+            Without<PhoneStatusClockText>,
+            Without<PhoneStatusBatteryText>,
+            Without<PhoneHomeSummaryText>,
+            Without<PhoneAppTitleText>,
+            Without<PhoneSmsBadgeText>,
+        ),
+    >,
+    battery_text_q: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextColor),
+        (
+            With<PhoneStatusBatteryText>,
+            Without<PhoneStatusClockText>,
+            Without<PhoneHomeClockText>,
+            Without<PhoneHomeSummaryText>,
+            Without<PhoneAppTitleText>,
+            Without<PhoneSmsBadgeText>,
+        ),
+    >,
+    summary_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneHomeSummaryText>,
+            Without<PhoneStatusClockText>,
+            Without<PhoneHomeClockText>,
+            Without<PhoneStatusBatteryText>,
+            Without<PhoneAppTitleText>,
+            Without<PhoneSmsBadgeText>,
+        ),
+    >,
+    app_title_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneAppTitleText>,
+            Without<PhoneStatusClockText>,
+            Without<PhoneHomeClockText>,
+            Without<PhoneStatusBatteryText>,
+            Without<PhoneHomeSummaryText>,
+            Without<PhoneSmsBadgeText>,
+        ),
+    >,
+    sms_badge_text_q: Query<
+        'w,
+        's,
+        &'static mut Text,
+        (
+            With<PhoneSmsBadgeText>,
+            Without<PhoneStatusClockText>,
+            Without<PhoneHomeClockText>,
+            Without<PhoneStatusBatteryText>,
+            Without<PhoneHomeSummaryText>,
+            Without<PhoneAppTitleText>,
+        ),
+    >,
+    signal_bars_q: Query<'w, 's, (&'static SignalBarSegment, &'static mut BackgroundColor)>,
+}
+
+#[derive(Default)]
+struct AndroidPhoneUiCache {
+    last_signal: Option<u8>,
+    last_clock: Option<(u32, u32)>,
+    last_battery: Option<u8>,
+}
+
+fn sync_android_phone_ui(
+    phase: Res<GamePhase>,
+    intro_journey: Res<IntroJourney>,
+    phone: Res<PhoneState>,
+    mission: Res<MissionState>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut q: AndroidPhoneUiQueries,
+    mut cache: Local<AndroidPhoneUiCache>,
+) {
+    if cache.last_signal != Some(phone.signal_bars) {
+        cache.last_signal = Some(phone.signal_bars);
+        for (seg, mut bg) in &mut q.signal_bars_q {
+            bg.0 = if seg.0 < phone.signal_bars {
+                Color::srgba(0.76, 0.98, 0.84, 0.96)
+            } else {
+                Color::srgba(0.60, 0.68, 0.64, 0.28)
+            };
+        }
+    }
+
+    let (_day_num, _is_day, hour, minute, _wib) = extract_clock_parts(cycle.as_deref(), &mission);
+    if cache.last_clock != Some((hour, minute)) {
+        cache.last_clock = Some((hour, minute));
+        if let Ok(mut t) = q.status_clock_q.single_mut() {
+            t.0.clear();
+            let _ = write!(t.0, "{hour:02}:{minute:02}");
+        }
+        if let Ok(mut t) = q.home_clock_q.single_mut() {
+            t.0.clear();
+            let _ = write!(t.0, "{hour:02}:{minute:02}");
+        }
+    }
+
+    let batt = (phone.battery * 100.0).round().clamp(0.0, 100.0) as u8;
+    if cache.last_battery != Some(batt) {
+        cache.last_battery = Some(batt);
+        if let Ok((mut t, mut col)) = q.battery_text_q.single_mut() {
+            t.0.clear();
+            let _ = write!(t.0, "{batt}%");
+            col.0 = if batt <= 20 {
+                Color::srgb(0.96, 0.40, 0.36)
+            } else {
+                Color::srgb(0.88, 0.97, 0.90)
+            };
+        }
+    }
+
+    let forced_chat = (*phase == GamePhase::IntroSmsCutscene && intro_journey.arrived)
+        || *phase == GamePhase::ChapterComplete;
+    let show_home = !forced_chat && phone.active_tab == PhoneTab::Home;
+
+    if let Ok((mut vis, mut node)) = q.home_view_q.single_mut() {
+        let want_vis = if show_home {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        let want_disp = if show_home {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        if node.display != want_disp {
+            node.display = want_disp;
+        }
+    }
+
+    if let Ok((mut vis, mut node)) = q.app_view_q.single_mut() {
+        let want_vis = if !show_home {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        let want_disp = if !show_home {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        if node.display != want_disp {
+            node.display = want_disp;
+        }
+    }
+
+    if let Ok(mut vis) = q.back_btn_q.single_mut() {
+        let want_vis = if forced_chat {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+    }
+
+    if let Ok(mut vis) = q.sms_badge_root_q.single_mut() {
+        let want_vis = if phone.unread_messages > 0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+    }
+    if phone.unread_messages > 0 {
+        if let Ok(mut t) = q.sms_badge_text_q.single_mut() {
+            let s = phone.unread_messages.to_string();
+            if t.0 != s {
+                t.0 = s;
+            }
+        }
+    }
+    if let Ok(mut t) = q.summary_text_q.single_mut() {
+        let desired = if phone.unread_messages > 0 {
+            format!("{} pesan baru dari Pak Hendra", phone.unread_messages)
+        } else if phone.typing_active {
+            "Pak Hendra sedang mengetik...".to_owned()
+        } else {
+            "Sinyal Hutan Lemah • Sentuh ikon aplikasi".to_owned()
+        };
+        if t.0 != desired {
+            t.0 = desired;
+        }
+    }
+
+    if let Ok(mut t) = q.app_title_q.single_mut() {
+        let desired = if *phase == GamePhase::IntroSmsCutscene {
+            "Pesan • Serah Terima Pos"
+        } else if *phase == GamePhase::ChapterComplete {
+            "Pesan • Shift Selesai"
+        } else {
+            match phone.active_tab {
+                PhoneTab::Objective => "Catatan Tugas • Polhut",
+                _ => "Pesan • Pak Hendra",
+            }
+        };
+        if t.0 != desired {
+            t.0.clear();
+            t.0.push_str(desired);
         }
     }
 }

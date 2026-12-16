@@ -77,6 +77,10 @@ pub struct GameAssets {
     pub tree_bark: Option<Handle<Image>>,
     pub tree_foliage: Option<Handle<Image>>,
     pub forest_horizon: Option<Handle<Image>>,
+    pub phone_wallpaper: Option<Handle<Image>>,
+    pub phone_icon_messages: Option<Handle<Image>>,
+    pub phone_icon_notes: Option<Handle<Image>>,
+    pub phone_icon_camera: Option<Handle<Image>>,
     pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
@@ -100,6 +104,10 @@ impl GameAssets {
             tree_bark: None,
             tree_foliage: None,
             forest_horizon: None,
+            phone_wallpaper: None,
+            phone_icon_messages: None,
+            phone_icon_notes: None,
+            phone_icon_camera: None,
             grass_wind_shader: None,
             audio: HashMap::new(),
         }
@@ -117,6 +125,10 @@ impl GameAssets {
             self.forest_ground.as_ref(),
             self.tree_bark.as_ref(),
             self.tree_foliage.as_ref(),
+            self.phone_wallpaper.as_ref(),
+            self.phone_icon_messages.as_ref(),
+            self.phone_icon_notes.as_ref(),
+            self.phone_icon_camera.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -286,6 +298,10 @@ impl FromWorld for GameAssets {
         let tree_bark = load_optional(asset_server, "textures/tree_bark.png");
         let tree_foliage = load_optional(asset_server, "textures/tree_foliage.png");
         let forest_horizon = load_optional(asset_server, "textures/forest_horizon.png");
+        let phone_wallpaper = load_optional(asset_server, "textures/phone_wallpaper.png");
+        let phone_icon_messages = load_optional(asset_server, "textures/phone_icon_messages.png");
+        let phone_icon_notes = load_optional(asset_server, "textures/phone_icon_notes.png");
+        let phone_icon_camera = load_optional(asset_server, "textures/phone_icon_camera.png");
         let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
@@ -324,6 +340,10 @@ impl FromWorld for GameAssets {
             tree_bark,
             tree_foliage,
             forest_horizon,
+            phone_wallpaper,
+            phone_icon_messages,
+            phone_icon_notes,
+            phone_icon_camera,
             grass_wind_shader,
             audio,
         }
