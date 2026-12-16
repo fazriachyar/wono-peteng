@@ -1018,14 +1018,9 @@ fn is_mali_android_gpu() -> bool {
 #[cfg(target_os = "android")]
 fn android_render_plugin() -> bevy::render::RenderPlugin {
     use bevy::render::settings::{Backends, WgpuSettings};
-    let backends = if is_mali_android_gpu() {
-        Backends::GL
-    } else {
-        Backends::VULKAN
-    };
     bevy::render::RenderPlugin {
         render_creation: WgpuSettings {
-            backends: Some(backends),
+            backends: Some(Backends::VULKAN),
             ..default()
         }
         .into(),
@@ -1053,8 +1048,20 @@ pub fn main() {
     #[cfg(target_os = "android")]
     let default_plugins = default_plugins.set(android_render_plugin());
 
-    App::new()
-        .add_plugins(default_plugins)
+    let mut app = App::new();
+    app.add_plugins(default_plugins);
+    #[cfg(target_os = "android")]
+    if is_mali_android_gpu() {
+        use bevy::render::batching::gpu_preprocessing::{
+            GpuPreprocessingMode, GpuPreprocessingSupport,
+        };
+        use bevy::render::RenderApp;
+        app.sub_app_mut(RenderApp)
+            .insert_resource(GpuPreprocessingSupport {
+                max_supported_mode: GpuPreprocessingMode::None,
+            });
+    }
+    app
         .insert_resource(ClearColor(Color::srgb(0.04, 0.055, 0.08)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.42, 0.50, 0.68),

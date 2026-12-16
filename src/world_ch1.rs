@@ -4074,32 +4074,31 @@ fn spawn_asphalt_highway(
     });
 
     let road_z = 79.5_f32;
-    let seg_len = 8.0_f32;
-    let seg_mesh = meshes.add(Cuboid::new(seg_len + 0.06, 0.14, 7.6));
-    let shoulder_mesh = meshes.add(Cuboid::new(seg_len + 0.06, 0.10, 0.65));
+    let road_y = terrain_height_at(0.0, road_z) + 0.04;
+    let road_mesh = meshes.add(Cuboid::new(210.0, 0.14, 7.6));
+    let shoulder_mesh = meshes.add(Cuboid::new(210.0, 0.10, 0.70));
     let stripe_mesh = meshes.add(Cuboid::new(2.8, 0.02, 0.16));
 
-    for i in -13_i32..=12_i32 {
-        let x = i as f32 * seg_len + seg_len * 0.5;
-        let y = terrain_height_at(x, road_z) + 0.03;
+    commands.spawn((
+        Mesh3d(road_mesh),
+        MeshMaterial3d(asphalt_mat),
+        Transform::from_xyz(0.0, road_y, road_z),
+        crate::WorldCh1Entity,
+    ));
+    for sz in [road_z - 4.10, road_z + 4.10] {
         commands.spawn((
-            Mesh3d(seg_mesh.clone()),
-            MeshMaterial3d(asphalt_mat.clone()),
-            Transform::from_xyz(x, y, road_z),
+            Mesh3d(shoulder_mesh.clone()),
+            MeshMaterial3d(shoulder_mat.clone()),
+            Transform::from_xyz(0.0, road_y - 0.02, sz),
             crate::WorldCh1Entity,
         ));
-        for sz in [road_z - 4.05, road_z + 4.05] {
-            commands.spawn((
-                Mesh3d(shoulder_mesh.clone()),
-                MeshMaterial3d(shoulder_mat.clone()),
-                Transform::from_xyz(x, terrain_height_at(x, sz) + 0.01, sz),
-                crate::WorldCh1Entity,
-            ));
-        }
+    }
+    for i in -13_i32..=12_i32 {
+        let x = i as f32 * 8.0 + 4.0;
         commands.spawn((
             Mesh3d(stripe_mesh.clone()),
             MeshMaterial3d(stripe_mat.clone()),
-            Transform::from_xyz(x, y + 0.075, road_z),
+            Transform::from_xyz(x, road_y + 0.075, road_z),
             crate::WorldCh1Entity,
         ));
     }

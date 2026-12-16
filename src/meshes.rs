@@ -10,6 +10,10 @@ pub fn terrain_height_at(x: f32, z: f32) -> f32 {
     let house_dist = (dx * dx + dz * dz).sqrt();
     let flat_blend = smoothstep(0.0, 5.5, house_dist);
 
+    // Ratakan kontur tanah di sepanjang jalur jalan raya aspal (z in [74.3, 84.7])
+    let highway_dist = ((z - 79.5).abs() - 5.2).max(0.0);
+    let highway_blend = smoothstep(0.0, 4.5, highway_dist);
+
     let path_factor = if x.abs() < 2.2 { 0.45 } else { 1.0 };
 
     let rolling_hills = (x * 0.075).sin() * (z * 0.068).cos() * 2.15
@@ -18,7 +22,7 @@ pub fn terrain_height_at(x: f32, z: f32) -> f32 {
 
     let micro_undulation = (x * 0.45).sin() * (z * 0.42).cos() * 0.12;
 
-    flat_blend * (rolling_hills * path_factor + micro_undulation)
+    flat_blend * highway_blend * (rolling_hills * path_factor + micro_undulation)
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
