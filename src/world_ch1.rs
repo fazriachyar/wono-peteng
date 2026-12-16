@@ -116,6 +116,15 @@ pub struct Day2SupplyPickup;
 #[derive(Component)]
 pub struct Day2DarmaArchiveInteractable;
 
+#[derive(Component)]
+pub struct RoadSupplyCrateInteractable;
+
+#[derive(Component)]
+pub struct BaseSupplyDropoffInteractable;
+
+#[derive(Component)]
+pub struct BaseExpeditionBoardInteractable;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PropCullZone {
     PostInterior,
@@ -4539,7 +4548,7 @@ fn update_dynamic_music_and_night_call(
         }
     }
 
-    let in_ch2 = *phase == GamePhase::Playing && *active_world == crate::ActiveWorld::Chapter2;
+    let in_ch2 = *phase == GamePhase::Playing && *active_world != crate::ActiveWorld::Chapter1;
     if in_ch2 && ch2_music_q.is_empty() {
         if let Some(ent) = spawn_audio(
             &mut commands,
@@ -5024,6 +5033,62 @@ fn spawn_asphalt_highway(
             crate::WorldCh1Entity,
         ));
     }
+
+    // Tiang Kilometer KM 14 + Peti Supply Logistik Dinas di pinggir jalan aspal (bahu utara)
+    let supply_x = 4.6_f32;
+    let supply_z = road_z - 4.3;
+    let supply_y = terrain_height_at(supply_x, supply_z);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.28, 1.15, 0.22))),
+        MeshMaterial3d(mats.boundary_white.clone()),
+        Transform::from_xyz(supply_x + 1.35, supply_y + 0.57, supply_z),
+        crate::WorldCh1Entity,
+    ));
+    // Palet kayu di bahu jalan
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.15, 0.14, 0.92))),
+        MeshMaterial3d(mats.aged_wood.clone()),
+        Transform::from_xyz(supply_x, supply_y + 0.07, supply_z),
+        crate::WorldCh1Entity,
+    ));
+    // Peti Supply Dinas yang harus diambil dan diangkut Bima ke Pos Sektor IV
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.86, 0.62, 0.68))),
+        MeshMaterial3d(mats.folder_cardboard.clone()),
+        Transform::from_xyz(supply_x, supply_y + 0.45, supply_z),
+        Visibility::Visible,
+        RoadSupplyCrateInteractable,
+        crate::WorldCh1Entity,
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.78, 0.28),
+            intensity: 1_800.0,
+            range: 8.5,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(supply_x, supply_y + 1.25, supply_z),
+        crate::WorldCh1Entity,
+    ));
+
+    // Rak Logistik Base di teras depan Pos Sektor IV (titik bongkar Peti Supply Jalan Aspal)
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.25, 0.85, 0.68))),
+        MeshMaterial3d(mats.dark_timber.clone()),
+        Transform::from_xyz(-2.45, 0.56, 6.25),
+        BaseSupplyDropoffInteractable,
+        crate::WorldCh1Entity,
+    ));
+
+    // Papan Peta & Arsip Ekspedisi Multi-World di Ruang Arsip Pos Sektor IV
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.35, 1.05, 0.12))),
+        MeshMaterial3d(mats.paper_logbook.clone()),
+        Transform::from_xyz(2.55, 1.52, -1.15),
+        BaseExpeditionBoardInteractable,
+        crate::WorldCh1Entity,
+    ));
 }
 
 fn spawn_forest_horizon_ring(

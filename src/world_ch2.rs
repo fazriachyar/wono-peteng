@@ -55,6 +55,20 @@ pub struct Ch2ClueInteractable {
 pub struct Ch2ExitGateInteractable;
 
 #[derive(Component)]
+pub struct Ch2BlockedPathInteractable;
+
+#[derive(Component)]
+pub struct Ch2TrailMarkerInteractable {
+    pub placed: bool,
+}
+
+#[derive(Component)]
+pub struct Ch2RepeaterInteractable;
+
+#[derive(Component)]
+pub struct Ch2ToWorld3GateInteractable;
+
+#[derive(Component)]
 struct Ch2Guardian {
     base_pos: Vec3,
     phase: f32,
@@ -439,6 +453,49 @@ fn spawn_world_ch2(
         },
         WorldCh2Entity,
     ));
+
+    // 9. Rintangan pohon tumbang / ranting (butuh Parang dari Supply Jalan Aspal, 3 tebasan)
+    let blk_y = ch2_terrain_height_at(0.0, 12.0);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(4.2, 1.35, 1.15))),
+        MeshMaterial3d(mats.tree_bark.clone()),
+        Transform::from_xyz(0.0, blk_y + 0.68, 12.0),
+        Visibility::Visible,
+        Ch2BlockedPathInteractable,
+        WorldCh2Entity,
+    ));
+
+    // 10. 3 Titik Pemasangan Pita Reflektor Penanda Jalur
+    for (mx, mz) in [(-6.5_f32, -10.0_f32), (5.5, 18.0), (-4.0, 44.0)] {
+        let my = ch2_terrain_height_at(mx, mz);
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.24, 1.55, 0.24))),
+            MeshMaterial3d(mats.boundary_red.clone()),
+            Transform::from_xyz(mx, my + 0.78, mz),
+            Ch2TrailMarkerInteractable { placed: false },
+            WorldCh2Entity,
+        ));
+    }
+
+    // 11. Kotak Repeater HT Darurat di Mulut Gua (butuh Baterai Repeater dari Base)
+    let rep_y = ch2_terrain_height_at(4.2, 54.0);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.65, 0.95, 0.45))),
+        MeshMaterial3d(mats.genset_body.clone()),
+        Transform::from_xyz(4.2, rep_y + 0.48, 54.0),
+        Ch2RepeaterInteractable,
+        WorldCh2Entity,
+    ));
+
+    // 12. Lorong Gua Menuju World 3: Desa Kosong Dukuh Sela
+    let w3_y = ch2_terrain_height_at(0.0, 74.5);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.5, 2.1, 0.4))),
+        MeshMaterial3d(mats.firefly_glow.clone()),
+        Transform::from_xyz(0.0, w3_y + 1.05, 74.5),
+        Ch2ToWorld3GateInteractable,
+        WorldCh2Entity,
+    ));
 }
 
 fn update_ch2_atmosphere(
@@ -539,6 +596,34 @@ struct Ch2InteractionQueries<'w, 's> {
         Without<PlayerRoot>,
     >,
     exit_q: Query<'w, 's, &'static Transform, (With<Ch2ExitGateInteractable>, Without<PlayerRoot>)>,
+    blocked_q: Query<
+        'w,
+        's,
+        (&'static Transform, &'static mut Visibility),
+        (
+            With<Ch2BlockedPathInteractable>,
+            Without<PlayerRoot>,
+            Without<Day2SupplyPickup>,
+        ),
+    >,
+    marker_q: Query<
+        'w,
+        's,
+        (&'static Transform, &'static mut Ch2TrailMarkerInteractable),
+        Without<PlayerRoot>,
+    >,
+    repeater_q: Query<
+        'w,
+        's,
+        &'static Transform,
+        (With<Ch2RepeaterInteractable>, Without<PlayerRoot>),
+    >,
+    w3_gate_q: Query<
+        'w,
+        's,
+        &'static Transform,
+        (With<Ch2ToWorld3GateInteractable>, Without<PlayerRoot>),
+    >,
 }
 
 fn update_ch2_contextual_and_interactions(
@@ -553,6 +638,7 @@ fn update_ch2_contextual_and_interactions(
     mut ch2_mission: ResMut<Ch2MissionState>,
     mut contextual: ResMut<ContextualTarget>,
     mut doc_overlay: ResMut<crate::DocumentOverlayState>,
+    mut ext: ResMut<crate::ExtendedStoryState>,
     mut q: Ch2InteractionQueries,
 ) {
     if *phase != GamePhase::Playing {
@@ -639,6 +725,10 @@ fn update_ch2_contextual_and_interactions(
         return;
     }
 
+    if *active_world != ActiveWorld::Chapter2 {
+        return;
+    }
+
     // ActiveWorld::Chapter2
     if ch2_mission.camp_clue_found && !ch2_mission.log_book_found {
         let log_pos = Vec2::new(0.0, 69.0);
@@ -668,7 +758,7 @@ fn update_ch2_contextual_and_interactions(
                         doc_overlay.open_document(
                             "CATATAN PEMBALAK LIAR",
                             "Kamp Liar • Hutan Larangan",
-                            ""Kami tinggalkan gergaji dan kayu di Patok 3. Malam tadi petugas pos tua itu jalan lurus masuk ke arah gua sambil membawa senter yang berkedip. Tidak ada suara langkahnya. Jangan ada yang kembali ke sektor ini!"",
+                            "\"Kami tinggalkan gergaji dan kayu di Patok 3. Malam tadi petugas pos tua itu jalan lurus masuk ke arah gua sambil membawa senter yang berkedip. Tidak ada suara langkahnya. Jangan ada yang kembali ke sektor ini!\"",
                             false,
                         );
                     }
@@ -680,7 +770,7 @@ fn update_ch2_contextual_and_interactions(
                             "Jalur Tebing • Sinyal SOS Menguat",
                             "Lencana dinas Polisi Hutan bernomor register DARMA-04 tergeletak di samping senter yang kacanya retak.
 
-Di balik lencana tergores pesan singkat: "GUA = BATAS. JANGAN MENYAHUT."",
+Di balik lencana tergores pesan singkat: \"GUA = BATAS. JANGAN MENYAHUT.\"",
                             false,
                         );
                     }
@@ -690,15 +780,114 @@ Di balik lencana tergores pesan singkat: "GUA = BATAS. JANGAN MENYAHUT."",
                         doc_overlay.open_document(
                             "BUKU LOG TERAKHIR PAK DARMA",
                             "Ujung Gua Hutan Larangan",
-                            ""Hari ke-14. Patok 3 yang ditebang para pembalak bukan sekadar batas administratif—itu penanda batas lama Wono Peteng.
+                            "\"Hari ke-14. Patok 3 yang ditebang para pembalak bukan sekadar batas administratif—itu penanda batas lama Wono Peteng.
 
-Jika ada petugas baru yang menemukan buku ini: bawa kembali ke Pos Sektor IV, jangan lihat ke belakang di lorong gua, dan bersiaplah menuju Menara Pemancar. Kabut batas mulai melebar..."",
+Jika ada petugas baru yang menemukan buku ini: bawa kembali ke Pos Sektor IV, jangan lihat ke belakang di lorong gua, dan bersiaplah menuju Menara Pemancar. Kabut batas mulai melebar...\"",
                             false,
                         );
                     }
                 }
             }
             return;
+        }
+    }
+
+    // 1. Bersihkan Pohon Tumbang (butuh Parang dari Supply Jalan Aspal, 3 tebasan)
+    if let Ok((b_tf, mut b_vis)) = q.blocked_q.single_mut() {
+        if ext.ch2_path_clears >= 3 {
+            *b_vis = Visibility::Hidden;
+        } else {
+            let to_b = b_tf.translation - eye;
+            if to_b.length() <= 3.3 && to_b.normalize_or_zero().dot(forward) >= 0.78 {
+                contextual.label = Some("Babat Pohon Tumbang dengan Parang");
+                if controls.interact_just_pressed {
+                    if !ext.has_machete {
+                        ch2_mission.status_hint =
+                            "Jalur tertutup pohon tumbang! Pulang ke Pos Sektor IV & ambil Peti Supply di Jalan Aspal untuk Parang."
+                                .to_string();
+                    } else {
+                        ext.ch2_path_clears = (ext.ch2_path_clears + 1).min(3);
+                        ch2_mission.status_hint = if ext.ch2_path_clears < 3 {
+                            format!("Membabat ranting & pohon tumbang ({}/3)...", ext.ch2_path_clears)
+                        } else {
+                            *b_vis = Visibility::Hidden;
+                            "Jalur menuju mulut gua berhasil dibuka!".to_string()
+                        };
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    // 2. Pasang 3 Pita Reflektor Penanda Jalur di persimpangan hutan
+    for (m_tf, mut marker) in &mut q.marker_q {
+        if marker.placed {
+            continue;
+        }
+        let to_m = m_tf.translation - eye;
+        if to_m.length() <= 3.0 && to_m.normalize_or_zero().dot(forward) >= 0.78 {
+            contextual.label = Some("Pasang Pita Reflektor Penanda Jalur");
+            if controls.interact_just_pressed {
+                marker.placed = true;
+                ext.ch2_trail_markers_placed = (ext.ch2_trail_markers_placed + 1).min(3);
+                ch2_mission.status_hint = format!(
+                    "Pita reflektor terpasang ({}/3) agar tidak tersesat saat kabut tebal.",
+                    ext.ch2_trail_markers_placed
+                );
+                return;
+            }
+        }
+    }
+
+    // 3. Nyalakan Repeater HT Darurat di mulut gua (butuh Baterai Repeater dari Base)
+    if !ext.ch2_repeater_powered {
+        if let Ok(r_tf) = q.repeater_q.single() {
+            let to_r = r_tf.translation - eye;
+            if to_r.length() <= 3.1 && to_r.normalize_or_zero().dot(forward) >= 0.78 {
+                contextual.label = Some("Pasang Baterai Repeater HT Mulut Gua");
+                if controls.interact_just_pressed {
+                    if !ext.has_repeater_battery {
+                        ch2_mission.status_hint =
+                            "Repeater HT mati! Pulang ke Pos Sektor IV & bongkar Supply Jalan Aspal untuk Baterai Repeater."
+                                .to_string();
+                    } else {
+                        ext.ch2_repeater_powered = true;
+                        ch2_mission.status_hint =
+                            "Repeater HT menyala! Sinyal Pak Darma mengarah menembus gua ke Desa Kosong Dukuh Sela (World 3)."
+                                .to_string();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    // 4. Lorong Gua Menuju World 3: Desa Kosong Dukuh Sela
+    if let Ok(w3_tf) = q.w3_gate_q.single() {
+        let to_w3 = w3_tf.translation - eye;
+        if to_w3.length() <= 3.4 && to_w3.normalize_or_zero().dot(forward) >= 0.78 {
+            contextual.label = Some("Masuk Lorong Gua -> World 3 (Dukuh Sela)");
+            if controls.interact_just_pressed {
+                if !ext.ch2_repeater_powered || !ch2_mission.log_book_found {
+                    ch2_mission.status_hint =
+                        "Nyalakan Repeater HT Mulut Gua dan ambil Buku Log Terakhir dulu sebelum menembus ke World 3."
+                            .to_string();
+                } else {
+                    *active_world = ActiveWorld::World3DukuhSela;
+                    let y = crate::world_extended::extended_world_walkable_height(
+                        0.0,
+                        -30.0,
+                        ActiveWorld::World3DukuhSela,
+                    ) + 0.08;
+                    p_tf.translation = Vec3::new(0.0, y, -30.0);
+                    pending_start.target = Some(PendingStartTarget::World3Transition);
+                    pending_start.elapsed = 0.0;
+                    *phase = GamePhase::Loading;
+                    spawn_loading_screen_ui(&mut commands);
+                }
+                return;
+            }
         }
     }
 
@@ -719,6 +908,7 @@ Jika ada petugas baru yang menemukan buku ini: bawa kembali ke Pos Sektor IV, ja
                         "Kembali ke Pos Sektor IV. Anda dapat masuk ke Hutan Larangan lagi kapan saja."
                             .to_string();
                 }
+                ext.road_supply_available = true;
                 *active_world = ActiveWorld::Chapter1;
                 p_tf.translation = Vec3::new(0.0, terrain_height_at(0.0, -74.0) + 0.06, -74.0);
                 pending_start.target = Some(PendingStartTarget::Chapter1Return);

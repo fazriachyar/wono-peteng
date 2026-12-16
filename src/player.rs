@@ -1805,6 +1805,9 @@ fn compute_walkable_height(x: f32, z: f32, world: ActiveWorld) -> f32 {
     if world == ActiveWorld::Chapter2 {
         return ch2_terrain_height_at(x, z);
     }
+    if world != ActiveWorld::Chapter1 {
+        return crate::world_extended::extended_world_walkable_height(x, z, world);
+    }
     if x.abs() < 5.38 && z.abs() < 5.38 {
         return 0.14;
     }

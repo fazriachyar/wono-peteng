@@ -33,8 +33,10 @@ use player::{IntroJourney, PlayerPlugin};
 use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
 use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
 mod world_ch2;
+mod world_extended;
 use world_ch1::WorldCh1Plugin;
 use world_ch2::WorldCh2Plugin;
+use world_extended::WorldExtendedPlugin;
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GamePhase {
@@ -71,6 +73,10 @@ pub enum ActiveWorld {
     #[default]
     Chapter1,
     Chapter2,
+    World3DukuhSela,
+    World4MenaraApi,
+    World5PetilasanGua,
+    World6PuncakSura,
 }
 
 #[derive(Component)]
@@ -78,6 +84,84 @@ pub struct WorldCh1Entity;
 
 #[derive(Component)]
 pub struct WorldCh2Entity;
+
+#[derive(Component)]
+pub struct WorldExtendedEntity;
+
+#[derive(Resource, Debug, Clone)]
+pub struct ExtendedStoryState {
+    // Base Hub & Supply Jalan Aspal
+    pub road_supply_available: bool,
+    pub carrying_supply_crate: bool,
+    pub supply_crates_delivered: u32,
+    pub last_supply_drop_day: u32,
+    pub has_machete: bool,
+    pub has_repeater_battery: bool,
+    pub has_bolt_cutter_rope: bool,
+    pub has_bridge_planks: bool,
+    pub has_portable_lamp: bool,
+    pub archive_seal_order_decoded: bool,
+    // World 2 aktivitas lanjutan
+    pub ch2_path_clears: u8,
+    pub ch2_trail_markers_placed: u8,
+    pub ch2_repeater_powered: bool,
+    // World 3 — Desa Kosong Dukuh Sela
+    pub w3_houses_searched: u8,
+    pub w3_hall_lantern_lit: bool,
+    pub w3_radio_tuned_steps: u8,
+    // World 4 — Menara Pantau Api & Lembah Kabut
+    pub w4_bridge_planks_fixed: u8,
+    pub w4_tower_cables_fixed: u8,
+    pub w4_antenna_calibrated_steps: u8,
+    pub w4_tape2_collected: bool,
+    // World 5 — Petilasan Batu & Sungai Bawah Tanah
+    pub w5_cave_lamps_placed: u8,
+    pub w5_fragments_found: u8,
+    pub w5_patok_inspected: bool,
+    pub w5_patok_restored: bool,
+    // World 6 — Puncak Wono Peteng: Malam Purnama Sura
+    pub w6_lanterns_lit: u8,
+    pub w6_darma_found: bool,
+    pub w6_ending_reached: Option<u8>,
+    pub active_world_signal_distance_m: f32,
+    pub status_hint: String,
+}
+
+impl Default for ExtendedStoryState {
+    fn default() -> Self {
+        Self {
+            road_supply_available: true,
+            carrying_supply_crate: false,
+            supply_crates_delivered: 0,
+            last_supply_drop_day: 1,
+            has_machete: false,
+            has_repeater_battery: false,
+            has_bolt_cutter_rope: false,
+            has_bridge_planks: false,
+            has_portable_lamp: false,
+            archive_seal_order_decoded: false,
+            ch2_path_clears: 0,
+            ch2_trail_markers_placed: 0,
+            ch2_repeater_powered: false,
+            w3_houses_searched: 0,
+            w3_hall_lantern_lit: false,
+            w3_radio_tuned_steps: 0,
+            w4_bridge_planks_fixed: 0,
+            w4_tower_cables_fixed: 0,
+            w4_antenna_calibrated_steps: 0,
+            w4_tape2_collected: false,
+            w5_cave_lamps_placed: 0,
+            w5_fragments_found: 0,
+            w5_patok_inspected: false,
+            w5_patok_restored: false,
+            w6_lanterns_lit: 0,
+            w6_darma_found: false,
+            w6_ending_reached: None,
+            active_world_signal_distance_m: 95.0,
+            status_hint: String::new(),
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct TransientGameplayAudio;
@@ -118,6 +202,10 @@ pub enum PendingStartTarget {
     ContinueSave,
     Chapter2Transition,
     Chapter1Return,
+    World3Transition,
+    World4Transition,
+    World5Transition,
+    World6Transition,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -1134,11 +1222,13 @@ pub fn main() {
         .init_resource::<ActiveWorld>()
         .init_resource::<Ch2MissionState>()
         .init_resource::<DocumentOverlayState>()
+        .init_resource::<ExtendedStoryState>()
         .init_resource::<SharedEnvironmentMap>()
         .add_plugins((
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
             WorldCh2Plugin,
+            WorldExtendedPlugin,
             PlayerPlugin,
             PhonePlugin,
             VegetationAtmospherePlugin,
@@ -1352,7 +1442,19 @@ fn update_loading_screen(
                     "Memasuki Hutan Larangan (Chapter 2)...".to_string()
                 }
                 PendingStartTarget::Chapter1Return => {
-                    "Kembali ke Pos Sektor IV (Chapter 1)...".to_string()
+                    "Kembali ke Pos Sektor IV (Base Hub)...".to_string()
+                }
+                PendingStartTarget::World3Transition => {
+                    "Memasuki World 3: Desa Kosong Dukuh Sela...".to_string()
+                }
+                PendingStartTarget::World4Transition => {
+                    "Mendaki World 4: Menara Pantau Api & Lembah Kabut...".to_string()
+                }
+                PendingStartTarget::World5Transition => {
+                    "Menuruni World 5: Petilasan Batu & Sungai Bawah Tanah...".to_string()
+                }
+                PendingStartTarget::World6Transition => {
+                    "Menuju World 6: Puncak Wono Peteng (Malam Purnama Sura)...".to_string()
                 }
             };
         }
@@ -1370,7 +1472,11 @@ fn update_loading_screen(
                 PendingStartTarget::NewGame => GamePhase::IntroSmsCutscene,
                 PendingStartTarget::ContinueSave
                 | PendingStartTarget::Chapter2Transition
-                | PendingStartTarget::Chapter1Return => GamePhase::Playing,
+                | PendingStartTarget::Chapter1Return
+                | PendingStartTarget::World3Transition
+                | PendingStartTarget::World4Transition
+                | PendingStartTarget::World5Transition
+                | PendingStartTarget::World6Transition => GamePhase::Playing,
             };
         }
         return;

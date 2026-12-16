@@ -3984,6 +3984,7 @@ fn sync_hud_overlay(
     mission: Res<MissionState>,
     active_world: Option<Res<ActiveWorld>>,
     ch2_mission: Option<Res<Ch2MissionState>>,
+    ext_story: Option<Res<crate::ExtendedStoryState>>,
     cycle: Option<Res<DayNightCycle>>,
     stamina: Option<Res<StaminaState>>,
     contextual: Option<Res<ContextualTarget>>,
@@ -4605,13 +4606,47 @@ fn sync_hud_overlay(
                                 if mission.inspected_logbook { "Dibaca — Pos berdiri di atas batas Wono Peteng" } else { "Belum diperiksa" },
                                 if mission.archive_tape_played { "Diputar — 'Jangan buka pintu belakang'" } else { "Belum diputar" },
                                 if mission.warning_note_read { "Dibaca — Kunci pintu [L] & abaikan ketukan" } else { "Belum dibaca" },
-                                if camp_clue_found { "Ditemukan — Pembalak melihat petugas menuju gua" } else { "Belum ditemukan" },
-                                if badge_clue_found { "Ditemukan — Register DARMA-04 (Jalur Tebing)" } else { "Belum ditemukan" },
-                                if log_book_found { "Ditemukan — Patok 3 adalah penanda batas lama" } else { "Belum ditemukan" },
+                                if ch2_mission.as_deref().is_some_and(|c| c.camp_clue_found) { "Ditemukan — Pembalak melihat petugas menuju gua" } else { "Belum ditemukan" },
+                                if ch2_mission.as_deref().is_some_and(|c| c.badge_clue_found) { "Ditemukan — Register DARMA-04 (Jalur Tebing)" } else { "Belum ditemukan" },
+                                if ch2_mission.as_deref().is_some_and(|c| c.log_book_found) { "Ditemukan — Patok 3 adalah penanda batas lama" } else { "Belum ditemukan" },
                                 if mission.back_door_locked { "TERKUNCI RAPAT" } else { "Belum dikunci (tekan [L] dekat pintu)" },
                                 mission.night_calls_answered,
                                 if mission.night_calls_answered > 0 { " (Waspada: Pantangan terlanggar!)" } else { " (Patuh pantangan)" },
                             );
+                            if let Some(ext) = ext_story.as_deref() {
+                                let _ = write!(
+                                    body_txt.0,
+                                    "
+
+[LOGISTIK BASE & EKSPEDISI 6 WORLD]
+• Supply Jalan Aspal diantar: {} peti ({})
+• W2: Tebas {}/3 | Pita {}/3 | Repeater: {}
+• W3 Dukuh Sela: Rumah {}/4 | Radio AM: {}/3
+• W4 Menara Api: Jembatan {}/3 | Kabel {}/2 | Kalibrasi {}/3
+• W5 Gua Petilasan: Lampu {}/3 | Fragmen {}/3 | Segel: {}
+• W6 Puncak Sura: Lentera {}/3 | Ending: {}",
+                                    ext.supply_crates_delivered,
+                                    if ext.carrying_supply_crate { "Sedang mengangkut peti!" } else if ext.road_supply_available { "Ada peti baru di Jalan Aspal" } else { "Stok Base aman" },
+                                    ext.ch2_path_clears,
+                                    ext.ch2_trail_markers_placed,
+                                    if ext.ch2_repeater_powered { "ON" } else { "OFF" },
+                                    ext.w3_houses_searched,
+                                    ext.w3_radio_tuned_steps,
+                                    ext.w4_bridge_planks_fixed,
+                                    ext.w4_tower_cables_fixed,
+                                    ext.w4_antenna_calibrated_steps,
+                                    ext.w5_cave_lamps_placed,
+                                    ext.w5_fragments_found,
+                                    if ext.w5_patok_restored { "PULIH" } else if ext.archive_seal_order_decoded { "Urutan terpecahkan" } else { "Belum cocok di Base" },
+                                    ext.w6_lanterns_lit,
+                                    match ext.w6_ending_reached {
+                                        Some(1) => "1 — Selamat & Terjaga",
+                                        Some(2) => "2 — Pengganti Penjaga",
+                                        Some(3) => "3 — Terjebak Kabut",
+                                        _ => "Belum tercapai",
+                                    }
+                                );
+                            }
                         }
                         PhoneTab::Home | PhoneTab::Camera => {}
                     }
@@ -4805,6 +4840,7 @@ fn sync_android_phone_ui(
     mut phone: ResMut<PhoneState>,
     mission: Res<MissionState>,
     ch2_mission: Res<Ch2MissionState>,
+    ext_story: Option<Res<crate::ExtendedStoryState>>,
     cycle: Option<Res<DayNightCycle>>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut q: AndroidPhoneUiQueries,
@@ -4813,6 +4849,8 @@ fn sync_android_phone_ui(
     // Radar Sinyal SOS Real-Time (Hari 3 menuju Gerbang Hutan Larangan & Chapter 2 menuju Gua Pak Darma)
     let sos_distance_m: Option<f32> = if *active_world == ActiveWorld::Chapter2 {
         Some(ch2_mission.signal_distance_m)
+    } else if *active_world != ActiveWorld::Chapter1 {
+        ext_story.as_deref().map(|e| e.active_world_signal_distance_m)
     } else if mission.day3_sos_received {
         let p = player_q.single().map_or(Vec3::ZERO, |t| t.translation);
         Some(Vec2::new(p.x, p.z).distance(Vec2::new(0.0, -36.0)))
