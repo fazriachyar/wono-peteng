@@ -34,12 +34,13 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{EnvironmentMapLight, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
+use bevy::world_serialization::WorldAssetRoot;
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorGrabMode, CursorOptions};
 use bevy::window::PrimaryWindow;
 use std::collections::HashSet;
 use std::collections::VecDeque;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const INTRO_WALK_DURATION: f32 = 24.0;
 pub(crate) const INTRO_DEPARTURE_DURATION: f32 = 10.0;
@@ -67,6 +68,7 @@ impl Plugin for PlayerPlugin {
                     update_sleep_deprivation,
                     player_look_and_move,
                     update_contextual_target,
+                    tag_bima_glb_rig_parts,
                     animate_bima_body_and_hands,
                     handle_world_interactions,
                 )
@@ -251,6 +253,7 @@ pub struct PlayerCamera {
 #[derive(Component)]
 pub struct RightFlashlightArm {
     pub is_on: bool,
+    pub raise_alpha: f32,
 }
 
 #[derive(Component)]
@@ -383,6 +386,15 @@ pub(crate) struct WorldInteractionQueries<'w, 's> {
 
 #[derive(Component)]
 pub struct BimaLowerBody;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum BimaRigPart {
+    Torso,
+    RightLeg,
+    LeftLeg,
+    RightArm,
+    LeftArm,
+}
 
 #[cfg(target_os = "android")]
 #[derive(Component)]
@@ -888,6 +900,7 @@ fn spawn_bima_player(
     mut images: ResMut<Assets<Image>>,
     mut shared_env: Option<ResMut<crate::SharedEnvironmentMap>>,
     mats: Res<GameMaterials>,
+    game_assets: Res<GameAssets>,
     settings: Res<GraphicsSettings>,
     phase: Res<GamePhase>,
     existing_player: Query<(), With<PlayerRoot>>,
@@ -917,14 +930,27 @@ fn spawn_bima_player(
             },
         ))
         .with_children(|player| {
-            // 1. FISIK TUBUH BAWAH BIMA (Terlihat saat menunduk ke bawah)
+            // 1. FISIK TUBUH BIMA (Model 3D GLB rigged dengan animasi jalan, fallback prosedural)
+            let has_body_glb = game_assets.bima_body_scene.is_some();
+            let body_root_tf = if has_body_glb {
+                Transform::from_xyz(0.0, 0.73, 0.06)
+            } else {
+                Transform::from_xyz(0.0, 0.88, 0.04)
+            };
             player
                 .spawn((
-                    Transform::from_xyz(0.0, 0.88, 0.04),
+                    body_root_tf,
                     Visibility::default(),
                     BimaLowerBody,
                 ))
                 .with_children(|body| {
+                    if let Some(body_scene) = game_assets.bima_body_scene.clone() {
+                        body.spawn((
+                            WorldAssetRoot(body_scene),
+                            Transform::from_rotation(Quat::from_rotation_y(PI))
+                                .with_scale(Vec3::splat(0.73)),
+                        ));
+                    } else {
                     body.spawn((
                         Mesh3d(pm.torso_lower.clone()),
                         MeshMaterial3d(mats.bima_uniform.clone()),
@@ -972,6 +998,7 @@ fn spawn_bima_player(
                             NotShadowCaster,
                             Transform::from_xyz(side, -0.82, -0.04),
                         ));
+                    }
                     }
                 });
 
@@ -1063,57 +1090,41 @@ fn spawn_bima_player(
                 ));
             }
             cam_entity.with_children(|cam| {
-                    // --- TANGAN KANAN BIMA MEMEGANG SENTER 3D ---
+                    // --- TANGAN KANAN BIMA MEMEGANG SENTER 3D (GLB + animasi maju menyorot) ---
                     cam.spawn((
-                        Transform::from_xyz(0.24, -0.22, -0.34),
+                        Transform::from_xyz(0.28, -0.44, -0.22),
                         Visibility::Hidden,
-                        RightFlashlightArm { is_on: false },
+                        RightFlashlightArm {
+                            is_on: false,
+                            raise_alpha: 0.0,
+                        },
                         FlashlightInertia {
                             world_rotation: Quat::from_rotation_x(-0.04),
                         },
                     ))
                     .with_children(|arm| {
-                        arm.spawn((
-                            Mesh3d(pm.sleeve.clone()),
-                            MeshMaterial3d(mats.bima_uniform.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(0.02, -0.02, 0.04).with_rotation(Quat::from_euler(
-                                EulerRot::YXZ,
-                                -0.18,
-                                0.14,
-                                0.0,
-                            )),
-                        ))
-                        .with_children(|sleeve| {
-                            sleeve.spawn((
-                                Mesh3d(pm.sleeve_cuff_tab.clone()),
-                                MeshMaterial3d(mats.bima_boots.clone()),
-                                NotShadowCaster,
-                                Transform::from_xyz(0.039, 0.0, 0.098),
+                        if let Some(hand_scene) = game_assets.bima_hand_flashlight_scene.clone() {
+                            arm.spawn((
+                                WorldAssetRoot(hand_scene),
+                                Transform::from_xyz(0.0, -0.02, 0.02)
+                                    .with_rotation(Quat::from_euler(
+                                        EulerRot::YXZ,
+                                        PI - 0.14,
+                                        0.82,
+                                        0.435,
+                                    ))
+                                    .with_scale(Vec3::splat(0.30)),
                             ));
-                        });
-                        arm.spawn((
-                            Mesh3d(pm.hand_right),
-                            MeshMaterial3d(mats.bima_skin.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(0.0, 0.0, 0.02),
-                        ));
-                        arm.spawn((
-                            Mesh3d(pm.flashlight_body),
-                            MeshMaterial3d(mats.flashlight_body.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(0.0, 0.0, -0.02),
-                        ))
-                        .with_children(|fl| {
-                            fl.spawn((
+                            arm.spawn((
                                 Mesh3d(pm.flashlight_lens),
                                 MeshMaterial3d(mats.flashlight_lens_off.clone()),
                                 NotShadowCaster,
-                                Transform::from_xyz(0.0, 0.0, -0.146)
-                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                                Transform::from_xyz(-0.012, 0.078, -0.118)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(0.65)),
                                 FlashlightLensMesh,
                             ));
-                            fl.spawn((
+                            arm.spawn((
                                 SpotLight {
                                     color: Color::srgb(1.0, 0.96, 0.88),
                                     intensity: 0.0,
@@ -1126,10 +1137,65 @@ fn spawn_bima_player(
                                     shadow_normal_bias: 1.0,
                                     ..default()
                                 },
-                                Transform::from_xyz(0.0, 0.0, -0.16),
+                                Transform::from_xyz(-0.012, 0.080, -0.14),
                                 FlashlightBeam,
                             ));
-                        });
+                        } else {
+                            arm.spawn((
+                                Mesh3d(pm.sleeve.clone()),
+                                MeshMaterial3d(mats.bima_uniform.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.02, -0.02, 0.04).with_rotation(
+                                    Quat::from_euler(EulerRot::YXZ, -0.18, 0.14, 0.0),
+                                ),
+                            ))
+                            .with_children(|sleeve| {
+                                sleeve.spawn((
+                                    Mesh3d(pm.sleeve_cuff_tab.clone()),
+                                    MeshMaterial3d(mats.bima_boots.clone()),
+                                    NotShadowCaster,
+                                    Transform::from_xyz(0.039, 0.0, 0.098),
+                                ));
+                            });
+                            arm.spawn((
+                                Mesh3d(pm.hand_right),
+                                MeshMaterial3d(mats.bima_skin.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.0, 0.0, 0.02),
+                            ));
+                            arm.spawn((
+                                Mesh3d(pm.flashlight_body),
+                                MeshMaterial3d(mats.flashlight_body.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.0, 0.0, -0.02),
+                            ))
+                            .with_children(|fl| {
+                                fl.spawn((
+                                    Mesh3d(pm.flashlight_lens),
+                                    MeshMaterial3d(mats.flashlight_lens_off.clone()),
+                                    NotShadowCaster,
+                                    Transform::from_xyz(0.0, 0.0, -0.146)
+                                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                                    FlashlightLensMesh,
+                                ));
+                                fl.spawn((
+                                    SpotLight {
+                                        color: Color::srgb(1.0, 0.96, 0.88),
+                                        intensity: 0.0,
+                                        range: 80.0,
+                                        radius: 0.05,
+                                        inner_angle: 0.32,
+                                        outer_angle: 0.72,
+                                        shadow_maps_enabled: settings.quality.shadows_enabled(),
+                                        shadow_depth_bias: 0.03,
+                                        shadow_normal_bias: 1.0,
+                                        ..default()
+                                    },
+                                    Transform::from_xyz(0.0, 0.0, -0.16),
+                                    FlashlightBeam,
+                                ));
+                            });
+                        }
                     });
 
                     // --- TANGAN KIRI BIMA MEMEGANG SMARTPHONE 3D ---
@@ -1853,6 +1919,44 @@ fn resolve_horizontal_collisions(
     }
 }
 
+fn tag_bima_glb_rig_parts(
+    mut commands: Commands,
+    added_names: Query<(Entity, &Name), (Added<Name>, Without<BimaRigPart>)>,
+    added_meshes: Query<Entity, (Added<Mesh3d>, Without<NotShadowCaster>)>,
+    parents: Query<&ChildOf>,
+    rig_roots: Query<(), Or<(With<BimaLowerBody>, With<RightFlashlightArm>)>>,
+) {
+    for (entity, name) in &added_names {
+        let part = match name.as_str() {
+            "BimaTorso" => Some(BimaRigPart::Torso),
+            "BimaRightLeg" => Some(BimaRigPart::RightLeg),
+            "BimaLeftLeg" => Some(BimaRigPart::LeftLeg),
+            "BimaRightArm" => Some(BimaRigPart::RightArm),
+            "BimaLeftArm" => Some(BimaRigPart::LeftArm),
+            _ => None,
+        };
+        if let Some(rig_part) = part {
+            commands.entity(entity).insert(rig_part);
+        }
+    }
+
+    for entity in &added_meshes {
+        let mut cursor = entity;
+        for _ in 0..8 {
+            if let Ok(child_of) = parents.get(cursor) {
+                let parent = child_of.parent();
+                if rig_roots.contains(parent) {
+                    commands.entity(entity).insert(NotShadowCaster);
+                    break;
+                }
+                cursor = parent;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
 fn animate_bima_body_and_hands(
     time: Res<Time>,
     phase: Res<GamePhase>,
@@ -1869,9 +1973,37 @@ fn animate_bima_body_and_hands(
             &mut FlashlightInertia,
             &mut Visibility,
         ),
-        Without<LeftPhoneArm>,
+        (
+            Without<LeftPhoneArm>,
+            Without<BimaLowerBody>,
+            Without<BimaRigPart>,
+        ),
     >,
-    mut left_arm_q: Query<(&mut LeftPhoneArm, &mut Transform), Without<RightFlashlightArm>>,
+    mut left_arm_q: Query<
+        (&mut LeftPhoneArm, &mut Transform),
+        (
+            Without<RightFlashlightArm>,
+            Without<BimaLowerBody>,
+            Without<BimaRigPart>,
+        ),
+    >,
+    mut body_q: Query<
+        &mut Transform,
+        (
+            With<BimaLowerBody>,
+            Without<RightFlashlightArm>,
+            Without<LeftPhoneArm>,
+            Without<BimaRigPart>,
+        ),
+    >,
+    mut rig_parts_q: Query<
+        (&BimaRigPart, &mut Transform, &mut Visibility),
+        (
+            Without<RightFlashlightArm>,
+            Without<LeftPhoneArm>,
+            Without<BimaLowerBody>,
+        ),
+    >,
     mut beam_q: Query<&mut SpotLight, With<FlashlightBeam>>,
     mut lens_q: Query<&mut MeshMaterial3d<StandardMaterial>, With<FlashlightLensMesh>>,
     mut prev_daytime: Local<Option<bool>>,
@@ -1881,6 +2013,8 @@ fn animate_bima_body_and_hands(
         return;
     };
 
+    let walk_speed = player.movement_velocity.length();
+    let walk_amp = (walk_speed / 3.8).clamp(0.0, 1.0);
     let bob_x = (player.walk_bob_timer).cos() * 0.012;
     let bob_y = (player.walk_bob_timer * 2.0).sin() * 0.010;
 
@@ -1888,21 +2022,42 @@ fn animate_bima_body_and_hands(
     let entered_night = *prev_daytime == Some(true) && !is_daytime;
     *prev_daytime = Some(is_daytime);
 
+    let mut flashlight_active = false;
     if let Ok((mut arm, mut r_tf, mut inertia, mut r_vis)) = right_arm_q.single_mut() {
-        let target_pos = Vec3::new(
+        if (horror_focus.is_active() || entered_night) && !arm.is_on {
+            arm.is_on = true;
+            for mut beam in &mut beam_q {
+                beam.intensity = 950_000.0;
+            }
+            for mut lens in &mut lens_q {
+                lens.0 = mats.flashlight_lens_on.clone();
+            }
+        }
+        flashlight_active = arm.is_on;
+
+        // Animasi mulus tangan kanan maju ke depan saat menyorot senter
+        let target_raise = if arm.is_on { 1.0 } else { 0.0 };
+        arm.raise_alpha += (target_raise - arm.raise_alpha) * (dt * 9.5).min(1.0);
+        let smooth_raise = arm.raise_alpha * arm.raise_alpha * (3.0 - 2.0 * arm.raise_alpha);
+
+        let lowered_pos = Vec3::new(0.28 + bob_x, -0.44 + bob_y, -0.20);
+        let aimed_pos = Vec3::new(
             0.23 + bob_x + player.sway_offset.x,
-            -0.21 + bob_y + player.sway_offset.y,
-            -0.33,
+            -0.23 + bob_y + player.sway_offset.y,
+            -0.42,
         );
+        let target_pos = lowered_pos.lerp(aimed_pos, smooth_raise);
         r_tf.translation = r_tf.translation.lerp(target_pos, (dt * 14.0).min(1.0));
+
         let camera_world_rotation = Quat::from_rotation_y(player.yaw)
             * Quat::from_rotation_x(player.pitch)
             * Quat::from_rotation_z(player.camera_roll);
+        let raise_pitch = (1.0 - smooth_raise) * -0.42;
         let hand_sway = Quat::from_euler(
             EulerRot::YXZ,
             player.sway_offset.x * 1.8,
-            player.sway_offset.y * 1.8,
-            -0.08 + bob_x * 2.5,
+            player.sway_offset.y * 1.8 + raise_pitch,
+            -0.06 + bob_x * 2.5,
         );
         let target_world_rotation = if horror_focus.is_active() {
             camera_world_rotation
@@ -1916,15 +2071,6 @@ fn animate_bima_body_and_hands(
             .slerp(target_world_rotation, inertia_blend);
         r_tf.rotation = camera_world_rotation.inverse() * inertia.world_rotation;
 
-        if (horror_focus.is_active() || entered_night) && !arm.is_on {
-            arm.is_on = true;
-            for mut beam in &mut beam_q {
-                beam.intensity = 950_000.0;
-            }
-            for mut lens in &mut lens_q {
-                lens.0 = mats.flashlight_lens_on.clone();
-            }
-        }
         if arm.is_on && horror_focus.trauma > 0.35 {
             for mut beam in &mut beam_q {
                 beam.intensity = 1_250_000.0;
@@ -1934,11 +2080,58 @@ fn animate_bima_body_and_hands(
                 beam.intensity = 950_000.0;
             }
         }
-        *r_vis = if arm.is_on {
+        *r_vis = if arm.is_on || arm.raise_alpha > 0.02 {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+    }
+
+    // Animasi tubuh Bima (kaki melangkah, lengan mengayun, badan ikut naik-turun saat berjalan)
+    let stride = (player.walk_bob_timer).sin() * 0.36 * walk_amp;
+    let arm_swing = (player.walk_bob_timer).sin() * 0.24 * walk_amp;
+    let breath = (time.elapsed_secs() * 1.65).sin() * 0.008;
+    let body_bounce = (player.walk_bob_timer * 2.0).sin().abs() * 0.022 * walk_amp;
+
+    if let Ok(mut body_tf) = body_q.single_mut() {
+        body_tf.translation.y = 0.73 + body_bounce + breath * 0.4;
+        body_tf.rotation = Quat::from_euler(EulerRot::YXZ, stride * 0.08, 0.0, -stride * 0.03);
+    }
+
+    let rig_lerp = (dt * 12.0).min(1.0);
+    for (part, mut tf, mut vis) in &mut rig_parts_q {
+        match part {
+            BimaRigPart::Torso => {
+                let target = Quat::from_euler(EulerRot::YXZ, stride * 0.10, breath, stride * 0.03);
+                tf.rotation = tf.rotation.slerp(target, rig_lerp);
+            }
+            BimaRigPart::RightLeg => {
+                let target = Quat::from_rotation_x(stride);
+                tf.rotation = tf.rotation.slerp(target, rig_lerp);
+            }
+            BimaRigPart::LeftLeg => {
+                let target = Quat::from_rotation_x(-stride);
+                tf.rotation = tf.rotation.slerp(target, rig_lerp);
+            }
+            BimaRigPart::RightArm => {
+                *vis = if flashlight_active {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+                let target = Quat::from_rotation_x(-arm_swing);
+                tf.rotation = tf.rotation.slerp(target, rig_lerp);
+            }
+            BimaRigPart::LeftArm => {
+                *vis = if phase.is_in_gameplay() && phone.is_open {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+                let target = Quat::from_rotation_x(arm_swing);
+                tf.rotation = tf.rotation.slerp(target, rig_lerp);
+            }
+        }
     }
 
     if let Ok((mut l_arm, mut l_tf)) = left_arm_q.single_mut() {

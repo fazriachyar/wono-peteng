@@ -64,6 +64,8 @@ impl AssetLoadProgress {
 pub struct GameAssets {
     pub radio_scene: Option<Handle<WorldAsset>>,
     pub generator_scene: Option<Handle<WorldAsset>>,
+    pub bima_body_scene: Option<Handle<WorldAsset>>,
+    pub bima_hand_flashlight_scene: Option<Handle<WorldAsset>>,
     pub weathered_wall: Option<Handle<Image>>,
     pub heritage_tile: Option<Handle<Image>>,
     pub wood_teak: Option<Handle<Image>>,
@@ -82,6 +84,8 @@ impl GameAssets {
         Self {
             radio_scene: None,
             generator_scene: None,
+            bima_body_scene: None,
+            bima_hand_flashlight_scene: None,
             weathered_wall: None,
             heritage_tile: None,
             wood_teak: None,
@@ -139,7 +143,12 @@ impl GameAssets {
             }
         }
 
-        for scene in [&self.radio_scene, &self.generator_scene] {
+        for scene in [
+            &self.radio_scene,
+            &self.generator_scene,
+            &self.bima_body_scene,
+            &self.bima_hand_flashlight_scene,
+        ] {
             if let Some(handle) = scene {
                 total += 1;
                 if matches!(
@@ -251,6 +260,9 @@ impl FromWorld for GameAssets {
 
         let radio_scene = load_optional(asset_server, "models/radio_ht.glb#Scene0");
         let generator_scene = load_optional(asset_server, "models/genset.glb#Scene0");
+        let bima_body_scene = load_optional(asset_server, "models/bima_body.glb#Scene0");
+        let bima_hand_flashlight_scene =
+            load_optional(asset_server, "models/bima_hand_flashlight.glb#Scene0");
         let weathered_wall = load_optional(asset_server, "textures/weathered_wall.png");
         let heritage_tile = load_optional(asset_server, "textures/heritage_tile.png");
         let wood_teak = load_optional(asset_server, "textures/wood_teak.png");
@@ -284,6 +296,8 @@ impl FromWorld for GameAssets {
         Self {
             radio_scene,
             generator_scene,
+            bima_body_scene,
+            bima_hand_flashlight_scene,
             weathered_wall,
             heritage_tile,
             wood_teak,
