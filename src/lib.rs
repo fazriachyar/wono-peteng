@@ -5,7 +5,7 @@ use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
-use bevy::light::{DirectionalLightShadowMap, EnvironmentMapLight, ShadowFilteringMethod};
+use bevy::light::{EnvironmentMapLight, ShadowFilteringMethod};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::picking::Pickable;
 use bevy::post_process::bloom::Bloom;
@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use bevy::ui::{GlobalZIndex, UiGlobalTransform};
 use bevy::ui_widgets::Button;
-use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowFocused, WindowMode};
+use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 use bevy_flora::TreePool;
 
 mod assets;
@@ -30,7 +30,9 @@ use phone_system::PhonePlugin;
 use player::{IntroJourney, PlayerPlugin};
 use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
 use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
+mod world_ch2;
 use world_ch1::WorldCh1Plugin;
+use world_ch2::WorldCh2Plugin;
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GamePhase {
@@ -40,12 +42,13 @@ pub enum GamePhase {
     IntroSmsCutscene,
     Playing,
     ChapterComplete,
+    GameOver,
 }
 
 impl GamePhase {
     #[inline]
     pub fn is_pregame(self) -> bool {
-        matches!(self, Self::Loading | Self::MainMenu)
+        matches!(self, Self::Loading | Self::MainMenu | Self::GameOver)
     }
 
     #[inline]
@@ -61,10 +64,36 @@ pub enum GameplayVegetationState {
     ActiveGameplay,
 }
 
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActiveWorld {
+    #[default]
+    Chapter1,
+    Chapter2,
+}
+
+#[derive(Component)]
+pub struct WorldCh1Entity;
+
+#[derive(Component)]
+pub struct WorldCh2Entity;
+
+#[derive(Resource, Default, Debug, Clone)]
+pub struct Ch2MissionState {
+    pub entered: bool,
+    pub camp_clue_found: bool,
+    pub badge_clue_found: bool,
+    pub log_book_found: bool,
+    pub escaped_forest: bool,
+    pub signal_distance_m: f32,
+    pub status_hint: String,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PendingStartTarget {
     NewGame,
     ContinueSave,
+    Chapter2Transition,
+    Chapter1Return,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -539,8 +568,12 @@ pub struct MissionState {
     pub poison_timer: f32,
     pub generator_fuel_checked: bool,
     pub day_shift_reported: bool,
+    pub day2_patok_rechecked: bool,
+    pub day2_supply_collected: bool,
+    pub day2_darma_note_read: bool,
     pub day3_fuel_refilled: bool,
     pub day3_lines_repaired: u8,
+    pub day3_sos_received: bool,
     pub is_daytime: bool,
     pub has_slept_tonight: bool,
     pub save_count: u32,
@@ -592,6 +625,23 @@ impl MissionState {
             .iter()
             .filter(|inspected| **inspected)
             .count()
+    }
+
+    pub fn day1_night_complete(&self) -> bool {
+        self.generator_running
+            && self.house_lights_on
+            && self.radio_instructions_received
+            && self.powered_hut_count() == 3
+            && self.archive_investigation_complete()
+            && self.kitchen_window_checked
+    }
+
+    pub fn day2_quests_complete(&self) -> bool {
+        self.day2_patok_rechecked && self.day2_supply_collected && self.day2_darma_note_read
+    }
+
+    pub fn day3_quests_complete(&self) -> bool {
+        self.day3_fuel_refilled && self.day3_lines_repaired >= 2
     }
 
     pub fn boundary_patrol_complete(&self) -> bool {
@@ -719,8 +769,12 @@ impl Default for MissionState {
             poison_timer: 0.0,
             generator_fuel_checked: false,
             day_shift_reported: false,
+            day2_patok_rechecked: false,
+            day2_supply_collected: false,
+            day2_darma_note_read: false,
             day3_fuel_refilled: false,
             day3_lines_repaired: 0,
+            day3_sos_received: false,
             is_daytime: true,
             has_slept_tonight: false,
             save_count: 0,
@@ -818,7 +872,7 @@ impl InventoryState {
 
 pub fn save_game_state(mission: &MissionState, cycle: &DayNightCycle) -> bool {
     let payload = format!(
-        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\nhunger={:.2}\ngenerator_fuel_checked={}\nday_shift_reported={}\nday3_fuel_refilled={}\nday3_lines_repaired={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
+        "day_number={}\nhour_of_day={:.4}\nsave_count={}\nhealth={:.2}\nhunger={:.2}\ngenerator_fuel_checked={}\nday_shift_reported={}\nday2_patok_rechecked={}\nday2_supply_collected={}\nday2_darma_note_read={}\nday3_fuel_refilled={}\nday3_lines_repaired={}\nday3_sos_received={}\ngenerator_running={}\nhouse_lights_on={}\nradio_instructions_received={}\nlogging_evidence_found={}\nlogging_evidence_reported={}\nboundary_0={}\nboundary_1={}\nboundary_2={}\nboundary_3={}\nhut_0={}\nhut_1={}\nhut_2={}\n",
         cycle.day_number,
         cycle.hour_of_day,
         mission.save_count,
@@ -826,8 +880,12 @@ pub fn save_game_state(mission: &MissionState, cycle: &DayNightCycle) -> bool {
         mission.hunger,
         mission.generator_fuel_checked,
         mission.day_shift_reported,
+        mission.day2_patok_rechecked,
+        mission.day2_supply_collected,
+        mission.day2_darma_note_read,
         mission.day3_fuel_refilled,
         mission.day3_lines_repaired,
+        mission.day3_sos_received,
         mission.generator_running,
         mission.house_lights_on,
         mission.radio_instructions_received,
@@ -880,12 +938,16 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
                 }
             }
             "day_shift_reported" => mission.day_shift_reported = v == "true",
+            "day2_patok_rechecked" => mission.day2_patok_rechecked = v == "true",
+            "day2_supply_collected" => mission.day2_supply_collected = v == "true",
+            "day2_darma_note_read" => mission.day2_darma_note_read = v == "true",
             "day3_fuel_refilled" => mission.day3_fuel_refilled = v == "true",
             "day3_lines_repaired" => {
                 if let Ok(val) = v.parse::<u8>() {
                     mission.day3_lines_repaired = val.min(2);
                 }
             }
+            "day3_sos_received" => mission.day3_sos_received = v == "true",
             "generator_running" => mission.generator_running = v == "true",
             "house_lights_on" => mission.house_lights_on = v == "true",
             "radio_instructions_received" => mission.radio_instructions_received = v == "true",
@@ -948,9 +1010,12 @@ pub fn main() {
         .insert_resource(MissionState::default())
         .init_resource::<InventoryState>()
         .init_resource::<PendingGameStart>()
+        .init_resource::<ActiveWorld>()
+        .init_resource::<Ch2MissionState>()
         .add_plugins((
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
+            WorldCh2Plugin,
             PlayerPlugin,
             PhonePlugin,
             VegetationAtmospherePlugin,
@@ -961,6 +1026,7 @@ pub fn main() {
                 configure_cluster_settings,
                 setup_loading_screen,
                 setup_pause_overlay,
+                setup_game_over_overlay,
                 #[cfg(target_os = "android")]
                 enable_android_immersive_fullscreen,
             ),
@@ -973,8 +1039,10 @@ pub fn main() {
                 scroll_settings_panel_system,
                 handle_main_menu_interactions,
                 handle_pause_interactions,
+                handle_game_over_interactions,
                 sync_main_menu_panels,
                 sync_pause_overlay,
+                sync_game_over_overlay,
                 sync_graphics_labels,
                 update_day_night_cycle,
                 apply_graphics_settings,
@@ -1001,7 +1069,7 @@ fn setup_loading_screen(mut commands: Commands) {
     spawn_loading_screen_ui(&mut commands);
 }
 
-fn spawn_loading_screen_ui(commands: &mut Commands) {
+pub(crate) fn spawn_loading_screen_ui(commands: &mut Commands) {
     commands.spawn((Camera2d, LoadingCamera));
     commands
         .spawn((
@@ -1156,6 +1224,12 @@ fn update_loading_screen(
                 PendingStartTarget::ContinueSave => {
                     "Memuat data patroli tersimpan...".to_string()
                 }
+                PendingStartTarget::Chapter2Transition => {
+                    "Memasuki Hutan Larangan (Chapter 2)...".to_string()
+                }
+                PendingStartTarget::Chapter1Return => {
+                    "Kembali ke Pos Sektor IV (Chapter 1)...".to_string()
+                }
             };
         }
 
@@ -1170,7 +1244,9 @@ fn update_loading_screen(
             pending_start.elapsed = 0.0;
             *phase = match target {
                 PendingStartTarget::NewGame => GamePhase::IntroSmsCutscene,
-                PendingStartTarget::ContinueSave => GamePhase::Playing,
+                PendingStartTarget::ContinueSave
+                | PendingStartTarget::Chapter2Transition
+                | PendingStartTarget::Chapter1Return => GamePhase::Playing,
             };
         }
         return;
@@ -2317,6 +2393,8 @@ fn spawn_pause_button(parent: &mut ChildSpawnerCommands, label: &str, action: Pa
 fn handle_pause_interactions(
     mut commands: Commands,
     mut phase: ResMut<GamePhase>,
+    mut active_world: ResMut<ActiveWorld>,
+    mut ch2_mission: ResMut<Ch2MissionState>,
     mut page: ResMut<MenuPage>,
     mut paused: ResMut<GamePaused>,
     mut pause_page: ResMut<PausePage>,
@@ -2393,6 +2471,8 @@ fn handle_pause_interactions(
                         *pause_page = PausePage::Menu;
                     }
                     PauseAction::ReturnToMainMenu => {
+                        *active_world = ActiveWorld::Chapter1;
+                        *ch2_mission = Ch2MissionState::default();
                         for player_entity in &player_root_q {
                             commands.entity(player_entity).despawn();
                         }
@@ -2512,6 +2592,213 @@ fn sync_pause_overlay(
         let active = show && panel.0 == *pause_page;
         node.display = if active { Display::Flex } else { Display::None };
         *vis = if active { Visibility::Visible } else { Visibility::Hidden };
+    }
+}
+
+
+#[derive(Component)]
+struct GameOverOverlayRoot;
+
+#[derive(Component, Clone, Copy)]
+enum GameOverAction {
+    LoadLastSave,
+    ReturnToMainMenu,
+}
+
+fn setup_game_over_overlay(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0),
+                left: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.06, 0.01, 0.01, 0.86)),
+            Visibility::Hidden,
+            GlobalZIndex(260),
+            GameOverOverlayRoot,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    width: Val::Px(360.0),
+                    padding: UiRect::all(Val::Px(24.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(14.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.04, 0.02, 0.02, 0.96)),
+                BorderColor::all(Color::srgba(0.75, 0.22, 0.20, 0.85)),
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    Text::new("GAME OVER"),
+                    TextFont {
+                        font_size: FontSize::Px(32.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.95, 0.28, 0.24)),
+                ));
+                card.spawn((
+                    Text::new("Bima kehabisan nyawa di tengah hutan."),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgba(0.88, 0.82, 0.80, 0.88)),
+                ));
+                for (label, action) in [
+                    ("Muat Save Terakhir", GameOverAction::LoadLastSave),
+                    ("Kembali ke Main Menu", GameOverAction::ReturnToMainMenu),
+                ] {
+                    card.spawn((
+                        Button,
+                        Interaction::None,
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(46.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.12, 0.05, 0.05, 0.92)),
+                        BorderColor::all(Color::srgba(0.55, 0.26, 0.24, 0.82)),
+                        action,
+                    ))
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new(label),
+                            TextFont {
+                                font_size: FontSize::Px(15.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.96, 0.92, 0.90)),
+                            Pickable::IGNORE,
+                        ));
+                    });
+                }
+            });
+        });
+}
+
+fn sync_game_over_overlay(
+    phase: Res<GamePhase>,
+    mut root_q: Query<(&mut Node, &mut Visibility), With<GameOverOverlayRoot>>,
+) {
+    let show = *phase == GamePhase::GameOver;
+    for (mut node, mut vis) in &mut root_q {
+        node.display = if show { Display::Flex } else { Display::None };
+        *vis = if show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_game_over_interactions(
+    mut commands: Commands,
+    mut phase: ResMut<GamePhase>,
+    mut active_world: ResMut<ActiveWorld>,
+    mut ch2_mission: ResMut<Ch2MissionState>,
+    mut mission: ResMut<MissionState>,
+    mut cycle: ResMut<DayNightCycle>,
+    mut page: ResMut<MenuPage>,
+    settings: Res<GraphicsSettings>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    touches: Option<Res<Touches>>,
+    mut buttons: Query<
+        (
+            Ref<Interaction>,
+            &GameOverAction,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Option<&UiGlobalTransform>,
+            Option<&ComputedNode>,
+            Option<&InheritedVisibility>,
+        ),
+        With<Button>,
+    >,
+    player_root_q: Query<Entity, With<player::PlayerRoot>>,
+) {
+    if *phase != GamePhase::GameOver {
+        return;
+    }
+    for (interaction, action, mut bg, mut border, gt_opt, computed_opt, vis_opt) in &mut buttons {
+        if !vis_opt.is_none_or(|v| v.get()) {
+            continue;
+        }
+        let touch_pressed = match (touches.as_ref(), gt_opt, computed_opt) {
+            (Some(touches_res), Some(gt), Some(computed)) => {
+                let center = gt.affine().translation;
+                let half = computed.size() * 0.5;
+                touches_res.iter_just_pressed().any(|t| {
+                    let p = t.position();
+                    (p.x - center.x).abs() <= half.x + 14.0
+                        && (p.y - center.y).abs() <= half.y + 14.0
+                })
+            }
+            _ => false,
+        };
+        let effective = if touch_pressed {
+            Interaction::Pressed
+        } else if interaction.is_changed() {
+            *interaction
+        } else {
+            continue;
+        };
+        match effective {
+            Interaction::Pressed => match action {
+                GameOverAction::LoadLastSave => {
+                    *active_world = ActiveWorld::Chapter1;
+                    *ch2_mission = Ch2MissionState::default();
+                    if load_game_state(&mut mission, &mut cycle) {
+                        for e in &player_root_q {
+                            commands.entity(e).despawn();
+                        }
+                        *phase = GamePhase::Playing;
+                    } else {
+                        *mission = MissionState::default();
+                        *cycle = DayNightCycle::default();
+                        for e in &player_root_q {
+                            commands.entity(e).despawn();
+                        }
+                        *phase = GamePhase::IntroSmsCutscene;
+                    }
+                }
+                GameOverAction::ReturnToMainMenu => {
+                    *active_world = ActiveWorld::Chapter1;
+                    *ch2_mission = Ch2MissionState::default();
+                    for e in &player_root_q {
+                        commands.entity(e).despawn();
+                    }
+                    *page = MenuPage::Main;
+                    *phase = GamePhase::MainMenu;
+                    if let Some(ref mut imgs) = images {
+                        spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+                    }
+                }
+            },
+            Interaction::Hovered => {
+                *bg = BackgroundColor(Color::srgb(0.22, 0.08, 0.08));
+                *border = BorderColor::all(Color::srgb(0.85, 0.35, 0.32));
+            }
+            Interaction::None => {
+                *bg = BackgroundColor(Color::srgba(0.12, 0.05, 0.05, 0.92));
+                *border = BorderColor::all(Color::srgba(0.55, 0.26, 0.24, 0.82));
+            }
+        }
     }
 }
 
@@ -2945,6 +3232,7 @@ mod tests {
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
                 brightness: 400.0,
+                affects_lightmapped_meshes: true,
             })
             .insert_resource(ClearColor(Color::BLACK))
             .add_systems(Update, apply_graphics_settings);
@@ -2956,6 +3244,7 @@ mod tests {
                 player::PlayerCamera {
                     base_fov: std::f32::consts::FRAC_PI_4,
                     focus_zoom: 0.0,
+                    sprint_fov_alpha: 0.0,
                 },
             ))
             .id();

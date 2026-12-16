@@ -68,6 +68,51 @@ const REMOTE_HUTS: [RemoteHutLayout; 3] = [
     },
 ];
 
+
+fn is_ch1_active(world: Option<Res<crate::ActiveWorld>>) -> bool {
+    world.is_none_or(|w| *w == crate::ActiveWorld::Chapter1)
+}
+
+#[derive(Component)]
+pub struct ForbiddenGateInteractable;
+
+#[derive(Component)]
+pub struct Day2SupplyPickup;
+
+#[derive(Component)]
+pub struct Day2DarmaArchiveInteractable;
+
+fn despawn_world_ch1_on_switch(
+    mut commands: Commands,
+    active_world: Option<Res<crate::ActiveWorld>>,
+    ch1_q: Query<
+        Entity,
+        (
+            Or<(
+                With<crate::WorldCh1Entity>,
+                With<PointLight>,
+                With<DirectionalLight>,
+                With<WallCollider>,
+                With<HingedDoor>,
+                With<NightParticle>,
+                With<MainMenuCloud>,
+                With<MenuRainDrop>,
+                With<HorrorEntity>,
+            )>,
+            Without<crate::WorldCh2Entity>,
+        ),
+    >,
+) {
+    if active_world.as_deref().copied().unwrap_or(crate::ActiveWorld::Chapter1)
+        != crate::ActiveWorld::Chapter2
+    {
+        return;
+    }
+    for entity in &ch1_q {
+        commands.entity(entity).despawn();
+    }
+}
+
 pub struct WorldCh1Plugin;
 
 impl Plugin for WorldCh1Plugin {
@@ -90,14 +135,15 @@ impl Plugin for WorldCh1Plugin {
             .add_systems(
                 Update,
                 (
-                    spawn_world_ch1,
-                    animate_night_particles,
-                    animate_main_menu_weather,
-                    enforce_world_lighting_and_fog,
-                    keep_nearest_point_shadows,
-                    sync_optional_model_visibility,
-                    update_spatial_audio_volumes,
-                    resolve_failed_audio_players,
+                    despawn_world_ch1_on_switch,
+                    spawn_world_ch1.run_if(is_ch1_active),
+                    animate_night_particles.run_if(is_ch1_active),
+                    animate_main_menu_weather.run_if(is_ch1_active),
+                    enforce_world_lighting_and_fog.run_if(is_ch1_active),
+                    keep_nearest_point_shadows.run_if(is_ch1_active),
+                    sync_optional_model_visibility.run_if(is_ch1_active),
+                    update_spatial_audio_volumes.run_if(is_ch1_active),
+                    resolve_failed_audio_players.run_if(is_ch1_active),
                 ),
             )
             .add_systems(
@@ -113,7 +159,8 @@ impl Plugin for WorldCh1Plugin {
                     update_world_anomaly,
                     update_horror_appearance,
                 )
-                    .run_if(crate::game_has_started),
+                    .run_if(crate::game_has_started)
+                    .run_if(is_ch1_active),
             );
     }
 }
@@ -534,12 +581,11 @@ fn spawn_world_ch1(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
     game_assets: Res<GameAssets>,
-    mut world_spawned: Local<bool>,
+    existing_ch1: Query<(), With<crate::WorldCh1Entity>>,
 ) {
-    if *world_spawned {
+    if !existing_ch1.is_empty() {
         return;
     }
-    *world_spawned = true;
 
     if let Some(menu_rain_entity) = spawn_audio(
         &mut commands,
@@ -744,6 +790,64 @@ fn spawn_world_ch1(
         Mesh3d(terrain_mesh),
         MeshMaterial3d(mats.forest_soil.clone()),
         Transform::IDENTITY,
+        crate::WorldCh1Entity,
+    ));
+
+    // Kotak Logistik Hari 2 (Opsi 1) di dekat jalur masuk pos
+    let sup_y = terrain_height_at(2.8, 14.0);
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.68, 0.44, 0.52))),
+        MeshMaterial3d(mats.aged_wood.clone()),
+        Transform::from_xyz(2.8, sup_y + 0.22, 14.0),
+        Day2SupplyPickup,
+        crate::WorldCh1Entity,
+    ));
+
+    // Berkas Arsip Pak Darma (Opsi 1 Hari 2) di meja arsip posko
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.36, 0.06, 0.28))),
+        MeshMaterial3d(mats.paper_logbook.clone()),
+        Transform::from_xyz(-3.4, 0.96, -2.1),
+        Day2DarmaArchiveInteractable,
+        crate::WorldCh1Entity,
+    ));
+
+    // Gerbang Batas Hutan Larangan (Opsi Transisi B menuju Chapter 2)
+    let gate_z = 56.0_f32;
+    let gate_y = terrain_height_at(0.0, gate_z);
+    for side in [-1.85_f32, 1.85_f32] {
+        spawn_solid_prop(
+            &mut commands,
+            &mut meshes,
+            mats.dark_timber.clone(),
+            Vec3::new(side, terrain_height_at(side, gate_z) + 1.25, gate_z),
+            Vec3::new(0.28, 2.50, 0.28),
+        );
+    }
+    spawn_prop(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(0.0, gate_y + 2.15, gate_z),
+        Vec3::new(4.10, 0.34, 0.16),
+    );
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.4, 0.45, 0.12))),
+        MeshMaterial3d(mats.paper_logbook.clone()),
+        Transform::from_xyz(0.0, gate_y + 1.55, gate_z - 0.10),
+        ForbiddenGateInteractable,
+        crate::WorldCh1Entity,
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(0.95, 0.42, 0.22),
+            intensity: 2_800.0,
+            range: 9.5,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, gate_y + 2.35, gate_z - 0.25),
+        crate::WorldCh1Entity,
     ));
     spawn_front_path_details(&mut commands, &mut meshes, &mats);
 
@@ -2353,6 +2457,7 @@ fn spawn_detailed_wall(
         WallCollider {
             half_extents: size * 0.5,
         },
+        crate::WorldCh1Entity,
     ));
 
     commands.spawn((
@@ -2579,6 +2684,7 @@ fn spawn_prop(
         Mesh3d(meshes.add(build_world_uv_box_mesh(size, 1.2))),
         MeshMaterial3d(mat),
         Transform::from_translation(pos),
+        crate::WorldCh1Entity,
     ));
 }
 

@@ -6,8 +6,8 @@ use crate::player::{
 use crate::textures::GameMaterials;
 use crate::world_ch1::{GeneratorInteractable, LoggingStumpInteractable, NightAnomalyTarget};
 use crate::{
-    ChapterObjective, DayNightCycle, GamePaused, GamePhase, InvItemKind, InventoryState,
-    MissionState,
+    ActiveWorld, Ch2MissionState, ChapterObjective, DayNightCycle, GamePaused, GamePhase,
+    InvItemKind, InventoryState, MissionState,
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1800,6 +1800,8 @@ fn sync_quest_panel_collapse(
     phone: Res<PhoneState>,
     intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
+    _active_world: Option<Res<ActiveWorld>>,
+    _ch2_mission: Option<Res<Ch2MissionState>>,
     cycle: Option<Res<DayNightCycle>>,
     mut dropdown_q: Query<(&mut Node, &mut Visibility), With<QuestDropdownPanel>>,
     mut toggle_q: Query<&mut Text, With<QuestToggleBtnText>>,
@@ -2970,6 +2972,8 @@ fn sync_hud_overlay(
     phone: Res<PhoneState>,
     intro_journey: Res<IntroJourney>,
     mission: Res<MissionState>,
+    active_world: Option<Res<ActiveWorld>>,
+    ch2_mission: Option<Res<Ch2MissionState>>,
     cycle: Option<Res<DayNightCycle>>,
     stamina: Option<Res<StaminaState>>,
     contextual: Option<Res<ContextualTarget>>,
@@ -3044,9 +3048,47 @@ fn sync_hud_overlay(
                 "SERAH TERIMA POS\n[ ] Buka pesan Pak Hendra di HP".to_string()
             }
             GamePhase::ChapterComplete => "CHAPTER 1 SELESAI".to_string(),
+            GamePhase::GameOver => "GAME OVER".to_string(),
             GamePhase::Playing => {
+                let is_ch2 = active_world
+                    .as_deref()
+                    .copied()
+                    .unwrap_or(ActiveWorld::Chapter1)
+                    == ActiveWorld::Chapter2;
+                if is_ch2 {
+                    let ch2 = ch2_mission.as_deref().cloned().unwrap_or_default();
+                    let q1 = if ch2.camp_clue_found { "x" } else { " " };
+                    let q2 = if ch2.badge_clue_found { "x" } else { " " };
+                    let q3 = if ch2.log_book_found { "x" } else { " " };
+                    let sig_line = if ch2.camp_clue_found && !ch2.log_book_found {
+                        format!("\nSinyal SOS Pak Darma: {:.0} m", ch2.signal_distance_m)
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "HUTAN LARANGAN (Ch. 2):\n[{}] Periksa Kamp Pembalak\n[{}] Cek Jejak Petugas (Lencana)\n[{}] Ambil Buku Log di Gua{}",
+                        q1, q2, q3, sig_line
+                    )
+                } else {
+                let cur_day = cycle.as_ref().map_or(1, |c| c.day_number);
                 let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
-                if is_day {
+                if cur_day == 2 {
+                    let q1 = if mission.day2_patok_rechecked { "x" } else { " " };
+                    let q2 = if mission.day2_supply_collected { "x" } else { " " };
+                    let q3 = if mission.day2_darma_note_read { "x" } else { " " };
+                    format!(
+                        "Misi Hari 2:\n[{}] Cek ulang Patok 3 (dirusak)\n[{}] Ambil Logistik di depan pos\n[{}] Baca arsip Pak Darma & tidur",
+                        q1, q2, q3
+                    )
+                } else if cur_day >= 3 {
+                    let q1 = if mission.day3_fuel_refilled { "x" } else { " " };
+                    let q2 = if mission.day3_lines_repaired >= 2 { "x" } else { " " };
+                    let q3 = if mission.day3_sos_received { "x" } else { " " };
+                    format!(
+                        "Misi Hari 3:\n[{}] Isi ulang solar genset\n[{}] Perbaiki jalur listrik ({}/2)\n[{}] Masuk Gerbang Hutan Larangan",
+                        q1, q2, mission.day3_lines_repaired, q3
+                    )
+                } else if is_day {
                     let q_sms = if intro_journey.briefing_complete {
                         "x"
                     } else {
@@ -3103,6 +3145,7 @@ fn sync_hud_overlay(
                         mission.powered_hut_count(),
                         q_archive,
                     )
+                }
                 }
             }
         };

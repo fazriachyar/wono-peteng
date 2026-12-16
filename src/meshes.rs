@@ -26,6 +26,96 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Ketinggian medan Chapter 2: Hutan Larangan (lembah jalur setapak, tebing curam, & pelataran gua).
+pub fn ch2_terrain_height_at(x: f32, z: f32) -> f32 {
+    // Pelataran mulut gua & lantai gua datar (z >= 38, |x| <= 6.5)
+    let cave_blend = smoothstep(34.0, 42.0, z) * (1.0 - smoothstep(5.2, 8.5, x.abs()));
+    // Kamp pembalak datar di (-7.5, -4.0)
+    let camp_dist = ((x + 7.5).powi(2) + (z + 4.0).powi(2)).sqrt();
+    let camp_flat = 1.0 - smoothstep(2.5, 6.0, camp_dist);
+
+    let path_factor = if x.abs() < 2.2 { 0.32 } else { 1.0 };
+    let valley_hills = ((x * 0.09).sin() * (z * 0.08).cos() * 1.45
+        + (x * 0.19 - 0.8).cos() * (z * 0.15 + 0.4).sin() * 0.55)
+        * path_factor
+        * (1.0 - camp_flat * 0.75)
+        * (1.0 - cave_blend * 0.9);
+
+    // Tebing curam di sisi kiri & kanan lembah
+    let side_cliff = smoothstep(20.0, 35.0, x.abs()) * 9.5;
+    // Dinding gunung di sekitar mulut gua (z > 39, |x| > 5.8)
+    let cave_mountain = smoothstep(38.0, 46.0, z) * smoothstep(5.5, 16.0, x.abs()) * 10.5;
+    // Tebing penutup di belakang awal jalur (z < -42)
+    let back_cliff = smoothstep(-42.0, -54.0, z) * 8.0;
+
+    let cliff_noise = ((x * 0.28).sin() * (z * 0.24).cos()).abs() * 0.65;
+    let cliff_total = (side_cliff.max(cave_mountain).max(back_cliff)) * (1.0 - cave_blend);
+
+    valley_hills + cliff_total + (if cliff_total > 0.5 { cliff_noise } else { 0.0 })
+}
+
+/// Mesh medan Chapter 2: Hutan Larangan (lembah berlumut, jalur tanah, & tebing batu gelap).
+pub fn build_ch2_terrain_mesh(half_extent: f32, subdivisions: u32) -> Mesh {
+    let verts_per_side = subdivisions + 1;
+    let total = (verts_per_side * verts_per_side) as usize;
+    let mut positions = Vec::with_capacity(total);
+    let mut normals = Vec::with_capacity(total);
+    let mut uvs = Vec::with_capacity(total);
+    let mut colors = Vec::with_capacity(total);
+
+    let step = (half_extent * 2.0) / subdivisions as f32;
+    let eps = 0.28;
+
+    for iz in 0..verts_per_side {
+        let z = -half_extent + iz as f32 * step;
+        for ix in 0..verts_per_side {
+            let x = -half_extent + ix as f32 * step;
+            let y = ch2_terrain_height_at(x, z);
+
+            let hl = ch2_terrain_height_at(x - eps, z);
+            let hr = ch2_terrain_height_at(x + eps, z);
+            let hd = ch2_terrain_height_at(x, z - eps);
+            let hu = ch2_terrain_height_at(x, z + eps);
+            let n = Vec3::new(hl - hr, 2.0 * eps, hd - hu).normalize();
+
+            let trail = (1.0 - smoothstep(1.8, 3.0, x.abs()))
+                * smoothstep(-40.0, -35.0, z)
+                * (1.0 - smoothstep(42.0, 48.0, z));
+            let rock_tint = smoothstep(2.6, 5.5, y);
+            let cave_floor = smoothstep(40.0, 46.0, z) * (1.0 - smoothstep(5.0, 7.5, x.abs()));
+
+            let moss_col = Vec3::new(0.46, 0.58, 0.42);
+            let trail_col = Vec3::new(0.66, 0.54, 0.40);
+            let cliff_col = Vec3::new(0.32, 0.33, 0.35);
+            let cave_col = Vec3::new(0.24, 0.24, 0.26);
+
+            let tint = moss_col
+                .lerp(trail_col, trail)
+                .lerp(cliff_col, rock_tint)
+                .lerp(cave_col, cave_floor);
+
+            positions.push([x, y, z]);
+            normals.push([n.x, n.y, n.z]);
+            uvs.push([x * 0.24, z * 0.24]);
+            colors.push([tint.x, tint.y, tint.z, 1.0]);
+        }
+    }
+
+    let mut indices = Vec::with_capacity((subdivisions * subdivisions * 6) as usize);
+    for iz in 0..subdivisions {
+        for ix in 0..subdivisions {
+            let i0 = iz * verts_per_side + ix;
+            let i1 = i0 + 1;
+            let i2 = i0 + verts_per_side;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+
+    finalize_mesh(positions, normals, uvs, colors, indices)
+}
+
+
 fn finalize_mesh(
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,

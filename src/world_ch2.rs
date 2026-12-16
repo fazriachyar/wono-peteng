@@ -1,0 +1,628 @@
+use bevy::prelude::*;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
+use crate::meshes::{build_ch2_terrain_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
+use crate::player::{ContextualTarget, PlayerControls, PlayerRoot};
+use crate::textures::GameMaterials;
+use crate::world_ch1::{Day2DarmaArchiveInteractable, Day2SupplyPickup, ForbiddenGateInteractable, WallCollider};
+use crate::{
+    spawn_loading_screen_ui, ActiveWorld, Ch2MissionState, DayNightCycle, GamePhase,
+    InvItemKind, InventoryState, MissionState, PendingGameStart, PendingStartTarget,
+    WorldCh2Entity,
+};
+
+pub struct WorldCh2Plugin;
+
+impl Plugin for WorldCh2Plugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                despawn_world_ch2_on_switch,
+                spawn_world_ch2.run_if(is_ch2_active),
+                update_ch2_atmosphere.run_if(is_ch2_active),
+                update_ch2_guardian.run_if(is_ch2_active),
+                update_ch2_contextual_and_interactions
+                    .after(crate::player::update_contextual_target),
+            ),
+        );
+    }
+}
+
+fn is_ch2_active(world: Option<Res<ActiveWorld>>) -> bool {
+    world.is_some_and(|w| *w == ActiveWorld::Chapter2)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ch2ClueKind {
+    LoggerCamp,
+    RangerBadge,
+    LastLogBook,
+}
+
+#[derive(Component)]
+pub struct Ch2ClueInteractable {
+    pub kind: Ch2ClueKind,
+    pub collected: bool,
+}
+
+#[derive(Component)]
+pub struct Ch2ExitGateInteractable;
+
+#[derive(Component)]
+struct Ch2Guardian {
+    base_pos: Vec3,
+    phase: f32,
+}
+
+fn despawn_world_ch2_on_switch(
+    mut commands: Commands,
+    active_world: Option<Res<ActiveWorld>>,
+    ch2_q: Query<Entity, With<WorldCh2Entity>>,
+) {
+    if active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1)
+        == ActiveWorld::Chapter2
+    {
+        return;
+    }
+    for entity in &ch2_q {
+        commands.entity(entity).despawn();
+    }
+}
+
+fn spawn_ch2_box(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mat: Handle<StandardMaterial>,
+    pos: Vec3,
+    size: Vec3,
+    solid: bool,
+) {
+    let mut ec = commands.spawn((
+        Mesh3d(meshes.add(build_world_uv_box_mesh(size, 1.4))),
+        MeshMaterial3d(mat),
+        Transform::from_translation(pos),
+        WorldCh2Entity,
+    ));
+    if solid {
+        ec.insert(WallCollider {
+            half_extents: size * 0.5,
+        });
+    }
+}
+
+fn spawn_world_ch2(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mats: Res<GameMaterials>,
+    phase: Res<GamePhase>,
+    mut ch2_mission: ResMut<Ch2MissionState>,
+    existing_ch2: Query<(), With<WorldCh2Entity>>,
+) {
+    if *phase != GamePhase::Playing || !existing_ch2.is_empty() {
+        return;
+    }
+
+    if !ch2_mission.entered {
+        ch2_mission.entered = true;
+        ch2_mission.status_hint =
+            "Hutan Larangan: Susuri jalur tebing menuju kamp pembalak liar.".to_string();
+    }
+
+    // 1. Cahaya redup kanopi Hutan Larangan
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(0.46, 0.56, 0.64),
+            illuminance: 2_600.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(-18.0, 32.0, -14.0).looking_at(Vec3::ZERO, Vec3::Y),
+        WorldCh2Entity,
+    ));
+
+    // 2. Terrain lembah bertebing & mulut gua
+    let terrain_mesh = meshes.add(build_ch2_terrain_mesh(95.0, 140));
+    commands.spawn((
+        Mesh3d(terrain_mesh),
+        MeshMaterial3d(mats.forest_soil.clone()),
+        Transform::IDENTITY,
+        WorldCh2Entity,
+    ));
+
+    let rock_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.20, 0.21, 0.23),
+        perceptual_roughness: 0.94,
+        ..default()
+    });
+    let camp_tarp_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.18, 0.30, 0.38),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    let clue_glow_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.95, 0.84, 0.48),
+        emissive: LinearRgba::rgb(0.55, 0.42, 0.12),
+        perceptual_roughness: 0.6,
+        ..default()
+    });
+
+    // 3. Tebing batu pembatas lembah kiri & kanan (solid collider)
+    let mut rng = StdRng::seed_from_u64(2026_02_02);
+    for side in [-1.0_f32, 1.0_f32] {
+        for step in 0..15 {
+            let z = -38.0 + step as f32 * 5.6;
+            let x = side * rng.gen_range(20.5..23.5);
+            let h = rng.gen_range(6.5..11.0);
+            let w = rng.gen_range(4.2..6.2);
+            let y = ch2_terrain_height_at(x, z) + h * 0.35;
+            spawn_ch2_box(
+                &mut commands,
+                &mut meshes,
+                rock_mat.clone(),
+                Vec3::new(x, y, z),
+                Vec3::new(w, h, 6.4),
+                true,
+            );
+        }
+    }
+
+    // 4. Gerbang Keluar kembali ke Pos Sektor IV (z = -40.0)
+    let exit_z = -40.0_f32;
+    let exit_y = ch2_terrain_height_at(0.0, exit_z);
+    for side in [-1.85_f32, 1.85_f32] {
+        spawn_ch2_box(
+            &mut commands,
+            &mut meshes,
+            mats.dark_timber.clone(),
+            Vec3::new(side, ch2_terrain_height_at(side, exit_z) + 1.25, exit_z),
+            Vec3::new(0.28, 2.5, 0.28),
+            true,
+        );
+    }
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(0.0, exit_y + 2.15, exit_z),
+        Vec3::new(4.1, 0.32, 0.16),
+        false,
+    );
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(1.3, 0.42, 0.12))),
+        MeshMaterial3d(mats.paper_logbook.clone()),
+        Transform::from_xyz(0.0, exit_y + 1.55, exit_z + 0.12),
+        Ch2ExitGateInteractable,
+        WorldCh2Entity,
+    ));
+    // Penutup batas belakang gerbang keluar
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        rock_mat.clone(),
+        Vec3::new(0.0, exit_y + 2.5, exit_z - 3.5),
+        Vec3::new(44.0, 6.0, 2.5),
+        true,
+    );
+
+    // 5. Kamp Pembalak Terbengkalai (x = -7.5, z = -4.0) -> Opsi A
+    let camp_x = -7.5_f32;
+    let camp_z = -4.0_f32;
+    let camp_y = ch2_terrain_height_at(camp_x, camp_z);
+    // Tenda robek & tumpukan balok kayu
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        camp_tarp_mat,
+        Vec3::new(camp_x - 1.4, camp_y + 0.85, camp_z - 0.8),
+        Vec3::new(2.8, 1.6, 2.4),
+        true,
+    );
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        mats.aged_wood.clone(),
+        Vec3::new(camp_x + 1.8, camp_y + 0.35, camp_z + 0.6),
+        Vec3::new(1.6, 0.65, 2.2),
+        true,
+    );
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.45, 0.12, 0.35))),
+        MeshMaterial3d(clue_glow_mat.clone()),
+        Transform::from_xyz(camp_x, camp_y + 0.55, camp_z + 0.4),
+        Ch2ClueInteractable {
+            kind: Ch2ClueKind::LoggerCamp,
+            collected: ch2_mission.camp_clue_found,
+        },
+        WorldCh2Entity,
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(0.95, 0.55, 0.24),
+            intensity: 2_600.0,
+            range: 10.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(camp_x, camp_y + 1.6, camp_z),
+        WorldCh2Entity,
+    ));
+
+    // 6. Petunjuk Lencana & Senter Rusak Petugas Hilang di jalur tebing (x = 5.5, z = 20.0) -> Opsi C
+    let badge_x = 5.5_f32;
+    let badge_z = 20.0_f32;
+    let badge_y = ch2_terrain_height_at(badge_x, badge_z);
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        rock_mat.clone(),
+        Vec3::new(badge_x, badge_y + 0.35, badge_z),
+        Vec3::new(1.1, 0.7, 1.0),
+        true,
+    );
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.28, 0.10, 0.28))),
+        MeshMaterial3d(clue_glow_mat.clone()),
+        Transform::from_xyz(badge_x, badge_y + 0.76, badge_z),
+        Ch2ClueInteractable {
+            kind: Ch2ClueKind::RangerBadge,
+            collected: ch2_mission.badge_clue_found,
+        },
+        WorldCh2Entity,
+    ));
+
+    // 7. Gua Hutan Larangan (z = 42.0 .. 74.0, lebar lorong x in [-5.2, 5.2])
+    let cave_base_y = ch2_terrain_height_at(0.0, 44.0);
+    // Dinding kiri & kanan gua
+    for side in [-1.0_f32, 1.0_f32] {
+        spawn_ch2_box(
+            &mut commands,
+            &mut meshes,
+            rock_mat.clone(),
+            Vec3::new(side * 6.0, cave_base_y + 2.4, 58.0),
+            Vec3::new(2.4, 5.4, 34.0),
+            true,
+        );
+    }
+    // Atap gua (gelap total di dalam!)
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        rock_mat.clone(),
+        Vec3::new(0.0, cave_base_y + 4.9, 58.0),
+        Vec3::new(14.5, 1.6, 34.0),
+        false,
+    );
+    // Dinding ujung gua
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        rock_mat.clone(),
+        Vec3::new(0.0, cave_base_y + 2.4, 74.5),
+        Vec3::new(14.5, 5.4, 2.2),
+        true,
+    );
+    // Sayap gunung di kiri & kanan mulut gua agar tidak bisa memotong lewat atas
+    for side in [-1.0_f32, 1.0_f32] {
+        spawn_ch2_box(
+            &mut commands,
+            &mut meshes,
+            rock_mat.clone(),
+            Vec3::new(side * 14.0, cave_base_y + 4.5, 42.0),
+            Vec3::new(14.0, 10.0, 4.0),
+            true,
+        );
+    }
+
+    // Buku Log Terakhir Petugas Hilang di ujung gua (0.0, 69.0)
+    let log_y = ch2_terrain_height_at(0.0, 69.0);
+    spawn_ch2_box(
+        &mut commands,
+        &mut meshes,
+        rock_mat,
+        Vec3::new(0.0, log_y + 0.42, 69.0),
+        Vec3::new(1.2, 0.85, 0.9),
+        true,
+    );
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.36, 0.08, 0.26))),
+        MeshMaterial3d(clue_glow_mat),
+        Transform::from_xyz(0.0, log_y + 0.90, 69.0),
+        Ch2ClueInteractable {
+            kind: Ch2ClueKind::LastLogBook,
+            collected: ch2_mission.log_book_found,
+        },
+        WorldCh2Entity,
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(0.45, 0.72, 0.58),
+            intensity: 1_100.0,
+            range: 8.5,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, log_y + 1.9, 68.5),
+        WorldCh2Entity,
+    ));
+
+    // 8. Penjaga Hutan Larangan (sosok bayangan di mulut/dalam gua)
+    let guardian_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.04, 0.04, 0.05),
+        emissive: LinearRgba::rgb(0.18, 0.02, 0.02),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    let g_pos = Vec3::new(2.2, ch2_terrain_height_at(2.2, 54.0) + 1.15, 54.0);
+    commands.spawn((
+        Mesh3d(meshes.add(Capsule3d::new(0.28, 1.55))),
+        MeshMaterial3d(guardian_mat),
+        Transform::from_translation(g_pos),
+        Ch2Guardian {
+            base_pos: g_pos,
+            phase: 0.0,
+        },
+        WorldCh2Entity,
+    ));
+}
+
+fn update_ch2_atmosphere(
+    phase: Res<GamePhase>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
+    mut fog_q: Query<&mut DistanceFog>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+    let in_cave = player_q
+        .single()
+        .is_ok_and(|tf| tf.translation.z >= 41.0);
+    for mut fog in &mut fog_q {
+        if in_cave {
+            fog.color = Color::srgb(0.015, 0.018, 0.022);
+            fog.falloff = FogFalloff::ExponentialSquared { density: 0.055 };
+        } else {
+            fog.color = Color::srgb(0.08, 0.11, 0.13);
+            fog.falloff = FogFalloff::ExponentialSquared { density: 0.022 };
+        }
+    }
+}
+
+fn update_ch2_guardian(
+    time: Res<Time>,
+    phase: Res<GamePhase>,
+    ch2_mission: Res<Ch2MissionState>,
+    mut mission: ResMut<MissionState>,
+    player_q: Query<&Transform, With<PlayerRoot>>,
+    mut guardian_q: Query<(&mut Transform, &mut Ch2Guardian), Without<PlayerRoot>>,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+    let Ok(p_tf) = player_q.single() else {
+        return;
+    };
+    let dt = time.delta_secs();
+    for (mut g_tf, mut guardian) in &mut guardian_q {
+        guardian.phase += dt * 1.4;
+        if ch2_mission.log_book_found {
+            // Mengejar pelan ke arah pemain setelah buku log diambil
+            let to_player = p_tf.translation - g_tf.translation;
+            let flat = Vec3::new(to_player.x, 0.0, to_player.z);
+            let dist = flat.length();
+            if dist > 2.0 && dist < 38.0 {
+                let step = flat.normalize_or_zero() * 2.15 * dt;
+                g_tf.translation.x += step.x;
+                g_tf.translation.z += step.z;
+                g_tf.translation.y =
+                    ch2_terrain_height_at(g_tf.translation.x, g_tf.translation.z) + 1.15;
+            }
+            if dist < 2.2 {
+                mission.health = (mission.health - 9.0 * dt).max(0.0);
+                mission.status_hint =
+                    "Penjaga Hutan Larangan mendekat! Lari keluar menuju Gerbang!".to_string();
+            }
+        } else {
+            g_tf.translation = guardian.base_pos
+                + Vec3::new(guardian.phase.sin() * 1.1, 0.0, guardian.phase.cos() * 0.8);
+            g_tf.translation.y =
+                ch2_terrain_height_at(g_tf.translation.x, g_tf.translation.z) + 1.15;
+        }
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct Ch2InteractionQueries<'w, 's> {
+    player_q: Query<'w, 's, (&'static mut Transform, &'static PlayerRoot)>,
+    gate_q: Query<'w, 's, &'static Transform, (With<ForbiddenGateInteractable>, Without<PlayerRoot>)>,
+    supply_q: Query<
+        'w,
+        's,
+        (&'static Transform, &'static mut Visibility),
+        (With<Day2SupplyPickup>, Without<PlayerRoot>),
+    >,
+    darma_q: Query<
+        'w,
+        's,
+        &'static Transform,
+        (With<Day2DarmaArchiveInteractable>, Without<PlayerRoot>),
+    >,
+    clue_q: Query<
+        'w,
+        's,
+        (&'static Transform, &'static mut Ch2ClueInteractable),
+        Without<PlayerRoot>,
+    >,
+    exit_q: Query<'w, 's, &'static Transform, (With<Ch2ExitGateInteractable>, Without<PlayerRoot>)>,
+}
+
+fn update_ch2_contextual_and_interactions(
+    mut commands: Commands,
+    mut phase: ResMut<GamePhase>,
+    mut active_world: ResMut<ActiveWorld>,
+    mut pending_start: ResMut<PendingGameStart>,
+    controls: Res<PlayerControls>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut inv: ResMut<InventoryState>,
+    mut mission: ResMut<MissionState>,
+    mut ch2_mission: ResMut<Ch2MissionState>,
+    mut contextual: ResMut<ContextualTarget>,
+    mut q: Ch2InteractionQueries,
+) {
+    if *phase != GamePhase::Playing {
+        return;
+    }
+
+    let Ok((mut p_tf, player)) = q.player_q.single_mut() else {
+        return;
+    };
+    let forward = Quat::from_euler(EulerRot::YXZ, player.yaw, player.pitch, 0.0) * -Vec3::Z;
+    let eye = p_tf.translation + Vec3::Y * 1.48;
+
+    if *active_world == ActiveWorld::Chapter1 {
+        let cur_day = cycle.as_ref().map_or(1, |c| c.day_number);
+
+        // Day 2 Opsi 1: Kotak Logistik Pos
+        if cur_day >= 2 && !mission.day2_supply_collected {
+            if let Ok((sup_tf, mut vis)) = q.supply_q.single_mut() {
+                let to_sup = sup_tf.translation - eye;
+                if to_sup.length() <= 2.8 && to_sup.normalize_or_zero().dot(forward) >= 0.82 {
+                    contextual.label = Some("Ambil Logistik Pos");
+                    if controls.interact_just_pressed {
+                        mission.day2_supply_collected = true;
+                        inv.add_item(InvItemKind::Ration, 2);
+                        inv.add_item(InvItemKind::Medkit, 1);
+                        *vis = Visibility::Hidden;
+                        mission.status_hint =
+                            "Logistik Pos diambil (+2 Ransum, +1 P3K masuk ke tas)."
+                                .to_string();
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Day 2 Opsi 1: Catatan Arsip Pak Darma
+        if cur_day >= 2 && !mission.day2_darma_note_read {
+            if let Ok(d_tf) = q.darma_q.single() {
+                let to_d = d_tf.translation - eye;
+                if to_d.length() <= 2.6 && to_d.normalize_or_zero().dot(forward) >= 0.82 {
+                    contextual.label = Some("Baca Arsip Pak Darma");
+                    if controls.interact_just_pressed {
+                        mission.day2_darma_note_read = true;
+                        mission.status_hint =
+                            "Catatan Arsip: Pengurus pos sebelumnya, Pak Darma, menghilang di sekitar Hutan Larangan."
+                                .to_string();
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Gerbang Batas Hutan Larangan — terkunci ketat sampai Hari ke-3 & misi Hari ke-3 selesai
+        if let Ok(gate_tf) = q.gate_q.single() {
+            let to_gate = gate_tf.translation - eye;
+            let dist = to_gate.length();
+            if dist <= 3.4 && to_gate.normalize_or_zero().dot(forward) >= 0.82 {
+                contextual.label = Some("Masuk Hutan Larangan");
+                if controls.interact_just_pressed {
+                    if cur_day < 3 {
+                        mission.status_hint =
+                            "Gerbang Hutan Larangan terkunci. Selesaikan tugas hingga Hari ke-3 terlebih dahulu."
+                                .to_string();
+                    } else if !mission.day3_quests_complete() {
+                        mission.status_hint =
+                            "Selesaikan dulu misi Hari ke-3 (Isi Solar Genset & Perbaiki 2 Jalur Listrik) sebelum masuk ke Hutan Larangan."
+                                .to_string();
+                    } else {
+                        mission.day3_sos_received = true;
+                        *active_world = ActiveWorld::Chapter2;
+                        p_tf.translation = Vec3::new(
+                            0.0,
+                            ch2_terrain_height_at(0.0, -36.0) + 0.06,
+                            -36.0,
+                        );
+                        pending_start.target = Some(PendingStartTarget::Chapter2Transition);
+                        pending_start.elapsed = 0.0;
+                        *phase = GamePhase::Loading;
+                        spawn_loading_screen_ui(&mut commands);
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    // ActiveWorld::Chapter2
+    if ch2_mission.camp_clue_found && !ch2_mission.log_book_found {
+        let log_pos = Vec2::new(0.0, 69.0);
+        let p_xz = Vec2::new(p_tf.translation.x, p_tf.translation.z);
+        ch2_mission.signal_distance_m = p_xz.distance(log_pos);
+    }
+
+    // Check clue interactions
+    for (c_tf, mut clue) in &mut q.clue_q {
+        if clue.collected {
+            continue;
+        }
+        let to_c = c_tf.translation - eye;
+        let dist = to_c.length();
+        if dist <= 2.9 && to_c.normalize_or_zero().dot(forward) >= 0.82 {
+            contextual.label = Some(match clue.kind {
+                Ch2ClueKind::LoggerCamp => "Periksa Kamp Pembalak",
+                Ch2ClueKind::RangerBadge => "Ambil Lencana & Senter",
+                Ch2ClueKind::LastLogBook => "Ambil Buku Log Terakhir",
+            });
+            if controls.interact_just_pressed {
+                clue.collected = true;
+                match clue.kind {
+                    Ch2ClueKind::LoggerCamp => {
+                        ch2_mission.camp_clue_found = true;
+                        ch2_mission.status_hint = "Catatan pembalak: mereka kabur melihat petugas pos masuk ke arah gua! HP menangkap sinyal SOS lemah.".to_string();
+                    }
+                    Ch2ClueKind::RangerBadge => {
+                        ch2_mission.badge_clue_found = true;
+                        ch2_mission.status_hint = "Lencana Pak Darma (petugas lama) ditemukan! Sinyal terkuat berasal dari dalam Gua Hutan Larangan.".to_string();
+                    }
+                    Ch2ClueKind::LastLogBook => {
+                        ch2_mission.log_book_found = true;
+                        ch2_mission.status_hint = "Buku Log Terakhir ditemukan! Cepat keluar dari Gua menuju Gerbang Pos!".to_string();
+                    }
+                }
+            }
+            return;
+        }
+    }
+
+    // Check exit gate back to Chapter 1
+    if let Ok(exit_tf) = q.exit_q.single() {
+        let to_e = exit_tf.translation - eye;
+        let dist = to_e.length();
+        if dist <= 3.4 && to_e.normalize_or_zero().dot(forward) >= 0.82 {
+            contextual.label = Some("Kembali ke Pos Sektor IV");
+            if controls.interact_just_pressed {
+                if ch2_mission.log_book_found {
+                    ch2_mission.escaped_forest = true;
+                    mission.status_hint =
+                        "Berhasil keluar dari Hutan Larangan membawa Buku Log Pak Darma!"
+                            .to_string();
+                } else {
+                    mission.status_hint =
+                        "Kembali ke Pos Sektor IV. Anda dapat masuk ke Hutan Larangan lagi kapan saja."
+                            .to_string();
+                }
+                *active_world = ActiveWorld::Chapter1;
+                p_tf.translation = Vec3::new(0.0, terrain_height_at(0.0, 52.0) + 0.06, 52.0);
+                pending_start.target = Some(PendingStartTarget::Chapter1Return);
+                pending_start.elapsed = 0.0;
+                *phase = GamePhase::Loading;
+                spawn_loading_screen_ui(&mut commands);
+            }
+        }
+    }
+}

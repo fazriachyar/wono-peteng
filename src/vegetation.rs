@@ -17,11 +17,11 @@ use bevy_flora::{
     PooledTree, TreePool, TreePreset,
 };
 
-use crate::meshes::terrain_height_at;
+use crate::meshes::{ch2_terrain_height_at, terrain_height_at};
 use crate::player::{PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{Tree, WallCollider};
-use crate::{GamePhase, GameplayVegetationState};
+use crate::{ActiveWorld, GamePhase, GameplayVegetationState};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
 pub const FOREST_RADIUS_METERS: f32 = 96.0;
@@ -116,6 +116,7 @@ pub struct VegetationPreloadState {
     shrub_material: Option<Handle<StandardMaterial>>,
     grass_task: Option<Task<Vec<PreparedGrassMeshData>>>,
     prepared_grass: Vec<CachedGrassChunk>,
+    ch2_prepared_grass: Vec<CachedGrassChunk>,
 }
 
 impl VegetationPreloadState {
@@ -275,6 +276,33 @@ pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
     d_trail.min(d_house).min(d_genset).min(d_huts).min(d_posts)
 }
 
+/// Exclusion mask for Chapter 2 (Hutan Larangan): keeps dirt trail, logger camp, cliffs, and cave interior clear.
+pub fn ch2_sdf_exclusion_distance(x: f32, z: f32) -> f32 {
+    // 1. Winding entry trail along X = 0, Z in [-40.0, 42.0] (half-width 1.65m)
+    let trail_dx = x.abs() - 1.65;
+    let trail_dz = if z < -40.0 {
+        -40.0 - z
+    } else if z > 42.0 {
+        z - 42.0
+    } else {
+        -1.0
+    };
+    let d_trail = trail_dx.max(trail_dz);
+
+    // 2. Abandoned logger camp clearing around (-7.5, -4.0), radius 4.2m
+    let d_camp = Vec2::new(x, z).distance(Vec2::new(-7.5, -4.0)) - 4.2;
+
+    // 3. Cave entrance clearing & interior (z >= 37.0)
+    let d_cave = 37.0 - z;
+
+    // 4. Steep side cliffs (|x| >= 20.5) & rear cliff (z <= -40.5)
+    let d_side_cliff = 20.5 - x.abs();
+    let d_back_cliff = z + 40.5;
+
+    d_trail.min(d_camp).min(d_cave).min(d_side_cliff).min(d_back_cliff)
+}
+
+
 #[inline]
 fn hash2_f(x: i32, y: i32, seed: u32) -> f32 {
     let mut n = (x as u32)
@@ -433,7 +461,7 @@ fn bridson_poisson_region(
 
 /// Bridson's Poisson Disk Sampling modulated by FBM density inside a 12m x 12m chunk.
 /// Uses flat i32 sentinel grid and SplitMix64 FastRng for maximum throughput.
-fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<(f32, f32)> {
+fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32, is_ch2: bool) -> Vec<(f32, f32)> {
     let min_dist = if cfg!(target_os = "android") {
         0.15_f32
     } else {
@@ -535,7 +563,8 @@ fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<
     for (lx, lz) in samples {
         let wx = center_x + lx;
         let wz = center_z + lz;
-        if sdf_exclusion_distance(wx, wz) < 0.0 {
+        let excl = if is_ch2 { ch2_sdf_exclusion_distance(wx, wz) } else { sdf_exclusion_distance(wx, wz) };
+        if excl < 0.0 {
             continue;
         }
         let density = fbm_density(wx, wz);
@@ -556,8 +585,9 @@ fn build_grass_chunk_mesh(
     center_z: f32,
     gx: i32,
     gz: i32,
+    is_ch2: bool,
 ) -> Option<PreparedGrassMeshData> {
-    let clumps = bridson_poisson_chunk(center_x, center_z, gx, gz);
+    let clumps = bridson_poisson_chunk(center_x, center_z, gx, gz, is_ch2);
     if clumps.is_empty() {
         return None;
     }
@@ -586,7 +616,7 @@ fn build_grass_chunk_mesh(
             let lz = lz_c + rng.range_f32(-0.08, 0.08);
             let wx = center_x + lx;
             let wz = center_z + lz;
-            let ground_y = terrain_height_at(wx, wz);
+            let ground_y = if is_ch2 { ch2_terrain_height_at(wx, wz) } else { terrain_height_at(wx, wz) };
 
             let yaw = rng.range_f32(0.0, TAU);
             let (dir_z, dir_x) = yaw.sin_cos();
@@ -811,7 +841,45 @@ fn build_all_grass_chunks_parallel() -> Vec<PreparedGrassMeshData> {
             handles.push(scope.spawn(move || {
                 let mut local = Vec::with_capacity(slice.len());
                 for &(center, gx, gz) in slice {
-                    if let Some(built) = build_grass_chunk_mesh(center.x, center.y, gx, gz) {
+                    if let Some(built) = build_grass_chunk_mesh(center.x, center.y, gx, gz, false) {
+                        local.push(built);
+                    }
+                }
+                local
+            }));
+        }
+        let mut out = Vec::with_capacity(grass_coords.len());
+        for h in handles {
+            if let Ok(mut items) = h.join() {
+                out.append(&mut items);
+            }
+        }
+        out
+    })
+}
+
+
+fn build_all_ch2_grass_chunks_parallel() -> Vec<PreparedGrassMeshData> {
+    let mut grass_coords: Vec<(Vec2, i32, i32)> = Vec::with_capacity(32);
+    for gx in -2_i32..=2_i32 {
+        for gz in -3_i32..=3_i32 {
+            let cx = gx as f32 * CHUNK_SIZE_METERS;
+            let cz = gz as f32 * CHUNK_SIZE_METERS;
+            grass_coords.push((Vec2::new(cx, cz), gx, gz));
+        }
+    }
+
+    std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .clamp(2, 6);
+        let chunk_len = (grass_coords.len() + threads - 1) / threads;
+        let mut handles = Vec::with_capacity(threads);
+        for slice in grass_coords.chunks(chunk_len.max(1)) {
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::with_capacity(slice.len());
+                for &(center, gx, gz) in slice {
+                    if let Some(built) = build_grass_chunk_mesh(center.x, center.y, gx, gz, true) {
                         local.push(built);
                     }
                 }
@@ -1078,6 +1146,7 @@ fn spawn_forest_vegetation(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     grass_mat: Res<SharedGrassMaterial>,
+    active_world: Option<Res<ActiveWorld>>,
     mut preload: ResMut<VegetationPreloadState>,
     existing_veg: Query<Entity, With<ForestVegetationEntity>>,
     player_q: Query<&Transform, With<PlayerRoot>>,
@@ -1086,7 +1155,25 @@ fn spawn_forest_vegetation(
         return;
     }
 
-    if !preload.grass_ready {
+    let is_ch2 = active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1)
+        == ActiveWorld::Chapter2;
+
+    if is_ch2 {
+        if preload.ch2_prepared_grass.is_empty() {
+            let built = build_all_ch2_grass_chunks_parallel();
+            preload.ch2_prepared_grass = built
+                .into_iter()
+                .map(|c| CachedGrassChunk {
+                    center: c.center,
+                    mesh: meshes.add(c.mesh),
+                    aabb: c.aabb,
+                })
+                .collect();
+        }
+    } else if !preload.grass_ready {
         let built = build_all_grass_chunks_parallel();
         preload.prepared_grass = built
             .into_iter()
@@ -1103,10 +1190,15 @@ fn spawn_forest_vegetation(
     let player_xz = player_q
         .single()
         .map(|tf| Vec2::new(tf.translation.x, tf.translation.z))
-        .unwrap_or(Vec2::new(0.0, 74.0));
+        .unwrap_or(if is_ch2 { Vec2::new(0.0, -36.0) } else { Vec2::new(0.0, 74.0) });
     let hide_sq = GRASS_HIDE_RADIUS * GRASS_HIDE_RADIUS;
 
-    for chunk in &preload.prepared_grass {
+    let chunks_iter = if is_ch2 {
+        &preload.ch2_prepared_grass
+    } else {
+        &preload.prepared_grass
+    };
+    for chunk in chunks_iter {
         let vis = if chunk.center.distance_squared(player_xz) <= hide_sq {
             Visibility::Inherited
         } else {
@@ -1142,12 +1234,18 @@ pub fn spawn_forest_flora_on_enter(
     mut bg_pools: BackgroundPools,
     mut meshes: ResMut<Assets<Mesh>>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
+    active_world: Option<Res<ActiveWorld>>,
     mut preload: ResMut<VegetationPreloadState>,
     existing_flora: Query<Entity, With<ForestFloraEntity>>,
 ) {
     if !existing_flora.is_empty() {
         return;
     }
+    let is_ch2 = active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1)
+        == ActiveWorld::Chapter2;
 
     let tall_lod = tall_tree_lod_settings();
 
@@ -1227,7 +1325,12 @@ pub fn spawn_forest_flora_on_enter(
         if pos.length() > FOREST_RADIUS_METERS {
             continue;
         }
-        if sdf_exclusion_distance(pos.x, pos.y) < 0.6 {
+        let excl = if is_ch2 {
+            ch2_sdf_exclusion_distance(pos.x, pos.y)
+        } else {
+            sdf_exclusion_distance(pos.x, pos.y)
+        };
+        if excl < 0.6 {
             continue;
         }
         placed_trees.push(pos);
@@ -1238,7 +1341,11 @@ pub fn spawn_forest_flora_on_enter(
             _ => (spruce_pool.clone(), 0),
         };
 
-        let y = terrain_height_at(pos.x, pos.y) - 0.12;
+        let y = if is_ch2 {
+            ch2_terrain_height_at(pos.x, pos.y) - 0.12
+        } else {
+            terrain_height_at(pos.x, pos.y) - 0.12
+        };
         let yaw = tree_rng.range_f32(0.0, TAU);
         let tilt_x = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
         let tilt_z = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
@@ -1296,7 +1403,12 @@ pub fn spawn_forest_flora_on_enter(
             let dist = tree_rng.range_f32(0.95, 2.75);
             let bx = tree_pos.x + angle.cos() * dist;
             let bz = tree_pos.y + angle.sin() * dist;
-            if sdf_exclusion_distance(bx, bz) < 0.05 {
+            let b_excl = if is_ch2 {
+                ch2_sdf_exclusion_distance(bx, bz)
+            } else {
+                sdf_exclusion_distance(bx, bz)
+            };
+            if b_excl < 0.05 {
                 continue;
             }
             let b_pos = Vec2::new(bx, bz);
@@ -1310,7 +1422,7 @@ pub fn spawn_forest_flora_on_enter(
             } else {
                 (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let by = terrain_height_at(bx, bz) - 0.05;
+            let by = if is_ch2 { ch2_terrain_height_at(bx, bz) - 0.05 } else { terrain_height_at(bx, bz) - 0.05 };
             let s_xz = if is_fern {
                 tree_rng.range_f32(0.90, 1.45)
             } else {
@@ -1341,7 +1453,8 @@ pub fn spawn_forest_flora_on_enter(
         }
     }
 
-    // 3. Lush static ferns & shrubs flanking the dirt patrol trail (x in [2.1..4.3], z in [11.0..74.0])
+    // 3. Lush static ferns & shrubs flanking the dirt patrol trail (Chapter 1 trail)
+    if !is_ch2 {
     for step in 0..36 {
         let z = 11.0 + step as f32 * 2.0 + tree_rng.range_f32(-0.5, 0.5);
         for side in [-1.0_f32, 1.0_f32] {
@@ -1379,6 +1492,7 @@ pub fn spawn_forest_flora_on_enter(
                 ForestFloraEntity,
             ));
         }
+    }
     }
 }
 

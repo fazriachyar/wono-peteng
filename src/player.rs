@@ -1,7 +1,7 @@
 use crate::assets::GameAssets;
 use crate::audio::spawn_audio;
 use crate::meshes::{
-    build_bima_hand_mesh, build_bima_sleeve_mesh, build_flashlight_body_mesh, terrain_height_at,
+    build_bima_hand_mesh, build_bima_sleeve_mesh, build_flashlight_body_mesh, ch2_terrain_height_at, terrain_height_at,
 };
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::textures::GameMaterials;
@@ -16,7 +16,7 @@ use crate::world_ch1::{
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
     KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
-use crate::{ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InvItemKind, InventoryState, MissionState};
+use crate::{ActiveWorld, ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InvItemKind, InventoryState, MissionState};
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
@@ -26,9 +26,6 @@ use bevy::input::touch::{TouchInput, TouchPhase};
 #[cfg(target_os = "android")]
 use bevy::input::touch::Touches;
 use bevy::pbr::{DistanceFog, FogFalloff};
-use bevy::picking::Pickable;
-use bevy::ui::UiGlobalTransform;
-use bevy::ui_widgets::Button;
 use bevy::prelude::*;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -270,7 +267,7 @@ pub struct LeftPhoneArm {
 }
 
 #[derive(SystemParam)]
-struct WorldInteractionQueries<'w, 's> {
+pub(crate) struct WorldInteractionQueries<'w, 's> {
     player: Query<
         'w,
         's,
@@ -1143,7 +1140,7 @@ fn update_sleep_deprivation(
     mut commands: Commands,
     assets: Res<GameAssets>,
     time: Res<Time>,
-    phase: Res<GamePhase>,
+    mut phase: ResMut<GamePhase>,
     paused: Option<Res<GamePaused>>,
     controls: Res<PlayerControls>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1151,7 +1148,6 @@ fn update_sleep_deprivation(
     mut mission: ResMut<MissionState>,
     mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
-    mut player_q: Query<&mut Transform, With<PlayerRoot>>,
     mut breath_sfx_timer: Local<f32>,
 ) {
     if paused.as_ref().is_some_and(|p| p.0) || *phase != GamePhase::Playing {
@@ -1209,17 +1205,8 @@ fn update_sleep_deprivation(
     }
 
     if mission.health <= 0.0 {
-        mission.health = 65.0;
-        mission.hunger = 50.0;
-        mission.poison_timer = 0.0;
-        stamina.exhausted = false;
-        stamina.exhausted_locked = false;
-        stamina.current = 0.75;
-        if let Ok(mut tf) = player_q.single_mut() {
-            tf.translation = Vec3::new(2.2, terrain_height_at(2.2, -3.5) + 0.06, -3.5);
-        }
-        mission.status_hint =
-            "Bima pingsan kehabisan tenaga dan tersadar kembali di posko.".to_string();
+        mission.health = 0.0;
+        *phase = GamePhase::GameOver;
     }
 }
 
@@ -1229,6 +1216,7 @@ struct CameraEffectsParams<'w, 's> {
     assets: Option<Res<'w, GameAssets>>,
     sprint_shake: Option<ResMut<'w, SprintCameraShake>>,
     exhausted_anim: Option<ResMut<'w, ExhaustedAnimation>>,
+    active_world: Option<Res<'w, ActiveWorld>>,
 }
 
 fn player_look_and_move(
@@ -1387,7 +1375,8 @@ fn player_look_and_move(
         }
     }
 
-    let ground_y = compute_walkable_height(p_tf.translation.x, p_tf.translation.z);
+    let cur_world = effects.active_world.as_deref().copied().unwrap_or(ActiveWorld::Chapter1);
+    let ground_y = compute_walkable_height(p_tf.translation.x, p_tf.translation.z, cur_world);
     if intro_walk_active {
         p_tf.translation.y = ground_y;
     } else {
@@ -1610,7 +1599,10 @@ fn advance_stamina(stamina: &mut StaminaState, sprint_requested: bool, dt: f32) 
     sprinting
 }
 
-fn compute_walkable_height(x: f32, z: f32) -> f32 {
+fn compute_walkable_height(x: f32, z: f32, world: ActiveWorld) -> f32 {
+    if world == ActiveWorld::Chapter2 {
+        return ch2_terrain_height_at(x, z);
+    }
     if x.abs() < 5.38 && z.abs() < 5.38 {
         return 0.14;
     }
@@ -1863,7 +1855,7 @@ fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, po
     }
 }
 
-fn update_contextual_target(
+pub(crate) fn update_contextual_target(
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     mission: Res<MissionState>,
@@ -2060,18 +2052,15 @@ fn handle_world_interactions(
                         .to_string();
                 return;
             }
-            let late_night_exhausted = cycle
-                .as_ref()
-                .is_some_and(|c| c.hour_of_day >= 1.0 && c.hour_of_day < 6.0)
-                && !mission.has_slept_tonight;
-            let day1_dusk_unfinished = current_day == 1 && !mission.day_quests_complete();
-            if !mission.is_daytime
-                && !day1_dusk_unfinished
-                && !mission.night_quests_complete()
-                && !late_night_exhausted
-            {
+            if current_day == 1 && !mission.is_daytime && !mission.day1_night_complete() {
                 mission.status_hint =
-                    "Tugas jaga malam belum selesai. Selesaikan patroli & investigasi pos sebelum beristirahat."
+                    "Selesaikan tugas malam Hari 1 (Genset, Lampu, HT, 3 Kabel Gubuk, Arsip & Jendela Dapur) sebelum tidur."
+                        .to_string();
+                return;
+            }
+            if current_day == 2 && !mission.day2_quests_complete() {
+                mission.status_hint =
+                    "Selesaikan misi Hari 2 (Cek Ulang Patok 3, Ambil Logistik Pos, & Baca Arsip Pak Darma) sebelum tidur ke Hari 3."
                         .to_string();
                 return;
             }
@@ -2133,6 +2122,14 @@ fn handle_world_interactions(
                     "Periksa Radio HT di ruang arsip setelah genset dan lampu rumah menyala."
                         .to_string()
                 };
+                return;
+            }
+            let cur_day = cycle.as_ref().map_or(1, |c| c.day_number);
+            if cur_day == 2 && post.0 == 2 && !mission.day2_patok_rechecked {
+                mission.day2_patok_rechecked = true;
+                mission.status_hint =
+                    "Patok 3 dirusak ulang oleh pembalak! Jejak mereka mengarah ke Gerbang Hutan Larangan di utara."
+                        .to_string();
                 return;
             }
             let Some(inspected) = mission.boundary_posts_inspected.get_mut(post.0) else {
@@ -2518,10 +2515,17 @@ fn handle_world_interactions(
             fault.repaired = true;
             mission.day3_lines_repaired = (mission.day3_lines_repaired + 1).min(2);
             play_sfx(&mut commands, &game_assets, "door_creak");
-            mission.status_hint = format!(
-                "{} diperbaiki! Jalur listrik pulih ({}/2).",
-                fault.label, mission.day3_lines_repaired
-            );
+            if mission.day3_quests_complete() {
+                mission.day3_sos_received = true;
+                mission.status_hint =
+                    "Semua jalur listrik & solar pulih! HT menangkap sinyal SOS dari utara — Gerbang Hutan Larangan kini dapat dimasuki."
+                        .to_string();
+            } else {
+                mission.status_hint = format!(
+                    "{} diperbaiki! Jalur listrik pulih ({}/2).",
+                    fault.label, mission.day3_lines_repaired
+                );
+            }
             return;
         }
     }
@@ -2534,8 +2538,15 @@ fn handle_world_interactions(
                 mission.day3_fuel_refilled = true;
                 mission.generator_fuel_checked = true;
                 play_sfx(&mut commands, &game_assets, "door_creak");
-                mission.status_hint =
-                    "Solar genset berhasil diisi ulang penuh menggunakan jeriken!".to_string();
+                if mission.day3_quests_complete() {
+                    mission.day3_sos_received = true;
+                    mission.status_hint =
+                        "Solar genset terisi & listrik pulih! HT menangkap sinyal SOS dari utara — buka Gerbang Hutan Larangan!"
+                            .to_string();
+                } else {
+                    mission.status_hint =
+                        "Solar genset berhasil diisi ulang penuh menggunakan jeriken!".to_string();
+                }
                 return;
             }
             if mission.is_daytime {
