@@ -4493,7 +4493,7 @@ struct IntroFadeMusic {
 }
 
 #[derive(Component)]
-struct ForbiddenForestMusic;
+struct ForbiddenForestMusic(crate::ActiveWorld);
 
 #[derive(Default)]
 struct DynamicStoryAudioState {
@@ -4514,7 +4514,7 @@ fn update_dynamic_music_and_night_call(
     mut mission: ResMut<MissionState>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut intro_music_q: Query<(Entity, &mut IntroFadeMusic, &mut AudioSink), Without<ForbiddenForestMusic>>,
-    ch2_music_q: Query<Entity, With<ForbiddenForestMusic>>,
+    ch2_music_q: Query<(Entity, &ForbiddenForestMusic)>,
     mut state: Local<DynamicStoryAudioState>,
 ) {
     let dt = time.delta_secs();
@@ -4548,20 +4548,32 @@ fn update_dynamic_music_and_night_call(
         }
     }
 
-    let in_ch2 = *phase == GamePhase::Playing && *active_world != crate::ActiveWorld::Chapter1;
-    if in_ch2 && ch2_music_q.is_empty() {
+    let in_world_bgm = *phase == GamePhase::Playing && *active_world != crate::ActiveWorld::Chapter1;
+    let mut matching_active = false;
+    for (ent, tag) in &ch2_music_q {
+        if !in_world_bgm || tag.0 != *active_world {
+            commands.entity(ent).despawn();
+        } else {
+            matching_active = true;
+        }
+    }
+    if in_world_bgm && !matching_active {
+        let track_key = match *active_world {
+            crate::ActiveWorld::Chapter2 => "music_forbidden_forest",
+            crate::ActiveWorld::World3DukuhSela => "music_world3_dukuh_sela",
+            crate::ActiveWorld::World4MenaraApi => "music_world4_menara_api",
+            crate::ActiveWorld::World5PetilasanGua => "music_world5_petilasan_gua",
+            crate::ActiveWorld::World6PuncakSura => "music_world6_puncak_sura",
+            crate::ActiveWorld::Chapter1 => "music_forbidden_forest",
+        };
         if let Some(ent) = spawn_audio(
             &mut commands,
             &game_assets,
-            "music_forbidden_forest",
+            track_key,
             PlaybackSettings::LOOP.with_volume(Volume::Linear(0.34)),
             None,
         ) {
-            commands.entity(ent).insert(ForbiddenForestMusic);
-        }
-    } else if !in_ch2 {
-        for ent in &ch2_music_q {
-            commands.entity(ent).despawn();
+            commands.entity(ent).insert(ForbiddenForestMusic(*active_world));
         }
     }
 

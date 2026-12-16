@@ -255,6 +255,10 @@ impl FromWorld for GameAssets {
             ("music_intro_fade", "audio/music_intro_fade.ogg", "audio/music_intro_fade.wav"),
             ("music_jumpscare", "audio/music_jumpscare.ogg", "audio/music_jumpscare.wav"),
             ("music_forbidden_forest", "audio/music_forbidden_forest.ogg", "audio/music_forbidden_forest.wav"),
+            ("music_world3_dukuh_sela", "audio/music_world3_dukuh_sela.ogg", "audio/music_world3_dukuh_sela.wav"),
+            ("music_world4_menara_api", "audio/music_world4_menara_api.ogg", "audio/music_world4_menara_api.wav"),
+            ("music_world5_petilasan_gua", "audio/music_world5_petilasan_gua.ogg", "audio/music_world5_petilasan_gua.wav"),
+            ("music_world6_puncak_sura", "audio/music_world6_puncak_sura.ogg", "audio/music_world6_puncak_sura.wav"),
             (
                 "sms_ringtone",
                 "audio/sms_ringtone.ogg",
