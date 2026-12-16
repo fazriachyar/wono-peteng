@@ -1,3 +1,4 @@
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -5,7 +6,10 @@ use rand::{Rng, SeedableRng};
 use crate::meshes::{build_ch2_terrain_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
 use crate::player::{ContextualTarget, PlayerControls, PlayerRoot};
 use crate::textures::GameMaterials;
-use crate::world_ch1::{Day2DarmaArchiveInteractable, Day2SupplyPickup, ForbiddenGateInteractable, WallCollider};
+use crate::world_ch1::{
+    Day2DarmaArchiveInteractable, Day2SupplyPickup, ForbiddenGateInteractable, PropCullable,
+    WallCollider,
+};
 use crate::{
     spawn_loading_screen_ui, ActiveWorld, Ch2MissionState, DayNightCycle, GamePhase,
     InvItemKind, InventoryState, MissionState, PendingGameStart, PendingStartTarget,
@@ -16,7 +20,7 @@ pub struct WorldCh2Plugin;
 
 impl Plugin for WorldCh2Plugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<WorldCh2MeshCache>().add_systems(
             Update,
             (
                 despawn_world_ch2_on_switch,
@@ -56,9 +60,30 @@ struct Ch2Guardian {
     phase: f32,
 }
 
+#[derive(Resource, Default)]
+struct WorldCh2MeshCache {
+    handles: Vec<Handle<Mesh>>,
+}
+
+struct Ch2Meshes<'a> {
+    meshes: &'a mut Assets<Mesh>,
+    cache: &'a mut WorldCh2MeshCache,
+}
+
+impl Ch2Meshes<'_> {
+    #[inline]
+    fn add(&mut self, mesh: impl Into<Mesh>) -> Handle<Mesh> {
+        let handle = self.meshes.add(mesh);
+        self.cache.handles.push(handle.clone());
+        handle
+    }
+}
+
 fn despawn_world_ch2_on_switch(
     mut commands: Commands,
     active_world: Option<Res<ActiveWorld>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut mesh_cache: ResMut<WorldCh2MeshCache>,
     ch2_q: Query<Entity, With<WorldCh2Entity>>,
 ) {
     if active_world
@@ -72,22 +97,34 @@ fn despawn_world_ch2_on_switch(
     for entity in &ch2_q {
         commands.entity(entity).despawn();
     }
+    if let Some(ref mut mesh_assets) = meshes {
+        for handle in mesh_cache.handles.drain(..) {
+            mesh_assets.remove(&handle);
+        }
+    } else {
+        mesh_cache.handles.clear();
+    }
 }
 
 fn spawn_ch2_box(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    meshes: &mut Ch2Meshes<'_>,
     mat: Handle<StandardMaterial>,
     pos: Vec3,
     size: Vec3,
     solid: bool,
+    cull_dist: Option<f32>,
 ) {
     let mut ec = commands.spawn((
         Mesh3d(meshes.add(build_world_uv_box_mesh(size, 1.4))),
         MeshMaterial3d(mat),
         Transform::from_translation(pos),
+        Visibility::Inherited,
         WorldCh2Entity,
     ));
+    if let Some(dist) = cull_dist {
+        ec.insert((NotShadowCaster, PropCullable::outdoor_detail(pos.x, pos.z, dist)));
+    }
     if solid {
         ec.insert(WallCollider {
             half_extents: size * 0.5,
@@ -97,18 +134,20 @@ fn spawn_ch2_box(
 
 fn spawn_world_ch2(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut raw_meshes: ResMut<Assets<Mesh>>,
+    mut mesh_cache: ResMut<WorldCh2MeshCache>,
     mats: Res<GameMaterials>,
     phase: Res<GamePhase>,
-    game_assets: Option<Res<crate::assets::GameAssets>>,
-    asset_server: Option<Res<AssetServer>>,
     mut ch2_mission: ResMut<Ch2MissionState>,
     existing_ch2: Query<(), With<WorldCh2Entity>>,
 ) {
     if *phase != GamePhase::Playing || !existing_ch2.is_empty() {
         return;
     }
+    let mut meshes = Ch2Meshes {
+        meshes: &mut raw_meshes,
+        cache: &mut mesh_cache,
+    };
 
     if !ch2_mission.entered {
         ch2_mission.entered = true;
@@ -128,36 +167,20 @@ fn spawn_world_ch2(
         WorldCh2Entity,
     ));
 
-    let horizon_tex = game_assets
-        .as_ref()
-        .and_then(|assets| assets.forest_horizon.clone())
-        .or_else(|| asset_server.as_ref().map(|server| server.load("textures/forest_horizon.png")));
-    if let Some(horizon_tex) = horizon_tex {
-        let h_mat = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.45, 0.52, 0.50),
-            base_color_texture: Some(horizon_tex),
-            alpha_mode: AlphaMode::Mask(0.45),
-            double_sided: true,
-            cull_mode: None,
-            perceptual_roughness: 0.96,
-            reflectance: 0.02,
-            ..default()
-        });
-        let h_mesh = meshes.add(Rectangle::new(136.0, 34.0));
-        for (pos, rot) in [
-            (Vec3::new(0.0, 15.0, -66.0), Quat::IDENTITY),
-            (Vec3::new(0.0, 15.0, 66.0), Quat::from_rotation_y(std::f32::consts::PI)),
-            (Vec3::new(-66.0, 15.0, 0.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
-            (Vec3::new(66.0, 15.0, 0.0), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
-        ] {
-            commands.spawn((
-                Mesh3d(h_mesh.clone()),
-                MeshMaterial3d(h_mat.clone()),
-                bevy::light::NotShadowCaster,
-                Transform::from_translation(pos).with_rotation(rot),
-                WorldCh2Entity,
-            ));
-        }
+    let h_mesh = meshes.add(Rectangle::new(136.0, 34.0));
+    for (pos, rot) in [
+        (Vec3::new(0.0, 15.0, -66.0), Quat::IDENTITY),
+        (Vec3::new(0.0, 15.0, 66.0), Quat::from_rotation_y(std::f32::consts::PI)),
+        (Vec3::new(-66.0, 15.0, 0.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        (Vec3::new(66.0, 15.0, 0.0), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+    ] {
+        commands.spawn((
+            Mesh3d(h_mesh.clone()),
+            MeshMaterial3d(mats.horizon_ch2.clone()),
+            NotShadowCaster,
+            Transform::from_translation(pos).with_rotation(rot),
+            WorldCh2Entity,
+        ));
     }
 
     // 2. Terrain lembah bertebing & mulut gua
@@ -169,22 +192,9 @@ fn spawn_world_ch2(
         WorldCh2Entity,
     ));
 
-    let rock_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.20, 0.21, 0.23),
-        perceptual_roughness: 0.94,
-        ..default()
-    });
-    let camp_tarp_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.30, 0.38),
-        perceptual_roughness: 0.85,
-        ..default()
-    });
-    let clue_glow_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.84, 0.48),
-        emissive: LinearRgba::rgb(0.55, 0.42, 0.12),
-        perceptual_roughness: 0.6,
-        ..default()
-    });
+    let rock_mat = mats.ch2_rock.clone();
+    let camp_tarp_mat = mats.ch2_camp_tarp.clone();
+    let clue_glow_mat = mats.ch2_clue_glow.clone();
 
     // 3. Tebing batu pembatas lembah kiri & kanan (solid collider)
     let mut rng = StdRng::seed_from_u64(2026_02_02);
@@ -202,6 +212,7 @@ fn spawn_world_ch2(
                 Vec3::new(x, y, z),
                 Vec3::new(w, h, 6.4),
                 true,
+                Some(62.0),
             );
         }
     }
@@ -217,6 +228,7 @@ fn spawn_world_ch2(
             Vec3::new(side, ch2_terrain_height_at(side, exit_z) + 1.25, exit_z),
             Vec3::new(0.28, 2.5, 0.28),
             true,
+            Some(54.0),
         );
     }
     spawn_ch2_box(
@@ -226,10 +238,12 @@ fn spawn_world_ch2(
         Vec3::new(0.0, exit_y + 2.15, exit_z),
         Vec3::new(4.1, 0.32, 0.16),
         false,
+        Some(54.0),
     );
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(1.3, 0.42, 0.12))),
         MeshMaterial3d(mats.paper_logbook.clone()),
+        NotShadowCaster,
         Transform::from_xyz(0.0, exit_y + 1.55, exit_z + 0.12),
         Ch2ExitGateInteractable,
         WorldCh2Entity,
@@ -242,6 +256,7 @@ fn spawn_world_ch2(
         Vec3::new(0.0, exit_y + 2.5, exit_z - 3.5),
         Vec3::new(44.0, 6.0, 2.5),
         true,
+        None,
     );
 
     // 5. Kamp Pembalak Terbengkalai (x = -7.5, z = -4.0) -> Opsi A
@@ -256,6 +271,7 @@ fn spawn_world_ch2(
         Vec3::new(camp_x - 1.4, camp_y + 0.85, camp_z - 0.8),
         Vec3::new(2.8, 1.6, 2.4),
         true,
+        Some(48.0),
     );
     spawn_ch2_box(
         &mut commands,
@@ -264,10 +280,12 @@ fn spawn_world_ch2(
         Vec3::new(camp_x + 1.8, camp_y + 0.35, camp_z + 0.6),
         Vec3::new(1.6, 0.65, 2.2),
         true,
+        Some(48.0),
     );
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.45, 0.12, 0.35))),
         MeshMaterial3d(clue_glow_mat.clone()),
+        NotShadowCaster,
         Transform::from_xyz(camp_x, camp_y + 0.55, camp_z + 0.4),
         Ch2ClueInteractable {
             kind: Ch2ClueKind::LoggerCamp,
@@ -298,10 +316,12 @@ fn spawn_world_ch2(
         Vec3::new(badge_x, badge_y + 0.35, badge_z),
         Vec3::new(1.1, 0.7, 1.0),
         true,
+        Some(42.0),
     );
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.28, 0.10, 0.28))),
         MeshMaterial3d(clue_glow_mat.clone()),
+        NotShadowCaster,
         Transform::from_xyz(badge_x, badge_y + 0.76, badge_z),
         Ch2ClueInteractable {
             kind: Ch2ClueKind::RangerBadge,
@@ -321,6 +341,7 @@ fn spawn_world_ch2(
             Vec3::new(side * 6.0, cave_base_y + 2.4, 58.0),
             Vec3::new(2.4, 5.4, 34.0),
             true,
+            None,
         );
     }
     // Atap gua (gelap total di dalam!)
@@ -331,6 +352,7 @@ fn spawn_world_ch2(
         Vec3::new(0.0, cave_base_y + 4.9, 58.0),
         Vec3::new(14.5, 1.6, 34.0),
         false,
+        None,
     );
     // Dinding ujung gua
     spawn_ch2_box(
@@ -340,6 +362,7 @@ fn spawn_world_ch2(
         Vec3::new(0.0, cave_base_y + 2.4, 74.5),
         Vec3::new(14.5, 5.4, 2.2),
         true,
+        None,
     );
     // Sayap gunung di kiri & kanan mulut gua agar tidak bisa memotong lewat atas
     for side in [-1.0_f32, 1.0_f32] {
@@ -350,6 +373,7 @@ fn spawn_world_ch2(
             Vec3::new(side * 14.0, cave_base_y + 4.5, 42.0),
             Vec3::new(14.0, 10.0, 4.0),
             true,
+            None,
         );
     }
 
@@ -362,10 +386,12 @@ fn spawn_world_ch2(
         Vec3::new(0.0, log_y + 0.42, 69.0),
         Vec3::new(1.2, 0.85, 0.9),
         true,
+        Some(34.0),
     );
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.36, 0.08, 0.26))),
         MeshMaterial3d(clue_glow_mat),
+        NotShadowCaster,
         Transform::from_xyz(0.0, log_y + 0.90, 69.0),
         Ch2ClueInteractable {
             kind: Ch2ClueKind::LastLogBook,
@@ -386,16 +412,11 @@ fn spawn_world_ch2(
     ));
 
     // 8. Penjaga Hutan Larangan (sosok bayangan di mulut/dalam gua)
-    let guardian_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.04, 0.04, 0.05),
-        emissive: LinearRgba::rgb(0.18, 0.02, 0.02),
-        perceptual_roughness: 0.95,
-        ..default()
-    });
     let g_pos = Vec3::new(2.2, ch2_terrain_height_at(2.2, 54.0) + 1.15, 54.0);
     commands.spawn((
         Mesh3d(meshes.add(Capsule3d::new(0.28, 1.55))),
-        MeshMaterial3d(guardian_mat),
+        MeshMaterial3d(mats.ch2_guardian.clone()),
+        NotShadowCaster,
         Transform::from_translation(g_pos),
         Ch2Guardian {
             base_pos: g_pos,
@@ -409,13 +430,19 @@ fn update_ch2_atmosphere(
     phase: Res<GamePhase>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     mut fog_q: Query<&mut DistanceFog>,
+    mut prev_in_cave: Local<Option<bool>>,
 ) {
     if *phase != GamePhase::Playing {
+        *prev_in_cave = None;
         return;
     }
     let in_cave = player_q
         .single()
         .is_ok_and(|tf| tf.translation.z >= 41.0);
+    if *prev_in_cave == Some(in_cave) {
+        return;
+    }
+    *prev_in_cave = Some(in_cave);
     for mut fog in &mut fog_q {
         if in_cave {
             fog.color = Color::srgb(0.015, 0.018, 0.022);
@@ -458,8 +485,12 @@ fn update_ch2_guardian(
             }
             if dist < 2.2 {
                 mission.health = (mission.health - 9.0 * dt).max(0.0);
-                mission.status_hint =
-                    "Penjaga Hutan Larangan mendekat! Lari keluar menuju Gerbang!".to_string();
+                const GUARDIAN_WARN: &str =
+                    "Penjaga Hutan Larangan mendekat! Lari keluar menuju Gerbang!";
+                if mission.status_hint != GUARDIAN_WARN {
+                    mission.status_hint.clear();
+                    mission.status_hint.push_str(GUARDIAN_WARN);
+                }
             }
         } else {
             g_tf.translation = guardian.base_pos

@@ -3,9 +3,10 @@ use std::f32::consts::TAU;
 use bevy::asset::{AssetServer, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat};
 
 use crate::assets::GameAssets;
+use crate::{GraphicsQuality, GraphicsSettings};
 
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TexturesPreloadState {
@@ -57,6 +58,34 @@ pub struct GameMaterials {
     pub folder_cardboard: Handle<StandardMaterial>,
     pub folder_dark_green: Handle<StandardMaterial>,
     pub folder_dull_gray: Handle<StandardMaterial>,
+    pub foliage_fern: Handle<StandardMaterial>,
+    pub foliage_shrub: Handle<StandardMaterial>,
+    pub sky_cloud: Handle<StandardMaterial>,
+    pub menu_cloud: Handle<StandardMaterial>,
+    pub menu_rain: Handle<StandardMaterial>,
+    pub porch_lamp_bulb: Handle<StandardMaterial>,
+    pub hut_lamp_bulb: Handle<StandardMaterial>,
+    pub firefly_glow: Handle<StandardMaterial>,
+    pub forage_safe_mushroom: Handle<StandardMaterial>,
+    pub forage_toxic_mushroom: Handle<StandardMaterial>,
+    pub forage_safe_berry: Handle<StandardMaterial>,
+    pub forage_toxic_berry: Handle<StandardMaterial>,
+    pub supply_medkit: Handle<StandardMaterial>,
+    pub supply_fuel: Handle<StandardMaterial>,
+    pub boundary_red: Handle<StandardMaterial>,
+    pub boundary_white: Handle<StandardMaterial>,
+    pub sawdust: Handle<StandardMaterial>,
+    pub horror_cloth: Handle<StandardMaterial>,
+    pub horror_eyes: Handle<StandardMaterial>,
+    pub highway_asphalt: Handle<StandardMaterial>,
+    pub highway_shoulder: Handle<StandardMaterial>,
+    pub highway_stripe: Handle<StandardMaterial>,
+    pub horizon_ch1: Handle<StandardMaterial>,
+    pub horizon_ch2: Handle<StandardMaterial>,
+    pub ch2_rock: Handle<StandardMaterial>,
+    pub ch2_camp_tarp: Handle<StandardMaterial>,
+    pub ch2_clue_glow: Handle<StandardMaterial>,
+    pub ch2_guardian: Handle<StandardMaterial>,
 }
 
 enum GeneratedTex {
@@ -69,9 +98,16 @@ impl FromWorld for GameMaterials {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Mutex;
 
+        let quality = world
+            .get_resource::<GraphicsSettings>()
+            .map_or_else(|| GraphicsSettings::default().quality, |s| s.quality);
+        let horizon_initial = world
+            .get_resource::<GameAssets>()
+            .and_then(|a| a.forest_horizon.clone());
+
         // Schedule heavy 512x512 textures first (LPT) across worker threads in one scope.
         let job_order: [usize; 21] = [
-            0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets
+            0, 1, 4, 5, 9, 10, 11, // 512x512 heavy PBR sets (capped to 256 albedo / 128 aux on Low)
             2, 3, 6, 7, 8, 14, 15, 16, 17, 18, 19, 20, // 256x256 PBR sets
             12, 13, // grass alpha & fiber
         ];
@@ -92,27 +128,27 @@ impl FromWorld for GameMaterials {
                         }
                         let id = job_order[slot];
                         let tex = match id {
-                            0 => build_plaster_pbr(false),
-                            1 => build_plaster_pbr(true),
-                            2 => build_ceramic_tile_pbr(),
-                            3 => build_stone_pbr(),
-                            4 => build_wood_pbr([86, 65, 48], [52, 39, 30], 0.92),
-                            5 => build_wood_pbr([56, 43, 34], [34, 26, 20], 0.94),
-                            6 => build_metal_pbr([176, 142, 78], 0.28, 0.90),
-                            7 => build_metal_pbr([48, 52, 58], 0.54, 0.78),
-                            8 => build_metal_pbr([132, 46, 36], 0.46, 0.58),
-                            9 => build_forest_soil_pbr(),
-                            10 => build_dirt_trail_pbr(),
-                            11 => build_bark_pbr(),
-                            12 => GeneratedTex::Single(build_grass_blade_rgba()),
-                            13 => GeneratedTex::Single(build_grass_fiber_rgba()),
-                            14 => build_rock_pbr(),
-                            15 => build_skin_pbr(),
-                            16 => build_fabric_or_skin_pbr([70, 74, 54], 0.94, true),
-                            17 => build_fabric_or_skin_pbr([34, 40, 32], 0.88, true),
-                            18 => build_metal_pbr([28, 30, 34], 0.36, 0.86),
-                            19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true),
-                            _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false),
+                            0 => build_plaster_pbr(false, quality),
+                            1 => build_plaster_pbr(true, quality),
+                            2 => build_ceramic_tile_pbr(quality),
+                            3 => build_stone_pbr(quality),
+                            4 => build_wood_pbr([86, 65, 48], [52, 39, 30], 0.92, quality),
+                            5 => build_wood_pbr([56, 43, 34], [34, 26, 20], 0.94, quality),
+                            6 => build_metal_pbr([176, 142, 78], 0.28, 0.90, quality),
+                            7 => build_metal_pbr([48, 52, 58], 0.54, 0.78, quality),
+                            8 => build_metal_pbr([132, 46, 36], 0.46, 0.58, quality),
+                            9 => build_forest_soil_pbr(quality),
+                            10 => build_dirt_trail_pbr(quality),
+                            11 => build_bark_pbr(quality),
+                            12 => GeneratedTex::Single(build_grass_blade_rgba(quality)),
+                            13 => GeneratedTex::Single(build_grass_fiber_rgba(quality)),
+                            14 => build_rock_pbr(quality),
+                            15 => build_skin_pbr(quality),
+                            16 => build_fabric_or_skin_pbr([70, 74, 54], 0.94, true, quality),
+                            17 => build_fabric_or_skin_pbr([34, 40, 32], 0.88, true, quality),
+                            18 => build_metal_pbr([28, 30, 34], 0.36, 0.86, quality),
+                            19 => build_fabric_or_skin_pbr([108, 102, 92], 0.90, true, quality),
+                            _ => build_fabric_or_skin_pbr([184, 172, 144], 0.85, false, quality),
                         };
                         if let Ok(mut guard) = results.lock() {
                             guard.push((id, tex));
@@ -174,12 +210,11 @@ impl FromWorld for GameMaterials {
         let fabric = take_pbr(19);
         let paper = take_pbr(20);
 
-        let initial_phone_img = create_rgba_image(
+        let initial_phone_img = create_dynamic_rgba_image(
             256,
             448,
             vec![16; 256 * 448 * 4],
             TextureFormat::Rgba8UnormSrgb,
-            false,
         );
         let phone_screen_image = images.add(initial_phone_img);
 
@@ -214,9 +249,9 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             porch_stone: materials.add(StandardMaterial {
-                base_color_texture: Some(stone.0),
-                normal_map_texture: Some(stone.1),
-                metallic_roughness_texture: Some(stone.2),
+                base_color_texture: Some(stone.0.clone()),
+                normal_map_texture: Some(stone.1.clone()),
+                metallic_roughness_texture: Some(stone.2.clone()),
                 perceptual_roughness: 0.92,
                 reflectance: 0.08,
                 metallic: 0.0,
@@ -265,9 +300,12 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             glass_window: materials.add(StandardMaterial {
-                base_color: Color::srgba(0.30, 0.40, 0.46, 0.28),
-                perceptual_roughness: 0.12,
-                metallic: 0.1,
+                base_color: Color::srgba(0.68, 0.78, 0.84, 0.28),
+                perceptual_roughness: 0.16,
+                reflectance: 0.20,
+                metallic: 0.0,
+                double_sided: false,
+                cull_mode: Some(Face::Back),
                 alpha_mode: AlphaMode::Blend,
                 ..default()
             }),
@@ -307,7 +345,7 @@ impl FromWorld for GameMaterials {
             }),
             grass_foliage: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.70, 0.74, 0.62),
-                base_color_texture: Some(grass_tex),
+                base_color_texture: Some(grass_tex.clone()),
                 #[cfg(not(target_os = "android"))]
                 alpha_mode: AlphaMode::AlphaToCoverage,
                 #[cfg(target_os = "android")]
@@ -432,6 +470,190 @@ impl FromWorld for GameMaterials {
                 metallic: 0.0,
                 ..default()
             }),
+            foliage_fern: materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                base_color_texture: Some(grass_tex.clone()),
+                alpha_mode: AlphaMode::Mask(0.38),
+                double_sided: true,
+                cull_mode: None,
+                perceptual_roughness: 0.86,
+                reflectance: 0.08,
+                ..default()
+            }),
+            foliage_shrub: materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                base_color_texture: Some(grass_tex),
+                alpha_mode: AlphaMode::Mask(0.38),
+                double_sided: true,
+                cull_mode: None,
+                perceptual_roughness: 0.88,
+                reflectance: 0.06,
+                ..default()
+            }),
+            sky_cloud: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.91, 0.96),
+                perceptual_roughness: 0.95,
+                reflectance: 0.04,
+                cull_mode: Some(Face::Back),
+                ..default()
+            }),
+            menu_cloud: materials.add(StandardMaterial {
+                base_color: Color::srgba(0.56, 0.62, 0.70, 0.52),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                cull_mode: Some(Face::Back),
+                ..default()
+            }),
+            menu_rain: materials.add(StandardMaterial {
+                base_color: Color::srgba(0.72, 0.80, 0.88, 0.42),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                cull_mode: Some(Face::Back),
+                ..default()
+            }),
+            porch_lamp_bulb: materials.add(StandardMaterial {
+                base_color: Color::srgb(1.0, 0.72, 0.40),
+                emissive: LinearRgba::rgb(2.8, 1.5, 0.55),
+                reflectance: 0.08,
+                ..default()
+            }),
+            hut_lamp_bulb: materials.add(StandardMaterial {
+                base_color: Color::srgb(1.0, 0.72, 0.38),
+                emissive: LinearRgba::rgb(3.0, 1.6, 0.55),
+                unlit: true,
+                ..default()
+            }),
+            firefly_glow: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.55, 0.72, 0.28),
+                emissive: LinearRgba::rgb(0.55, 0.78, 0.20),
+                unlit: true,
+                ..default()
+            }),
+            forage_safe_mushroom: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.76, 0.58, 0.34),
+                perceptual_roughness: 0.78,
+                ..default()
+            }),
+            forage_toxic_mushroom: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.82, 0.16, 0.14),
+                perceptual_roughness: 0.45,
+                ..default()
+            }),
+            forage_safe_berry: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.42, 0.12),
+                perceptual_roughness: 0.55,
+                ..default()
+            }),
+            forage_toxic_berry: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.26, 0.10, 0.34),
+                perceptual_roughness: 0.32,
+                ..default()
+            }),
+            supply_medkit: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.86, 0.88, 0.90),
+                perceptual_roughness: 0.55,
+                ..default()
+            }),
+            supply_fuel: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.78, 0.18, 0.14),
+                perceptual_roughness: 0.45,
+                metallic: 0.35,
+                ..default()
+            }),
+            boundary_red: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.68, 0.075, 0.055),
+                perceptual_roughness: 0.88,
+                reflectance: 0.09,
+                ..default()
+            }),
+            boundary_white: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.83, 0.68),
+                perceptual_roughness: 0.90,
+                reflectance: 0.10,
+                ..default()
+            }),
+            sawdust: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.48, 0.30, 0.13),
+                perceptual_roughness: 1.0,
+                reflectance: 0.06,
+                ..default()
+            }),
+            horror_cloth: materials.add(StandardMaterial {
+                base_color: Color::srgba(0.012, 0.014, 0.018, 0.94),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: Some(Face::Back),
+                ..default()
+            }),
+            horror_eyes: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.82, 0.16, 0.075),
+                emissive: LinearRgba::rgb(3.4, 0.20, 0.045),
+                unlit: true,
+                ..default()
+            }),
+            highway_asphalt: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.28, 0.29, 0.32),
+                base_color_texture: Some(stone.0),
+                normal_map_texture: Some(stone.1),
+                metallic_roughness_texture: Some(stone.2),
+                perceptual_roughness: 0.90,
+                reflectance: 0.06,
+                ..default()
+            }),
+            highway_shoulder: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.32, 0.27, 0.20),
+                perceptual_roughness: 0.96,
+                reflectance: 0.04,
+                ..default()
+            }),
+            highway_stripe: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.78, 0.75, 0.62),
+                perceptual_roughness: 0.72,
+                reflectance: 0.10,
+                ..default()
+            }),
+            horizon_ch1: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.75, 0.80, 0.78),
+                base_color_texture: horizon_initial.clone(),
+                alpha_mode: AlphaMode::Mask(0.45),
+                double_sided: false,
+                cull_mode: Some(Face::Back),
+                perceptual_roughness: 0.96,
+                reflectance: 0.02,
+                ..default()
+            }),
+            horizon_ch2: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.45, 0.52, 0.50),
+                base_color_texture: horizon_initial,
+                alpha_mode: AlphaMode::Mask(0.45),
+                double_sided: false,
+                cull_mode: Some(Face::Back),
+                perceptual_roughness: 0.96,
+                reflectance: 0.02,
+                ..default()
+            }),
+            ch2_rock: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.20, 0.21, 0.23),
+                perceptual_roughness: 0.94,
+                ..default()
+            }),
+            ch2_camp_tarp: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.18, 0.30, 0.38),
+                perceptual_roughness: 0.85,
+                ..default()
+            }),
+            ch2_clue_glow: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.95, 0.84, 0.48),
+                emissive: LinearRgba::rgb(0.55, 0.42, 0.12),
+                perceptual_roughness: 0.60,
+                ..default()
+            }),
+            ch2_guardian: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.04, 0.04, 0.05),
+                emissive: LinearRgba::rgb(0.18, 0.02, 0.02),
+                perceptual_roughness: 0.95,
+                ..default()
+            }),
         }
     }
 }
@@ -439,6 +661,7 @@ impl FromWorld for GameMaterials {
 fn apply_external_textures(
     asset_server: Option<Res<AssetServer>>,
     assets: Option<Res<GameAssets>>,
+    settings: Option<Res<GraphicsSettings>>,
     game_materials: Res<GameMaterials>,
     mut preload_state: ResMut<TexturesPreloadState>,
     mut images: ResMut<Assets<Image>>,
@@ -452,18 +675,47 @@ fn apply_external_textures(
         return;
     };
 
+    let quality = settings
+        .as_ref()
+        .map_or_else(|| GraphicsSettings::default().quality, |s| s.quality);
+    let aniso = anisotropy_for_quality(quality);
+
     let mut all_settled = true;
     for handle in assets.image_handles() {
         match asset_server.get_load_state(handle.id()) {
             Some(LoadState::Loaded) => {
                 if let Some(mut img) = images.get_mut(handle) {
+                    upgrade_image_mipmaps_in_place(&mut img);
                     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                         address_mode_u: ImageAddressMode::Repeat,
                         address_mode_v: ImageAddressMode::Repeat,
                         mag_filter: ImageFilterMode::Linear,
                         min_filter: ImageFilterMode::Linear,
                         mipmap_filter: ImageFilterMode::Linear,
-                        anisotropy_clamp: 16,
+                        anisotropy_clamp: aniso,
+                        ..Default::default()
+                    });
+                }
+            }
+            Some(LoadState::Failed(_)) => {}
+            _ => {
+                all_settled = false;
+            }
+        }
+    }
+
+    if let Some(ref horizon_handle) = assets.forest_horizon {
+        match asset_server.get_load_state(horizon_handle.id()) {
+            Some(LoadState::Loaded) => {
+                if let Some(mut img) = images.get_mut(horizon_handle) {
+                    upgrade_image_mipmaps_in_place(&mut img);
+                    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::ClampToEdge,
+                        address_mode_v: ImageAddressMode::ClampToEdge,
+                        mag_filter: ImageFilterMode::Linear,
+                        min_filter: ImageFilterMode::Linear,
+                        mipmap_filter: ImageFilterMode::Linear,
+                        anisotropy_clamp: aniso,
                         ..Default::default()
                     });
                 }
@@ -492,6 +744,12 @@ fn apply_external_textures(
         assets.tree_foliage.as_ref(),
         &mut materials,
         &[&game_materials.forest_leaf],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.forest_horizon.as_ref(),
+        &mut materials,
+        &[&game_materials.horizon_ch1, &game_materials.horizon_ch2],
     );
 
     if all_settled {
@@ -626,31 +884,114 @@ fn to_u8(v: f32) -> u8 {
 }
 
 #[inline]
-fn pbr_tex_size(desktop_size: u32) -> u32 {
-    if cfg!(target_os = "android") {
-        (desktop_size / 2).max(64)
-    } else {
-        desktop_size
+pub(crate) fn pbr_albedo_size(base_size: u32, quality: GraphicsQuality) -> u32 {
+    match quality {
+        GraphicsQuality::Low => (base_size / 2).clamp(64, 256),
+        GraphicsQuality::Medium | GraphicsQuality::High => base_size.min(512),
     }
 }
 
-fn create_rgba_image(
-    width: u32,
-    height: u32,
-    data: Vec<u8>,
-    format: TextureFormat,
-    repeat: bool,
-) -> Image {
-    create_rgba_image_with_usage(width, height, data, format, repeat, RenderAssetUsages::default())
+#[inline]
+pub(crate) fn pbr_aux_size(albedo_size: u32, quality: GraphicsQuality) -> u32 {
+    match quality {
+        GraphicsQuality::Low => (albedo_size / 2).clamp(64, 128),
+        GraphicsQuality::Medium => (albedo_size / 2).clamp(128, 256),
+        GraphicsQuality::High => albedo_size,
+    }
 }
 
-fn create_rgba_image_with_usage(
+#[inline]
+fn anisotropy_for_quality(quality: GraphicsQuality) -> u16 {
+    match quality {
+        GraphicsQuality::Low => 4,
+        GraphicsQuality::Medium => 8,
+        GraphicsQuality::High => 16,
+    }
+}
+
+/// Builds a box-filtered RGBA8 mipmap chain in-place for power-of-two textures.
+pub(crate) fn build_rgba8_mip_chain(mut data: Vec<u8>, width: u32, height: u32) -> (Vec<u8>, u32) {
+    if !width.is_power_of_two()
+        || !height.is_power_of_two()
+        || width < 2
+        || height < 2
+        || data.len() != (width as usize) * (height as usize) * 4
+    {
+        return (data, 1);
+    }
+
+    let mip_levels = width.max(height).ilog2() + 1;
+    let total_bytes: usize = (0..mip_levels)
+        .map(|lvl| ((width >> lvl).max(1) as usize) * ((height >> lvl).max(1) as usize) * 4)
+        .sum();
+    data.reserve(total_bytes.saturating_sub(data.len()));
+
+    let mut prev_offset = 0_usize;
+    let mut prev_w = width as usize;
+    let mut prev_h = height as usize;
+
+    for _ in 1..mip_levels {
+        let next_w = (prev_w >> 1).max(1);
+        let next_h = (prev_h >> 1).max(1);
+        let next_offset = data.len();
+        data.resize(next_offset + next_w * next_h * 4, 0);
+        let (src_all, dst) = data.split_at_mut(next_offset);
+        let src = &src_all[prev_offset..prev_offset + prev_w * prev_h * 4];
+
+        for ny in 0..next_h {
+            let sy0 = (ny * 2).min(prev_h - 1);
+            let sy1 = (ny * 2 + 1).min(prev_h - 1);
+            for nx in 0..next_w {
+                let sx0 = (nx * 2).min(prev_w - 1);
+                let sx1 = (nx * 2 + 1).min(prev_w - 1);
+                let i00 = (sy0 * prev_w + sx0) * 4;
+                let i10 = (sy0 * prev_w + sx1) * 4;
+                let i01 = (sy1 * prev_w + sx0) * 4;
+                let i11 = (sy1 * prev_w + sx1) * 4;
+                let out_i = (ny * next_w + nx) * 4;
+                for c in 0..4 {
+                    let sum = u16::from(src[i00 + c])
+                        + u16::from(src[i10 + c])
+                        + u16::from(src[i01 + c])
+                        + u16::from(src[i11 + c]);
+                    dst[out_i + c] = ((sum + 2) >> 2) as u8;
+                }
+            }
+        }
+
+        prev_offset = next_offset;
+        prev_w = next_w;
+        prev_h = next_h;
+    }
+
+    (data, mip_levels)
+}
+
+fn upgrade_image_mipmaps_in_place(img: &mut Image) {
+    if img.texture_descriptor.mip_level_count > 1 {
+        return;
+    }
+    if !matches!(
+        img.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm
+    ) {
+        return;
+    }
+    let w = img.texture_descriptor.size.width;
+    let h = img.texture_descriptor.size.height;
+    let Some(raw) = img.data.take() else {
+        return;
+    };
+    let (with_mips, mip_levels) = build_rgba8_mip_chain(raw, w, h);
+    img.data = Some(with_mips);
+    img.texture_descriptor.mip_level_count = mip_levels;
+}
+
+fn create_dynamic_rgba_image(
     width: u32,
     height: u32,
     data: Vec<u8>,
     format: TextureFormat,
-    repeat: bool,
-    usages: RenderAssetUsages,
 ) -> Image {
     let mut img = Image::new(
         Extent3d {
@@ -661,8 +1002,41 @@ fn create_rgba_image_with_usage(
         TextureDimension::D2,
         data,
         format,
+        RenderAssetUsages::default(),
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Nearest,
+        ..ImageSamplerDescriptor::linear()
+    });
+    img
+}
+
+fn create_rgba_image_with_usage(
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+    format: TextureFormat,
+    repeat: bool,
+    quality: GraphicsQuality,
+    usages: RenderAssetUsages,
+) -> Image {
+    let (mip_data, mip_levels) = build_rgba8_mip_chain(data, width, height);
+    let mut img = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        mip_data,
+        format,
         usages,
     );
+    img.texture_descriptor.mip_level_count = mip_levels;
     let mode = if repeat {
         ImageAddressMode::Repeat
     } else {
@@ -671,8 +1045,10 @@ fn create_rgba_image_with_usage(
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: mode,
         address_mode_v: mode,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 16,
+        anisotropy_clamp: anisotropy_for_quality(quality),
         ..ImageSamplerDescriptor::linear()
     });
     img
@@ -724,32 +1100,76 @@ fn sobel_normal_map(heights: &[f32], w: u32, h: u32, strength: f32) -> Vec<u8> {
     out
 }
 
-fn generate_pbr_raw<F>(w: u32, h: u32, normal_strength: f32, pixel_fn: F) -> GeneratedTex
+fn generate_pbr_raw<F>(
+    w: u32,
+    h: u32,
+    normal_strength: f32,
+    quality: GraphicsQuality,
+    pixel_fn: F,
+) -> GeneratedTex
 where
     F: Fn(u32, u32, u32, u32) -> ([u8; 4], f32, f32, f32),
 {
+    let aux_w = pbr_aux_size(w, quality);
+    let aux_h = pbr_aux_size(h, quality);
     let n = (w * h) as usize;
+    let aux_n = (aux_w * aux_h) as usize;
     let mut albedo = vec![0u8; n * 4];
-    let mut heights = vec![0.0_f32; n];
-    let mut mr_bytes = vec![0u8; n * 4];
+    let mut heights = vec![0.0_f32; aux_n];
+    let mut mr_bytes = vec![0u8; aux_n * 4];
     let w_usize = w as usize;
+    let aux_w_usize = aux_w as usize;
 
-    for y in 0..h {
-        let row = y as usize * w_usize;
-        for x in 0..w {
-            let (rgba, height, rough, metal) = pixel_fn(x, y, w, h);
-            let p = row + x as usize;
-            let p4 = p * 4;
-            albedo[p4..p4 + 4].copy_from_slice(&rgba);
-            heights[p] = height;
+    if aux_w == w && aux_h == h {
+        for y in 0..h {
+            let row = y as usize * w_usize;
+            for x in 0..w {
+                let (rgba, height, rough, metal) = pixel_fn(x, y, w, h);
+                let p = row + x as usize;
+                let p4 = p * 4;
+                albedo[p4..p4 + 4].copy_from_slice(&rgba);
+                heights[p] = height;
+                mr_bytes[p4] = 255;
+                mr_bytes[p4 + 1] = to_u8(rough.clamp(0.04, 1.0) * 255.0);
+                mr_bytes[p4 + 2] = to_u8(metal.clamp(0.0, 1.0) * 255.0);
+                mr_bytes[p4 + 3] = 255;
+            }
+        }
+    } else {
+        let mut rough_acc = vec![0.0_f32; aux_n];
+        let mut metal_acc = vec![0.0_f32; aux_n];
+        let mut counts = vec![0_u16; aux_n];
+        for y in 0..h {
+            let row = y as usize * w_usize;
+            let ay = ((y * aux_h) / h) as usize;
+            let aux_row = ay * aux_w_usize;
+            for x in 0..w {
+                let (rgba, height, rough, metal) = pixel_fn(x, y, w, h);
+                let p = row + x as usize;
+                let p4 = p * 4;
+                albedo[p4..p4 + 4].copy_from_slice(&rgba);
+
+                let ax = ((x * aux_w) / w) as usize;
+                let ap = aux_row + ax;
+                heights[ap] += height;
+                rough_acc[ap] += rough.clamp(0.04, 1.0);
+                metal_acc[ap] += metal.clamp(0.0, 1.0);
+                counts[ap] = counts[ap].saturating_add(1);
+            }
+        }
+        for i in 0..aux_n {
+            let inv = 1.0 / f32::from(counts[i].max(1));
+            heights[i] *= inv;
+            let p4 = i * 4;
             mr_bytes[p4] = 255;
-            mr_bytes[p4 + 1] = to_u8(rough.clamp(0.04, 1.0) * 255.0);
-            mr_bytes[p4 + 2] = to_u8(metal.clamp(0.0, 1.0) * 255.0);
+            mr_bytes[p4 + 1] = to_u8(rough_acc[i] * inv * 255.0);
+            mr_bytes[p4 + 2] = to_u8(metal_acc[i] * inv * 255.0);
             mr_bytes[p4 + 3] = 255;
         }
     }
 
-    let normal_bytes = sobel_normal_map(&heights, w, h, normal_strength);
+    let scale_ratio = (aux_w as f32 / w.max(1) as f32).clamp(0.25, 1.0);
+    let normal_bytes = sobel_normal_map(&heights, aux_w, aux_h, normal_strength * scale_ratio);
     drop(heights);
 
     GeneratedTex::Pbr(
@@ -759,31 +1179,34 @@ where
             albedo,
             TextureFormat::Rgba8UnormSrgb,
             true,
+            quality,
             RenderAssetUsages::RENDER_WORLD,
         ),
         create_rgba_image_with_usage(
-            w,
-            h,
+            aux_w,
+            aux_h,
             normal_bytes,
             TextureFormat::Rgba8Unorm,
             true,
+            quality,
             RenderAssetUsages::RENDER_WORLD,
         ),
         create_rgba_image_with_usage(
-            w,
-            h,
+            aux_w,
+            aux_h,
             mr_bytes,
             TextureFormat::Rgba8Unorm,
             true,
+            quality,
             RenderAssetUsages::RENDER_WORLD,
         ),
     )
 }
 
-fn build_plaster_pbr(wainscot_dark: bool) -> GeneratedTex {
-    let w = pbr_tex_size(512);
+fn build_plaster_pbr(wainscot_dark: bool, quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(512, quality);
     let h = w;
-    generate_pbr_raw(w, h, 3.8, |x, y, w, h| {
+    generate_pbr_raw(w, h, 3.8, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let coarse = domain_warped_fbm(u * 7.5, v * 7.5, 4, 11, 1.35);
@@ -814,10 +1237,10 @@ fn build_plaster_pbr(wainscot_dark: bool) -> GeneratedTex {
     })
 }
 
-fn build_ceramic_tile_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(256);
+fn build_ceramic_tile_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
     let h = w;
-    generate_pbr_raw(w, h, 3.6, |x, y, w, h| {
+    generate_pbr_raw(w, h, 3.6, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let tx = (u * 4.0).fract();
@@ -842,10 +1265,10 @@ fn build_ceramic_tile_pbr() -> GeneratedTex {
     })
 }
 
-fn build_stone_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(256);
+fn build_stone_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
     let h = w;
-    generate_pbr_raw(w, h, 4.4, |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.4, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 131, 1.2);
@@ -870,11 +1293,12 @@ fn build_wood_pbr(
     base_rgb: [u8; 3],
     dark_rgb: [u8; 3],
     base_roughness: f32,
+    quality: GraphicsQuality,
 ) -> GeneratedTex {
-    let w = pbr_tex_size(512);
+    let w = pbr_albedo_size(512, quality);
     let h = w;
     let seed_base = (base_rgb[0] as u32).wrapping_mul(31).wrapping_add(base_rgb[1] as u32);
-    generate_pbr_raw(w, h, 4.2, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.2, quality, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -930,11 +1354,12 @@ fn build_metal_pbr(
     base_rgb: [u8; 3],
     base_roughness: f32,
     metallic_val: f32,
+    quality: GraphicsQuality,
 ) -> GeneratedTex {
-    let w = pbr_tex_size(256);
+    let w = pbr_albedo_size(256, quality);
     let h = w;
     let seed = (base_rgb[0] as u32).wrapping_mul(17);
-    generate_pbr_raw(w, h, 2.2, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 2.2, quality, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let brush = fbm(u * 52.0, v * 6.0, 3, seed + 5);
@@ -953,10 +1378,10 @@ fn build_metal_pbr(
     })
 }
 
-fn build_forest_soil_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(512);
+fn build_forest_soil_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(512, quality);
     let h = w;
-    generate_pbr_raw(w, h, 5.2, |x, y, w, h| {
+    generate_pbr_raw(w, h, 5.2, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let macro_n = domain_warped_fbm(u * 7.0, v * 7.0, 5, 401, 1.5);
@@ -984,10 +1409,10 @@ fn build_forest_soil_pbr() -> GeneratedTex {
     })
 }
 
-fn build_dirt_trail_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(512);
+fn build_dirt_trail_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(512, quality);
     let h = w;
-    generate_pbr_raw(w, h, 4.8, |x, y, w, h| {
+    generate_pbr_raw(w, h, 4.8, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -1015,10 +1440,10 @@ fn build_dirt_trail_pbr() -> GeneratedTex {
     })
 }
 
-fn build_bark_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(512);
+fn build_bark_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(512, quality);
     let h = w;
-    generate_pbr_raw(w, h, 6.5, |x, y, w, h| {
+    generate_pbr_raw(w, h, 6.5, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
 
@@ -1046,8 +1471,8 @@ fn build_bark_pbr() -> GeneratedTex {
     })
 }
 
-fn build_grass_blade_rgba() -> Image {
-    let w = pbr_tex_size(256);
+fn build_grass_blade_rgba(quality: GraphicsQuality) -> Image {
+    let w = pbr_albedo_size(256, quality);
     let h = w;
     let mut data = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
@@ -1071,14 +1496,15 @@ fn build_grass_blade_rgba() -> Image {
         data,
         TextureFormat::Rgba8UnormSrgb,
         false,
+        quality,
         RenderAssetUsages::RENDER_WORLD,
     )
 }
 
-/// Longitudinal opaque grass-blade fiber texture (veins + tip sheen) for tapered 3D grass meshes.
-fn build_grass_fiber_rgba() -> Image {
-    let w = pbr_tex_size(64);
-    let h = pbr_tex_size(128);
+/// Longitudinal alpha-masked grass-blade fiber texture (veins + tip sheen) for tapered 3D grass meshes.
+fn build_grass_fiber_rgba(quality: GraphicsQuality) -> Image {
+    let w = pbr_albedo_size(64, quality);
+    let h = pbr_albedo_size(128, quality);
     let mut data = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         let v = y as f32 / (h - 1).max(1) as f32;
@@ -1088,11 +1514,13 @@ fn build_grass_fiber_rgba() -> Image {
             let midrib = (1.0 - ((u - 0.5).abs() * 7.5).clamp(0.0, 1.0)) * 0.14;
             let micro = fbm(u * 12.0, v * 5.0, 2, 823);
             let shade = (0.78 + rib * 0.14 + midrib + (micro - 0.5) * 0.10) * (0.76 + 0.24 * v);
+            let edge_dist = (0.5 - (u - 0.5).abs()) * 2.0;
+            let alpha = (edge_dist * 14.0).clamp(0.0, 1.0);
             let idx = ((y * w + x) * 4) as usize;
             data[idx] = to_u8(210.0 * shade);
             data[idx + 1] = to_u8(232.0 * shade);
             data[idx + 2] = to_u8(198.0 * shade);
-            data[idx + 3] = 255;
+            data[idx + 3] = to_u8(alpha * 255.0);
         }
     }
     create_rgba_image_with_usage(
@@ -1101,14 +1529,15 @@ fn build_grass_fiber_rgba() -> Image {
         data,
         TextureFormat::Rgba8UnormSrgb,
         false,
+        quality,
         RenderAssetUsages::RENDER_WORLD,
     )
 }
 
-fn build_rock_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(256);
+fn build_rock_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
     let h = w;
-    generate_pbr_raw(w, h, 5.2, |x, y, w, h| {
+    generate_pbr_raw(w, h, 5.2, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = domain_warped_fbm(u * 11.0, v * 11.0, 4, 907, 1.35);
@@ -1128,11 +1557,12 @@ fn build_fabric_or_skin_pbr(
     base_rgb: [u8; 3],
     base_roughness: f32,
     weave: bool,
+    quality: GraphicsQuality,
 ) -> GeneratedTex {
-    let w = pbr_tex_size(256);
+    let w = pbr_albedo_size(256, quality);
     let h = w;
     let seed = (base_rgb[0] as u32).wrapping_add(19);
-    generate_pbr_raw(w, h, 2.0, move |x, y, w, h| {
+    generate_pbr_raw(w, h, 2.0, quality, move |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let n = fbm(u * 14.0, v * 14.0, 4, seed);
@@ -1149,10 +1579,10 @@ fn build_fabric_or_skin_pbr(
     })
 }
 
-fn build_skin_pbr() -> GeneratedTex {
-    let w = pbr_tex_size(256);
+fn build_skin_pbr(quality: GraphicsQuality) -> GeneratedTex {
+    let w = pbr_albedo_size(256, quality);
     let h = w;
-    generate_pbr_raw(w, h, 1.1, |x, y, w, h| {
+    generate_pbr_raw(w, h, 1.1, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
         let pore = fbm(u * 38.0, v * 38.0, 3, 991);
@@ -1163,4 +1593,44 @@ fn build_skin_pbr() -> GeneratedTex {
         let b = to_u8(90.0 * shade);
         ([r, g, b, 255], 0.5 + (pore - 0.5) * 0.14, 0.68, 0.0)
     })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pbr_resolution_scales_with_graphics_quality() {
+        assert_eq!(pbr_albedo_size(512, GraphicsQuality::Low), 256);
+        assert_eq!(pbr_albedo_size(1024, GraphicsQuality::Low), 256);
+        assert_eq!(pbr_aux_size(256, GraphicsQuality::Low), 128);
+        assert_eq!(pbr_albedo_size(1024, GraphicsQuality::Medium), 512);
+        assert_eq!(pbr_albedo_size(1024, GraphicsQuality::High), 512);
+        assert_eq!(pbr_aux_size(512, GraphicsQuality::Medium), 256);
+    }
+
+    #[test]
+    fn mip_chain_has_full_level_count_and_exact_byte_length() {
+        let (square, levels) = build_rgba8_mip_chain(vec![128u8; 256 * 256 * 4], 256, 256);
+        assert_eq!(levels, 9);
+        let expected: usize = (0..9).map(|l| ((256usize >> l).max(1)).pow(2) * 4).sum();
+        assert_eq!(square.len(), expected);
+
+        let (wide, levels) = build_rgba8_mip_chain(vec![200u8; 2048 * 512 * 4], 2048, 512);
+        assert_eq!(levels, 12);
+        let expected: usize = (0..12)
+            .map(|l| (2048usize >> l).max(1) * (512usize >> l).max(1) * 4)
+            .sum();
+        assert_eq!(wide.len(), expected);
+        // Uniform input must stay uniform at the smallest mip.
+        assert!(wide[wide.len() - 4..].iter().all(|&b| b == 200));
+    }
+
+    #[test]
+    fn non_power_of_two_textures_keep_a_single_level() {
+        let (data, levels) = build_rgba8_mip_chain(vec![0u8; 300 * 200 * 4], 300, 200);
+        assert_eq!(levels, 1);
+        assert_eq!(data.len(), 300 * 200 * 4);
+    }
 }

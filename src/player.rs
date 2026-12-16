@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::{EnvironmentMapLight, ShadowFilteringMethod};
+use bevy::light::{EnvironmentMapLight, NotShadowCaster, ShadowFilteringMethod};
 use bevy::post_process::bloom::Bloom;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 #[cfg(not(target_os = "android"))]
@@ -58,6 +58,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<IntroJourney>()
             .init_resource::<HorrorCameraFocus>()
             .init_resource::<PowerCableNetwork>()
+            .init_resource::<PlayerMeshCache>()
             .configure_sets(Update, PlayerInputSet)
             .add_systems(Update, spawn_bima_player.run_if(crate::game_has_started))
             .add_systems(
@@ -619,23 +620,31 @@ fn collect_mobile_controls(
         return;
     }
 
-    let active_ids: HashSet<u64> = touches.iter().map(|t| t.id()).collect();
-    tracker.ui_fingers.retain(|id| active_ids.contains(id));
+    let mut active_ids = [0_u64; 12];
+    let mut active_len = 0_usize;
+    for t in touches.iter() {
+        if active_len < active_ids.len() {
+            active_ids[active_len] = t.id();
+            active_len += 1;
+        }
+    }
+    let is_active = |id: u64| active_ids[..active_len].contains(&id);
+    tracker.ui_fingers.retain(|id| is_active(*id));
     if tracker
         .sprint_finger_id
-        .is_some_and(|id| !active_ids.contains(&id))
+        .is_some_and(|id| !is_active(id))
     {
         tracker.sprint_finger_id = None;
     }
     if tracker
         .analog_finger
-        .is_some_and(|id| !active_ids.contains(&id))
+        .is_some_and(|id| !is_active(id))
     {
         tracker.analog_finger = None;
     }
     if tracker
         .look_finger
-        .is_some_and(|id| !active_ids.contains(&id))
+        .is_some_and(|id| !is_active(id))
     {
         tracker.look_finger = None;
     }
@@ -761,6 +770,7 @@ fn sync_mobile_controls(
     paused: Res<GamePaused>,
     phone: Res<PhoneState>,
     contextual: Res<ContextualTarget>,
+    mut last_label: Local<Option<&'static str>>,
     mut action_q: Query<(&MobileActionButton, &mut Visibility), Without<MobileJoystickVisual>>,
     mut interact_label_q: Query<&mut Text, With<MobileInteractLabelText>>,
     mut joystick_q: Query<
@@ -770,15 +780,8 @@ fn sync_mobile_controls(
 ) {
     let active = *phase == GamePhase::Playing && !phone.is_open && !paused.0;
     for (button, mut visibility) in &mut action_q {
-        *visibility = match button.0 {
-            MobileAction::Phone => {
-                if active {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                }
-            }
-            MobileAction::Sprint => {
+        let target = match button.0 {
+            MobileAction::Phone | MobileAction::Sprint => {
                 if active {
                     Visibility::Visible
                 } else {
@@ -796,29 +799,84 @@ fn sync_mobile_controls(
                 Visibility::Hidden
             }
         };
-    }
-    if let Some(label) = contextual.label {
-        if let Ok(mut txt) = interact_label_q.single_mut() {
-            txt.0 = if label.starts_with("Ambil") || label == "Petik" {
-                "AMBIL".to_string()
-            } else {
-                label.to_string()
-            };
+        if *visibility != target {
+            *visibility = target;
         }
     }
+    if let Some(label) = contextual.label {
+        if *last_label != Some(label) {
+            *last_label = Some(label);
+            if let Ok(mut txt) = interact_label_q.single_mut() {
+                let display = if label.starts_with("Ambil") || label == "Petik" {
+                    "AMBIL"
+                } else {
+                    label
+                };
+                if txt.0 != display {
+                    txt.0.clear();
+                    txt.0.push_str(display);
+                }
+            }
+        }
+    } else {
+        *last_label = None;
+    }
+    let joy_target = if active {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
     for mut visibility in &mut joystick_q {
-        *visibility = if active {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        if *visibility != joy_target {
+            *visibility = joy_target;
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedPlayerMeshes {
+    hand_right: Handle<Mesh>,
+    hand_left: Handle<Mesh>,
+    sleeve: Handle<Mesh>,
+    flashlight_body: Handle<Mesh>,
+    flashlight_lens: Handle<Mesh>,
+    torso_lower: Handle<Mesh>,
+    leg_capsule: Handle<Mesh>,
+    shoe_box: Handle<Mesh>,
+    wrist_watch: Handle<Mesh>,
+    phone_chassis: Handle<Mesh>,
+    phone_screen: Handle<Mesh>,
+}
+
+#[derive(Resource, Default)]
+struct PlayerMeshCache(Option<CachedPlayerMeshes>);
+
+impl PlayerMeshCache {
+    fn get_or_init(&mut self, meshes: &mut Assets<Mesh>) -> CachedPlayerMeshes {
+        self.0
+            .get_or_insert_with(|| CachedPlayerMeshes {
+                hand_right: meshes.add(build_bima_hand_mesh(false)),
+                hand_left: meshes.add(build_bima_hand_mesh(true)),
+                sleeve: meshes.add(build_bima_sleeve_mesh()),
+                flashlight_body: meshes.add(build_flashlight_body_mesh()),
+                flashlight_lens: meshes.add(Cylinder::new(0.024, 0.004)),
+                torso_lower: meshes.add(Capsule3d::new(0.15, 0.28)),
+                leg_capsule: meshes.add(Capsule3d::new(0.068, 0.62)),
+                shoe_box: meshes.add(Cuboid::new(0.10, 0.09, 0.24)),
+                wrist_watch: meshes.add(Cylinder::new(0.036, 0.018)),
+                phone_chassis: meshes.add(Cuboid::new(0.084, 0.010, 0.156)),
+                phone_screen: meshes.add(Plane3d::default().mesh().size(0.076, 0.144)),
+            })
+            .clone()
     }
 }
 
 fn spawn_bima_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut mesh_cache: ResMut<PlayerMeshCache>,
     mut images: ResMut<Assets<Image>>,
+    mut shared_env: Option<ResMut<crate::SharedEnvironmentMap>>,
     mats: Res<GameMaterials>,
     settings: Res<GraphicsSettings>,
     phase: Res<GamePhase>,
@@ -832,10 +890,7 @@ fn spawn_bima_player(
     let start_z = INTRO_START_Z;
     let start_y = terrain_height_at(start_x, start_z);
 
-    let hand_right_mesh = meshes.add(build_bima_hand_mesh(false));
-    let hand_left_mesh = meshes.add(build_bima_hand_mesh(true));
-    let sleeve_mesh = meshes.add(build_bima_sleeve_mesh());
-    let flashlight_mesh = meshes.add(build_flashlight_body_mesh());
+    let pm = mesh_cache.get_or_init(&mut meshes);
 
     commands
         .spawn((
@@ -861,19 +916,22 @@ fn spawn_bima_player(
                 ))
                 .with_children(|body| {
                     body.spawn((
-                        Mesh3d(meshes.add(Capsule3d::new(0.15, 0.28))),
+                        Mesh3d(pm.torso_lower.clone()),
                         MeshMaterial3d(mats.bima_uniform.clone()),
+                        NotShadowCaster,
                         Transform::from_xyz(0.0, 0.04, 0.02).with_scale(Vec3::new(1.15, 1.0, 0.78)),
                     ));
                     for side in [-0.105f32, 0.105f32] {
                         body.spawn((
-                            Mesh3d(meshes.add(Capsule3d::new(0.068, 0.62))),
+                            Mesh3d(pm.leg_capsule.clone()),
                             MeshMaterial3d(mats.bima_trousers.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(side, -0.44, 0.0),
                         ));
                         body.spawn((
-                            Mesh3d(meshes.add(Cuboid::new(0.10, 0.09, 0.24))),
+                            Mesh3d(pm.shoe_box.clone()),
                             MeshMaterial3d(mats.dark_iron.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(side, -0.82, -0.04),
                         ));
                     }
@@ -944,15 +1002,19 @@ fn spawn_bima_player(
                     },
                 ));
             if !is_low {
-                cam_entity.insert((
-                    Hdr,
-                    EnvironmentMapLight::hemispherical_gradient(
+                let env_light = match shared_env.as_deref_mut() {
+                    Some(cache) => cache.get_or_create(&mut images),
+                    None => EnvironmentMapLight::hemispherical_gradient(
                         &mut images,
                         Color::srgb(0.42, 0.54, 0.72),
                         Color::srgb(0.24, 0.28, 0.32),
                         Color::srgb(0.12, 0.14, 0.10),
                     )
                     .with_intensity(240.0),
+                };
+                cam_entity.insert((
+                    Hdr,
+                    env_light,
                     Bloom {
                         intensity: 0.14,
                         low_frequency_boost: 0.55,
@@ -972,8 +1034,9 @@ fn spawn_bima_player(
                     ))
                     .with_children(|arm| {
                         arm.spawn((
-                            Mesh3d(sleeve_mesh.clone()),
+                            Mesh3d(pm.sleeve.clone()),
                             MeshMaterial3d(mats.bima_uniform.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.02, -0.02, 0.04).with_rotation(Quat::from_euler(
                                 EulerRot::YXZ,
                                 -0.18,
@@ -982,19 +1045,22 @@ fn spawn_bima_player(
                             )),
                         ));
                         arm.spawn((
-                            Mesh3d(hand_right_mesh),
+                            Mesh3d(pm.hand_right),
                             MeshMaterial3d(mats.bima_skin.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.0, 0.0, 0.02),
                         ));
                         arm.spawn((
-                            Mesh3d(flashlight_mesh),
+                            Mesh3d(pm.flashlight_body),
                             MeshMaterial3d(mats.flashlight_body.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.0, 0.0, -0.02),
                         ))
                         .with_children(|fl| {
                             fl.spawn((
-                                Mesh3d(meshes.add(Cylinder::new(0.024, 0.004))),
+                                Mesh3d(pm.flashlight_lens),
                                 MeshMaterial3d(mats.flashlight_lens_off.clone()),
+                                NotShadowCaster,
                                 Transform::from_xyz(0.0, 0.0, -0.146)
                                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                                 FlashlightLensMesh,
@@ -1026,31 +1092,36 @@ fn spawn_bima_player(
                     ))
                     .with_children(|arm| {
                         arm.spawn((
-                            Mesh3d(sleeve_mesh),
+                            Mesh3d(pm.sleeve),
                             MeshMaterial3d(mats.bima_uniform.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(-0.02, -0.02, 0.04)
                                 .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.22, 0.16, 0.0)),
                         ));
                         arm.spawn((
-                            Mesh3d(meshes.add(Cylinder::new(0.036, 0.018))),
+                            Mesh3d(pm.wrist_watch),
                             MeshMaterial3d(mats.dark_iron.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.0, 0.004, 0.072)
                                 .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                         ));
                         arm.spawn((
-                            Mesh3d(hand_left_mesh),
+                            Mesh3d(pm.hand_left),
                             MeshMaterial3d(mats.bima_skin.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.0, 0.0, 0.02),
                         ));
                         arm.spawn((
-                            Mesh3d(meshes.add(Cuboid::new(0.084, 0.010, 0.156))),
+                            Mesh3d(pm.phone_chassis),
                             MeshMaterial3d(mats.phone_chassis.clone()),
+                            NotShadowCaster,
                             Transform::from_xyz(0.0, 0.014, -0.068),
                         ))
                         .with_children(|phone| {
                             phone.spawn((
-                                Mesh3d(meshes.add(Plane3d::default().mesh().size(0.076, 0.144))),
+                                Mesh3d(pm.phone_screen),
                                 MeshMaterial3d(mats.phone_screen_mat.clone()),
+                                NotShadowCaster,
                                 Transform::from_xyz(0.0, 0.0056, 0.0),
                             ));
                             phone.spawn((
@@ -1844,7 +1915,9 @@ fn animate_bima_body_and_hands(
 }
 
 fn play_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static str) {
-    spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None);
+    if let Some(entity) = spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None) {
+        commands.entity(entity).insert(crate::TransientGameplayAudio);
+    }
 }
 
 fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, position: Vec3) {
@@ -1857,10 +1930,14 @@ fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, po
             .with_volume(Volume::Linear(0.76)),
         Some(Transform::from_translation(position)),
     ) {
-        commands.entity(entity).insert(SpatialAudioEmitter {
-            base_volume: 0.76,
-            reference_distance: 5.0,
-        });
+        commands.entity(entity).insert((
+            SpatialAudioEmitter {
+                base_volume: 0.76,
+                reference_distance: 5.0,
+            },
+            crate::TransientGameplayAudio,
+            crate::WorldCh1Entity,
+        ));
     }
 }
 

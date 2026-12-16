@@ -79,6 +79,28 @@ pub struct WorldCh1Entity;
 #[derive(Component)]
 pub struct WorldCh2Entity;
 
+#[derive(Component)]
+pub struct TransientGameplayAudio;
+
+#[derive(Resource, Default)]
+pub struct SharedEnvironmentMap(Option<EnvironmentMapLight>);
+
+impl SharedEnvironmentMap {
+    pub fn get_or_create(&mut self, images: &mut Assets<Image>) -> EnvironmentMapLight {
+        self.0
+            .get_or_insert_with(|| {
+                EnvironmentMapLight::hemispherical_gradient(
+                    images,
+                    Color::srgb(0.42, 0.54, 0.72),
+                    Color::srgb(0.24, 0.28, 0.32),
+                    Color::srgb(0.12, 0.14, 0.10),
+                )
+                .with_intensity(240.0)
+            })
+            .clone()
+    }
+}
+
 #[derive(Resource, Default, Debug, Clone)]
 pub struct Ch2MissionState {
     pub entered: bool,
@@ -110,7 +132,6 @@ pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
 
 fn sync_gameplay_vegetation_state(
     phase: Res<GamePhase>,
-    current_state: Res<State<GameplayVegetationState>>,
     mut next_state: ResMut<NextState<GameplayVegetationState>>,
 ) {
     let desired = if phase.is_pregame() {
@@ -118,9 +139,7 @@ fn sync_gameplay_vegetation_state(
     } else {
         GameplayVegetationState::ActiveGameplay
     };
-    if *current_state.get() != desired {
-        next_state.set(desired);
-    }
+    next_state.set_if_different(desired);
 }
 
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1080,6 +1099,7 @@ pub fn main() {
         .init_resource::<PendingGameStart>()
         .init_resource::<ActiveWorld>()
         .init_resource::<Ch2MissionState>()
+        .init_resource::<SharedEnvironmentMap>()
         .add_plugins((
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
@@ -1244,6 +1264,7 @@ fn update_loading_screen(
     veg_preload: Option<Res<VegetationPreloadState>>,
     tree_pools: Option<Res<Assets<TreePool>>>,
     mut images: Option<ResMut<Assets<Image>>>,
+    mut shared_env: Option<ResMut<SharedEnvironmentMap>>,
     mut ui: LoadingUiQueries,
 ) {
     if *phase != GamePhase::Loading {
@@ -1356,7 +1377,7 @@ fn update_loading_screen(
         }
         *phase = GamePhase::MainMenu;
         if let Some(ref mut imgs) = images {
-            spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+            spawn_main_menu_ui_and_camera(&mut commands, imgs, shared_env.as_deref_mut(), &settings);
         }
     }
 }
@@ -1364,6 +1385,7 @@ fn update_loading_screen(
 fn spawn_main_menu_ui_and_camera(
     commands: &mut Commands,
     images: &mut Assets<Image>,
+    shared_env: Option<&mut SharedEnvironmentMap>,
     settings: &GraphicsSettings,
 ) {
     let is_low = settings.quality == GraphicsQuality::Low;
@@ -1421,15 +1443,19 @@ fn spawn_main_menu_ui_and_camera(
         MainMenuCamera,
     ));
     if !is_low {
-        cam.insert((
-            Hdr,
-            EnvironmentMapLight::hemispherical_gradient(
+        let env_light = match shared_env {
+            Some(cache) => cache.get_or_create(images),
+            None => EnvironmentMapLight::hemispherical_gradient(
                 images,
                 Color::srgb(0.42, 0.54, 0.72),
                 Color::srgb(0.24, 0.28, 0.32),
                 Color::srgb(0.12, 0.14, 0.10),
             )
             .with_intensity(240.0),
+        };
+        cam.insert((
+            Hdr,
+            env_light,
             Bloom {
                 intensity: 0.14,
                 low_frequency_boost: 0.55,
@@ -2464,6 +2490,16 @@ fn spawn_pause_button(parent: &mut ChildSpawnerCommands, label: &str, action: Pa
         });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct PauseReturnCleanup<'w, 's> {
+    images: Option<ResMut<'w, Assets<Image>>>,
+    shared_env: Option<ResMut<'w, SharedEnvironmentMap>>,
+    player_root_q: Query<'w, 's, Entity, With<player::PlayerRoot>>,
+    transient_audio_q: Query<'w, 's, Entity, With<TransientGameplayAudio>>,
+    menu_root_q: Query<'w, 's, Entity, (With<MainMenuRoot>, Without<MainMenuPanel>)>,
+    menu_camera_q: Query<'w, 's, Entity, With<MainMenuCamera>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_pause_interactions(
     mut commands: Commands,
@@ -2475,7 +2511,7 @@ fn handle_pause_interactions(
     mut pause_page: ResMut<PausePage>,
     mut settings: ResMut<GraphicsSettings>,
     mut phone: ResMut<phone_system::PhoneState>,
-    mut images: Option<ResMut<Assets<Image>>>,
+    mut cleanup: PauseReturnCleanup,
     touches: Option<Res<Touches>>,
     mut pause_buttons: Query<
         (
@@ -2501,9 +2537,6 @@ fn handle_pause_interactions(
         ),
         (With<Button>, Without<PauseAction>),
     >,
-    player_root_q: Query<Entity, With<player::PlayerRoot>>,
-    menu_root_q: Query<Entity, (With<MainMenuRoot>, Without<MainMenuPanel>)>,
-    menu_camera_q: Query<Entity, With<MainMenuCamera>>,
 ) {
     if *phase == GamePhase::MainMenu || !paused.0 {
         return;
@@ -2548,13 +2581,16 @@ fn handle_pause_interactions(
                     PauseAction::ReturnToMainMenu => {
                         *active_world = ActiveWorld::Chapter1;
                         *ch2_mission = Ch2MissionState::default();
-                        for player_entity in &player_root_q {
+                        for player_entity in &cleanup.player_root_q {
                             commands.entity(player_entity).despawn();
                         }
-                        for root in &menu_root_q {
+                        for audio_entity in &cleanup.transient_audio_q {
+                            commands.entity(audio_entity).despawn();
+                        }
+                        for root in &cleanup.menu_root_q {
                             commands.entity(root).despawn();
                         }
-                        for cam in &menu_camera_q {
+                        for cam in &cleanup.menu_camera_q {
                             commands.entity(cam).despawn();
                         }
                         paused.0 = false;
@@ -2562,8 +2598,16 @@ fn handle_pause_interactions(
                         phone.is_open = false;
                         *page = MenuPage::Main;
                         *phase = GamePhase::MainMenu;
-                        if let Some(ref mut imgs) = images {
-                            spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+                        let PauseReturnCleanup {
+                            images, shared_env, ..
+                        } = &mut cleanup;
+                        if let Some(imgs) = images.as_mut() {
+                            spawn_main_menu_ui_and_camera(
+                                &mut commands,
+                                imgs,
+                                shared_env.as_deref_mut(),
+                                &settings,
+                            );
                         }
                     }
                 }
@@ -2659,14 +2703,34 @@ fn sync_pause_overlay(
     >,
 ) {
     let show = *phase != GamePhase::MainMenu && paused.0;
+    let desired_root_display = if show { Display::Flex } else { Display::None };
+    let desired_root_vis = if show {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
     if let Ok((mut node, mut vis)) = root_q.single_mut() {
-        node.display = if show { Display::Flex } else { Display::None };
-        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
+        if node.display != desired_root_display {
+            node.display = desired_root_display;
+        }
+        if *vis != desired_root_vis {
+            *vis = desired_root_vis;
+        }
     }
     for (panel, mut node, mut vis) in &mut panels_q {
         let active = show && panel.0 == *pause_page;
-        node.display = if active { Display::Flex } else { Display::None };
-        *vis = if active { Visibility::Visible } else { Visibility::Hidden };
+        let desired_display = if active { Display::Flex } else { Display::None };
+        let desired_vis = if active {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if node.display != desired_display {
+            node.display = desired_display;
+        }
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
     }
 }
 
@@ -2771,13 +2835,19 @@ fn sync_game_over_overlay(
     mut root_q: Query<(&mut Node, &mut Visibility), With<GameOverOverlayRoot>>,
 ) {
     let show = *phase == GamePhase::GameOver;
+    let desired_display = if show { Display::Flex } else { Display::None };
+    let desired_vis = if show {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
     for (mut node, mut vis) in &mut root_q {
-        node.display = if show { Display::Flex } else { Display::None };
-        *vis = if show {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        if node.display != desired_display {
+            node.display = desired_display;
+        }
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
     }
 }
 
@@ -2792,6 +2862,7 @@ fn handle_game_over_interactions(
     mut page: ResMut<MenuPage>,
     settings: Res<GraphicsSettings>,
     mut images: Option<ResMut<Assets<Image>>>,
+    mut shared_env: Option<ResMut<SharedEnvironmentMap>>,
     touches: Option<Res<Touches>>,
     mut buttons: Query<
         (
@@ -2806,6 +2877,7 @@ fn handle_game_over_interactions(
         With<Button>,
     >,
     player_root_q: Query<Entity, With<player::PlayerRoot>>,
+    transient_audio_q: Query<Entity, With<TransientGameplayAudio>>,
 ) {
     if *phase != GamePhase::GameOver {
         return;
@@ -2838,6 +2910,9 @@ fn handle_game_over_interactions(
                 GameOverAction::LoadLastSave => {
                     *active_world = ActiveWorld::Chapter1;
                     *ch2_mission = Ch2MissionState::default();
+                    for audio_entity in &transient_audio_q {
+                        commands.entity(audio_entity).despawn();
+                    }
                     if load_game_state(&mut mission, &mut cycle) {
                         for e in &player_root_q {
                             commands.entity(e).despawn();
@@ -2858,10 +2933,18 @@ fn handle_game_over_interactions(
                     for e in &player_root_q {
                         commands.entity(e).despawn();
                     }
+                    for audio_entity in &transient_audio_q {
+                        commands.entity(audio_entity).despawn();
+                    }
                     *page = MenuPage::Main;
                     *phase = GamePhase::MainMenu;
                     if let Some(ref mut imgs) = images {
-                        spawn_main_menu_ui_and_camera(&mut commands, imgs, &settings);
+                        spawn_main_menu_ui_and_camera(
+                            &mut commands,
+                            imgs,
+                            shared_env.as_deref_mut(),
+                            &settings,
+                        );
                     }
                 }
             },
@@ -2888,23 +2971,35 @@ fn sync_main_menu_panels(
 ) {
     if *phase != GamePhase::MainMenu {
         if let Ok((mut node, mut visibility)) = root_q.single_mut() {
-            node.display = Display::None;
-            *visibility = Visibility::Hidden;
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
         }
         return;
     }
 
     if let Ok((mut node, mut visibility)) = root_q.single_mut() {
-        node.display = Display::Flex;
-        *visibility = Visibility::Visible;
+        if node.display != Display::Flex {
+            node.display = Display::Flex;
+        }
+        if *visibility != Visibility::Visible {
+            *visibility = Visibility::Visible;
+        }
     }
     for (panel, mut node, mut visibility) in &mut panels {
-        if panel.0 == *page {
-            node.display = Display::Flex;
-            *visibility = Visibility::Visible;
+        let (desired_display, desired_vis) = if panel.0 == *page {
+            (Display::Flex, Visibility::Visible)
         } else {
-            node.display = Display::None;
-            *visibility = Visibility::Hidden;
+            (Display::None, Visibility::Hidden)
+        };
+        if node.display != desired_display {
+            node.display = desired_display;
+        }
+        if *visibility != desired_vis {
+            *visibility = desired_vis;
         }
     }
 }
@@ -2943,9 +3038,14 @@ fn update_day_night_cycle(
         mission.has_slept_tonight = false;
     }
     *prev_daytime = Some(is_day);
-    mission.is_daytime = is_day;
+    if mission.is_daytime != is_day {
+        mission.is_daytime = is_day;
+    }
     let wrapped = cycle.hour_of_day.rem_euclid(24.0);
-    mission.chapter_time_minutes = ((wrapped * 60.0).round() as u16) % 1440;
+    let minutes = ((wrapped * 60.0).round() as u16) % 1440;
+    if mission.chapter_time_minutes != minutes {
+        mission.chapter_time_minutes = minutes;
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -2997,6 +3097,7 @@ fn apply_graphics_settings(
     mut commands: Commands,
     settings: Res<GraphicsSettings>,
     mut images: Option<ResMut<Assets<Image>>>,
+    mut shared_env: Option<ResMut<SharedEnvironmentMap>>,
     mut camera_q: Query<
         (
             Entity,
@@ -3040,15 +3141,17 @@ fn apply_graphics_settings(
             }
             if has_env.is_none() {
                 if let Some(ref mut imgs) = images {
-                    commands.entity(cam_entity).insert(
-                        EnvironmentMapLight::hemispherical_gradient(
+                    let env_light = match shared_env.as_deref_mut() {
+                        Some(cache) => cache.get_or_create(imgs.as_mut()),
+                        None => EnvironmentMapLight::hemispherical_gradient(
                             imgs.as_mut(),
                             Color::srgb(0.42, 0.54, 0.72),
                             Color::srgb(0.24, 0.28, 0.32),
                             Color::srgb(0.12, 0.14, 0.10),
                         )
                         .with_intensity(240.0),
-                    );
+                    };
+                    commands.entity(cam_entity).insert(env_light);
                 }
             }
             if has_bloom.is_none() {

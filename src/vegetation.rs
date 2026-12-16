@@ -13,15 +13,15 @@ use bevy::shader::ShaderRef;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool};
 use bevy_flora::{
-    BackgroundPools, FloraPlugin, FloraWind, LodDistances, LodSettings, PoolColors, PooledLook,
-    PooledTree, TreePool, TreePreset,
+    BackgroundPools, FloraPlugin, FloraShadows, FloraWind, LodDistances, LodSettings, PoolColors,
+    PooledLook, PooledTree, TreePool, TreePreset,
 };
 
 use crate::meshes::{ch2_terrain_height_at, terrain_height_at};
 use crate::player::{PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{Tree, WallCollider};
-use crate::{ActiveWorld, GamePhase, GameplayVegetationState};
+use crate::{ActiveWorld, GamePhase, GameplayVegetationState, GraphicsQuality, GraphicsSettings};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
 pub const FOREST_RADIUS_METERS: f32 = 103.0;
@@ -53,9 +53,6 @@ pub struct SkyCloud {
 }
 
 #[derive(Resource)]
-pub struct SharedCloudMaterial(pub Handle<StandardMaterial>);
-
-#[derive(Resource)]
 pub struct SharedGrassMaterial(pub Handle<GrassWindMaterial>);
 
 impl FromWorld for SharedGrassMaterial {
@@ -68,6 +65,7 @@ impl FromWorld for SharedGrassMaterial {
             base: StandardMaterial {
                 base_color: Color::WHITE,
                 base_color_texture: grass_fiber,
+                alpha_mode: AlphaMode::Mask(0.35),
                 perceptual_roughness: 0.84,
                 reflectance: 0.08,
                 metallic: 0.0,
@@ -122,8 +120,7 @@ pub struct VegetationPreloadState {
     spruce_pool: Option<Handle<TreePool>>,
     fern_meshes: Vec<Handle<Mesh>>,
     shrub_meshes: Vec<Handle<Mesh>>,
-    fern_material: Option<Handle<StandardMaterial>>,
-    shrub_material: Option<Handle<StandardMaterial>>,
+    cloud_puff_mesh: Option<Handle<Mesh>>,
     grass_task: Option<Task<Vec<PreparedGrassMeshData>>>,
     prepared_grass: Vec<CachedGrassChunk>,
     ch2_prepared_grass: Vec<CachedGrassChunk>,
@@ -205,16 +202,21 @@ pub struct VegetationAtmospherePlugin;
 
 impl Plugin for VegetationAtmospherePlugin {
     fn build(&self, app: &mut App) {
+        let initial_shadow_radius = tree_shadow_radius(GraphicsSettings::default().quality);
         app.add_plugins((
             MaterialPlugin::<GrassWindMaterial>::default(),
             FloraPlugin,
         ))
+        .insert_resource(FloraShadows {
+            radius: initial_shadow_radius,
+        })
         .init_resource::<SharedGrassMaterial>()
         .init_resource::<VegetationPreloadState>()
         .add_systems(
             Update,
             (
                 prepare_vegetation_assets,
+                sync_tree_shadow_budget,
                 update_vegetation_chunk_lod,
                 sync_flora_wind,
                 animate_clouds,
@@ -228,6 +230,35 @@ impl Plugin for VegetationAtmospherePlugin {
             OnExit(GameplayVegetationState::ActiveGameplay),
             (despawn_forest_vegetation, despawn_forest_flora_on_exit),
         );
+    }
+}
+
+#[inline]
+fn tree_shadow_radius(quality: GraphicsQuality) -> f32 {
+    if cfg!(target_os = "android") {
+        0.0
+    } else {
+        match quality {
+            GraphicsQuality::Low => 0.0,
+            GraphicsQuality::Medium => 16.0,
+            GraphicsQuality::High => 22.0,
+        }
+    }
+}
+
+fn sync_tree_shadow_budget(
+    settings: Option<Res<GraphicsSettings>>,
+    mut flora_shadows: Option<ResMut<FloraShadows>>,
+) {
+    let (Some(settings), Some(ref mut shadows)) = (settings, flora_shadows.as_mut()) else {
+        return;
+    };
+    if !settings.is_changed() {
+        return;
+    }
+    let desired = tree_shadow_radius(settings.quality);
+    if (shadows.radius - desired).abs() > 0.01 {
+        shadows.radius = desired;
     }
 }
 
@@ -828,6 +859,7 @@ fn tall_tree_lod_settings() -> LodSettings {
     }
 }
 
+#[allow(dead_code)]
 fn understory_lod_settings() -> LodSettings {
     #[cfg(target_os = "android")]
     let distances = LodDistances {
@@ -1045,7 +1077,6 @@ fn prepare_vegetation_assets(
     mut bg_pools: BackgroundPools,
     pools_asset: Option<ResMut<Assets<TreePool>>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
-    mut std_mats: Option<ResMut<Assets<StandardMaterial>>>,
     asset_server: Option<Res<AssetServer>>,
 ) {
     if asset_server.is_none() || pools_asset.is_none() || meshes.is_none() {
@@ -1072,24 +1103,9 @@ fn prepare_vegetation_assets(
         if let Some(ref mut mesh_assets) = meshes {
             state.fern_meshes = (0..3).map(|v| mesh_assets.add(build_static_fern_mesh(v))).collect();
             state.shrub_meshes = (0..3).map(|v| mesh_assets.add(build_static_shrub_mesh(v))).collect();
-        }
-        if let Some(ref mut mats) = std_mats {
-            state.fern_material = Some(mats.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.86,
-                reflectance: 0.08,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }));
-            state.shrub_material = Some(mats.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.88,
-                reflectance: 0.06,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            }));
+            state.cloud_puff_mesh = Some(
+                mesh_assets.add(Sphere::new(1.0).mesh().ico(1).expect("cloud ico mesh")),
+            );
         }
 
         state.grass_task = Some(
@@ -1166,10 +1182,26 @@ fn prepare_vegetation_assets(
 
 fn despawn_forest_vegetation(
     mut commands: Commands,
+    active_world: Option<Res<ActiveWorld>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut preload: Option<ResMut<VegetationPreloadState>>,
     existing_veg: Query<Entity, With<ForestVegetationEntity>>,
 ) {
     for entity in &existing_veg {
         commands.entity(entity).despawn();
+    }
+    let in_ch2 = active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1)
+        == ActiveWorld::Chapter2;
+    if !in_ch2 {
+        if let (Some(ref mut mesh_assets), Some(ref mut state)) = (meshes.as_mut(), preload.as_mut())
+        {
+            for chunk in state.ch2_prepared_grass.drain(..) {
+                mesh_assets.remove(&chunk.mesh);
+            }
+        }
     }
 }
 
@@ -1264,7 +1296,7 @@ pub fn spawn_forest_flora_on_enter(
     mut commands: Commands,
     mut bg_pools: BackgroundPools,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut std_mats: ResMut<Assets<StandardMaterial>>,
+    game_mats: Res<GameMaterials>,
     active_world: Option<Res<ActiveWorld>>,
     mut preload: ResMut<VegetationPreloadState>,
     existing_flora: Query<Entity, With<ForestFloraEntity>>,
@@ -1311,32 +1343,8 @@ pub fn spawn_forest_flora_on_enter(
     if preload.shrub_meshes.is_empty() {
         preload.shrub_meshes = (0..3).map(|v| meshes.add(build_static_shrub_mesh(v))).collect();
     }
-    let fern_mat = preload
-        .fern_material
-        .get_or_insert_with(|| {
-            std_mats.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.86,
-                reflectance: 0.08,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            })
-        })
-        .clone();
-    let shrub_mat = preload
-        .shrub_material
-        .get_or_insert_with(|| {
-            std_mats.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.88,
-                reflectance: 0.06,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            })
-        })
-        .clone();
+    let fern_mat = game_mats.foliage_fern.clone();
+    let shrub_mat = game_mats.foliage_shrub.clone();
     let fern_meshes = preload.fern_meshes.clone();
     let shrub_meshes = preload.shrub_meshes.clone();
 
@@ -1421,9 +1429,6 @@ pub fn spawn_forest_flora_on_enter(
             max_dist_sq: tree_max_dist * tree_max_dist,
             is_tall_tree: true,
         });
-        if pos.length_squared() > 22.0 * 22.0 {
-            tree_cmd.insert(NotShadowCaster);
-        }
     }
 
     // 2. Dense understory shrubs & forest ferns distributed evenly across the entire forest
@@ -1622,19 +1627,14 @@ pub fn spawn_forest_flora_on_enter(
         }
     }
 
-    // 3c. Procedural 3D drifting clouds (World 1 & World 2)
-    let cloud_mat = std_mats.add(StandardMaterial {
-        base_color: if is_ch2 {
-            Color::srgb(0.45, 0.50, 0.56)
-        } else {
-            Color::srgb(0.88, 0.91, 0.96)
-        },
-        perceptual_roughness: 0.95,
-        reflectance: 0.04,
-        ..default()
-    });
-    commands.insert_resource(SharedCloudMaterial(cloud_mat.clone()));
-    let puff_mesh = meshes.add(Sphere::new(1.0).mesh().ico(1).expect("cloud ico mesh"));
+    // 3c. Procedural 3D drifting clouds (World 1 & World 2) — reuse shared material & cached puff mesh
+    let cloud_mat = game_mats.sky_cloud.clone();
+    let puff_mesh = preload
+        .cloud_puff_mesh
+        .get_or_insert_with(|| {
+            meshes.add(Sphere::new(1.0).mesh().ico(1).expect("cloud ico mesh"))
+        })
+        .clone();
     let cloud_count = if cfg!(target_os = "android") { 14 } else { 22 };
     for c_i in 0..cloud_count {
         let cx = tree_rng.range_f32(-90.0, 90.0);
@@ -1670,18 +1670,37 @@ pub fn spawn_forest_flora_on_enter(
     }
 }
 
-/// Distance-squared + camera view-cone culling for grass chunks and understory flora.
-/// Only renders vegetation in front of the player's camera (plus a 7m safety bubble around the player).
+#[derive(Default, Clone, Copy)]
+struct VegCullCache {
+    last_pos: Option<Vec2>,
+    last_fwd: Vec2,
+    in_post_house: bool,
+    in_ch2_cave: bool,
+}
+
+/// Distance-squared + camera view-cone frustum culling (with radial & angular hysteresis)
+/// plus indoor/outdoor zone culling for grass chunks, trees, understory flora, and `SkyCloud`s.
 fn update_vegetation_chunk_lod(
     phase: Res<GamePhase>,
+    active_world: Option<Res<ActiveWorld>>,
     player_q: Query<&Transform, With<PlayerRoot>>,
     cam_q: Query<&GlobalTransform, With<PlayerCamera>>,
-    mut last_state: Local<Option<(Vec2, Vec2)>>,
-    mut chunks_q: Query<(&VegetationChunk, &mut Visibility), Without<FloraCullable>>,
-    mut flora_q: Query<(&FloraCullable, &mut Visibility), Without<VegetationChunk>>,
+    mut cache: Local<VegCullCache>,
+    mut chunks_q: Query<
+        (&VegetationChunk, &mut Visibility),
+        (Without<FloraCullable>, Without<SkyCloud>),
+    >,
+    mut flora_q: Query<
+        (&FloraCullable, &mut Visibility),
+        (Without<VegetationChunk>, Without<SkyCloud>),
+    >,
+    mut clouds_q: Query<
+        (&Transform, &mut Visibility),
+        (With<SkyCloud>, Without<VegetationChunk>, Without<FloraCullable>),
+    >,
 ) {
     if !phase.is_in_gameplay() {
-        *last_state = None;
+        cache.last_pos = None;
         return;
     }
     let Ok(player_tf) = player_q.single() else {
@@ -1699,18 +1718,50 @@ fn update_vegetation_chunk_lod(
             Vec2::new(f.x, f.z).normalize_or_zero()
         });
 
-    if let Some((prev_pos, prev_fwd)) = *last_state {
-        let moved_sq = player_xz.distance_squared(prev_pos);
-        let turned = prev_fwd.dot(cam_fwd_xz) < 0.996;
-        if moved_sq < 0.25 && !turned {
-            return;
+    let is_ch2 = active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1)
+        == ActiveWorld::Chapter2;
+
+    let next_in_house = !is_ch2
+        && if cache.in_post_house {
+            player_xz.x.abs() <= 5.55 && player_xz.y >= -5.55 && player_xz.y <= 5.55
+        } else {
+            player_xz.x.abs() <= 5.15 && player_xz.y >= -5.15 && player_xz.y <= 5.15
+        };
+    let next_in_cave = is_ch2
+        && if cache.in_ch2_cave {
+            player_xz.y >= 41.2
+        } else {
+            player_xz.y >= 43.0
+        };
+    let zone_changed =
+        next_in_house != cache.in_post_house || next_in_cave != cache.in_ch2_cave;
+
+    if !zone_changed {
+        if let Some(prev_pos) = cache.last_pos {
+            let moved_sq = player_xz.distance_squared(prev_pos);
+            let turned = cache.last_fwd.dot(cam_fwd_xz) < 0.996;
+            if moved_sq < 0.25 && !turned {
+                return;
+            }
         }
     }
-    *last_state = Some((player_xz, cam_fwd_xz));
+    cache.last_pos = Some(player_xz);
+    cache.last_fwd = cam_fwd_xz;
+    cache.in_post_house = next_in_house;
+    cache.in_ch2_cave = next_in_cave;
 
     let near_bubble_sq = 7.5_f32 * 7.5_f32;
-    let show_sq = GRASS_SHOW_RADIUS * GRASS_SHOW_RADIUS;
-    let hide_sq = GRASS_HIDE_RADIUS * GRASS_HIDE_RADIUS;
+    let (grass_show_sq, grass_hide_sq) = if next_in_house || next_in_cave {
+        (13.0_f32 * 13.0_f32, 15.5_f32 * 15.5_f32)
+    } else {
+        (
+            GRASS_SHOW_RADIUS * GRASS_SHOW_RADIUS,
+            GRASS_HIDE_RADIUS * GRASS_HIDE_RADIUS,
+        )
+    };
 
     for (chunk, mut vis) in &mut chunks_q {
         if !chunk.is_grass {
@@ -1718,30 +1769,108 @@ fn update_vegetation_chunk_lod(
         }
         let offset = chunk.center - player_xz;
         let dist_sq = offset.length_squared();
+        let currently_shown = *vis != Visibility::Hidden;
+        let dot_thresh = if currently_shown { -0.34 } else { -0.18 };
+        let dist_thresh = if currently_shown {
+            grass_hide_sq
+        } else {
+            grass_show_sq
+        };
+
         let in_cone = dist_sq <= near_bubble_sq
             || cam_fwd_xz == Vec2::ZERO
-            || offset.normalize_or_zero().dot(cam_fwd_xz) >= -0.22;
-
-        if in_cone && dist_sq <= show_sq {
-            if *vis != Visibility::Inherited {
-                *vis = Visibility::Inherited;
-            }
-        } else if (!in_cone || dist_sq > hide_sq) && *vis != Visibility::Hidden {
-            *vis = Visibility::Hidden;
+            || offset.normalize_or_zero().dot(cam_fwd_xz) >= dot_thresh;
+        let want_visible = in_cone && dist_sq <= dist_thresh;
+        let target = if want_visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target {
+            *vis = target;
         }
     }
 
-    let tall_bubble_sq = 22.0_f32 * 22.0_f32;
+    let tall_bubble_sq = 20.0_f32 * 20.0_f32;
+    let indoor_understory_sq = 16.0_f32 * 16.0_f32;
+    let indoor_tree_sq = 38.0_f32 * 38.0_f32;
+
     for (flora, mut vis) in &mut flora_q {
+        if next_in_cave && flora.center.y < 24.0 {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        }
         let offset = flora.center - player_xz;
         let dist_sq = offset.length_squared();
-        let bubble = if flora.is_tall_tree { tall_bubble_sq } else { near_bubble_sq };
-        let cone_dot = if flora.is_tall_tree { -0.35 } else { -0.25 };
-        let visible = dist_sq <= flora.max_dist_sq
+        let base_max_sq = if next_in_house {
+            if flora.is_tall_tree {
+                flora.max_dist_sq.min(indoor_tree_sq)
+            } else {
+                flora.max_dist_sq.min(indoor_understory_sq)
+            }
+        } else {
+            flora.max_dist_sq
+        };
+
+        let currently_shown = *vis != Visibility::Hidden;
+        let dist_limit_sq = if currently_shown {
+            base_max_sq * 1.14
+        } else {
+            base_max_sq
+        };
+        let bubble = if flora.is_tall_tree {
+            tall_bubble_sq
+        } else {
+            near_bubble_sq
+        };
+        let base_dot = if flora.is_tall_tree { -0.28 } else { -0.18 };
+        let dot_thresh = if currently_shown {
+            base_dot - 0.14
+        } else {
+            base_dot
+        };
+
+        let want_visible = dist_sq <= dist_limit_sq
             && (dist_sq <= bubble
                 || cam_fwd_xz == Vec2::ZERO
-                || offset.normalize_or_zero().dot(cam_fwd_xz) >= cone_dot);
-        let target = if visible {
+                || offset.normalize_or_zero().dot(cam_fwd_xz) >= dot_thresh);
+        let target = if want_visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target {
+            *vis = target;
+        }
+    }
+
+    let cloud_bubble_sq = 34.0_f32 * 34.0_f32;
+    let cloud_show_sq = 104.0_f32 * 104.0_f32;
+    let cloud_hide_sq = 116.0_f32 * 116.0_f32;
+    for (cloud_tf, mut vis) in &mut clouds_q {
+        if next_in_house || next_in_cave {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        }
+        let cloud_xz = Vec2::new(cloud_tf.translation.x, cloud_tf.translation.z);
+        let offset = cloud_xz - player_xz;
+        let dist_sq = offset.length_squared();
+        let currently_shown = *vis != Visibility::Hidden;
+        let dist_limit = if currently_shown {
+            cloud_hide_sq
+        } else {
+            cloud_show_sq
+        };
+        let dot_limit = if currently_shown { -0.46 } else { -0.30 };
+        let want_visible = dist_sq <= dist_limit
+            && (dist_sq <= cloud_bubble_sq
+                || cam_fwd_xz == Vec2::ZERO
+                || offset.normalize_or_zero().dot(cam_fwd_xz) >= dot_limit);
+        let target = if want_visible {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -1770,9 +1899,10 @@ fn animate_clouds(
     time: Res<Time>,
     cycle: Option<Res<crate::DayNightCycle>>,
     active_world: Option<Res<ActiveWorld>>,
-    cloud_mat: Option<Res<SharedCloudMaterial>>,
+    game_mats: Option<Res<GameMaterials>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut clouds_q: Query<(&mut Transform, &SkyCloud)>,
+    mut last_tint_key: Local<Option<(bool, i32)>>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
@@ -1789,19 +1919,24 @@ fn animate_clouds(
             tf.translation.z = 102.0;
         }
     }
-    if let (Some(cm), Some(mut mats)) = (cloud_mat, materials) {
-        if let Some(mut mat) = mats.get_mut(&cm.0) {
-            let is_ch2 = active_world
-                .as_deref()
-                .copied()
-                .unwrap_or(ActiveWorld::Chapter1)
-                == ActiveWorld::Chapter2;
-            let day = 1.0 - cycle.as_ref().map_or(0.0, |c| c.night_factor());
-            mat.base_color = if is_ch2 {
-                Color::srgb(0.28 + day * 0.22, 0.32 + day * 0.24, 0.38 + day * 0.24)
-            } else {
-                Color::srgb(0.14 + day * 0.78, 0.17 + day * 0.76, 0.24 + day * 0.72)
-            };
+    if let (Some(gm), Some(mut mats)) = (game_mats, materials) {
+        let is_ch2 = active_world
+            .as_deref()
+            .copied()
+            .unwrap_or(ActiveWorld::Chapter1)
+            == ActiveWorld::Chapter2;
+        let day = 1.0 - cycle.as_ref().map_or(0.0, |c| c.night_factor());
+        let quantized_day = (day * 200.0).round() as i32;
+        let key = (is_ch2, quantized_day);
+        if *last_tint_key != Some(key) {
+            *last_tint_key = Some(key);
+            if let Some(mut mat) = mats.get_mut(&gm.sky_cloud) {
+                mat.base_color = if is_ch2 {
+                    Color::srgb(0.28 + day * 0.22, 0.32 + day * 0.24, 0.38 + day * 0.24)
+                } else {
+                    Color::srgb(0.14 + day * 0.78, 0.17 + day * 0.76, 0.24 + day * 0.72)
+                };
+            }
         }
     }
 }

@@ -19,7 +19,7 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::Button;
-use std::collections::HashSet;
+use std::fmt::Write;
 
 pub struct PhonePlugin;
 
@@ -1666,7 +1666,9 @@ fn spawn_focus_bracket(
 }
 
 fn play_phone_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static str) {
-    spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None);
+    if let Some(entity) = spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None) {
+        commands.entity(entity).insert(crate::TransientGameplayAudio);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1717,27 +1719,36 @@ fn handle_phone_ui_buttons(
     mut toggle_cooldown: Local<f32>,
 ) {
     *toggle_cooldown = (*toggle_cooldown - ui.time.delta_secs()).max(0.0);
-    let touch_starts: Vec<Vec2> = ui.touch_ev
-        .read()
-        .filter(|ev| ev.phase == TouchPhase::Started)
-        .map(|ev| ev.position)
-        .collect();
+    let mut touch_starts = [Vec2::ZERO; 10];
+    let mut touch_count = 0usize;
+    for ev in ui.touch_ev.read() {
+        if ev.phase == TouchPhase::Started && touch_count < touch_starts.len() {
+            touch_starts[touch_count] = ev.position;
+            touch_count += 1;
+        }
+    }
     if ui.paused.0 {
         return;
     }
-    let mut fired_entities = HashSet::new();
+    let active_touches = &touch_starts[..touch_count];
+    let mut fired_entities = [Entity::PLACEHOLDER; 16];
+    let mut fired_count = 0usize;
     for (entity, interaction, action, gt, computed, vis) in &ui.interactions {
         let inv_scale = computed.inverse_scale_factor();
         let center = gt.affine().translation * inv_scale;
         let half = computed.size() * 0.5 * inv_scale;
         let touch_pressed = vis.get()
-            && touch_starts.iter().any(|p| {
+            && active_touches.iter().any(|p| {
                 (p.x - center.x).abs() <= half.x + 14.0
                     && (p.y - center.y).abs() <= half.y + 14.0
             });
         let ui_pressed = vis.get() && *interaction == Interaction::Pressed;
-        if !(touch_pressed || ui_pressed) || !fired_entities.insert(entity) {
+        if !(touch_pressed || ui_pressed) || fired_entities[..fired_count].contains(&entity) {
             continue;
+        }
+        if fired_count < fired_entities.len() {
+            fired_entities[fired_count] = entity;
+            fired_count += 1;
         }
         match action {
             PhoneUiAction::OpenPhone => {
@@ -1865,6 +1876,23 @@ fn handle_phone_ui_buttons(
     }
 }
 
+fn extract_clock_parts(
+    cycle: Option<&DayNightCycle>,
+    mission: &MissionState,
+) -> (u32, bool, u32, u32, bool) {
+    if let Some(c) = cycle {
+        let h_wrapped = c.hour_of_day.rem_euclid(24.0);
+        let hour = (h_wrapped.floor() as u32) % 24;
+        let minute = ((h_wrapped.fract() * 60.0).floor() as u32) % 60;
+        (c.day_number, c.is_daytime(), hour, minute, false)
+    } else {
+        let hour = u32::from(mission.chapter_time_minutes / 60);
+        let minute = u32::from(mission.chapter_time_minutes % 60);
+        (1, mission.is_daytime, hour, minute, true)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_quest_panel_collapse(
     phase: Res<GamePhase>,
     paused: Res<GamePaused>,
@@ -1876,10 +1904,11 @@ fn sync_quest_panel_collapse(
     cycle: Option<Res<DayNightCycle>>,
     mut dropdown_q: Query<(&mut Node, &mut Visibility), With<QuestDropdownPanel>>,
     mut toggle_q: Query<&mut Text, With<QuestToggleBtnText>>,
+    mut last_counts: Local<Option<(usize, usize)>>,
 ) {
     if let Ok(mut toggle_txt) = toggle_q.single_mut() {
         let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
-        let (done, total) = if is_day {
+        let counts = if is_day {
             let count = usize::from(intro_journey.briefing_complete)
                 + usize::from(mission.boundary_patrol_complete())
                 + usize::from(mission.logging_evidence_reported)
@@ -1896,20 +1925,31 @@ fn sync_quest_panel_collapse(
                 );
             (count, 3)
         };
-        toggle_txt.0 = format!("Quest {done}/{total}");
+        if *last_counts != Some(counts) {
+            *last_counts = Some(counts);
+            toggle_txt.0.clear();
+            let _ = write!(toggle_txt.0, "Quest {}/{}", counts.0, counts.1);
+        }
     }
     if let Ok((mut dd_node, mut dd_vis)) = dropdown_q.single_mut() {
         let show =
             *phase == GamePhase::Playing && !paused.0 && !phone.is_open && !phone.quest_collapsed;
-        dd_node.display = if show { Display::Flex } else { Display::None };
-        *dd_vis = if show {
+        let desired_display = if show { Display::Flex } else { Display::None };
+        let desired_vis = if show {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        if dd_node.display != desired_display {
+            dd_node.display = desired_display;
+        }
+        if *dd_vis != desired_vis {
+            *dd_vis = desired_vis;
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_quest_info_banner(
     time: Res<Time>,
     phase: Res<GamePhase>,
@@ -1966,49 +2006,73 @@ fn update_quest_info_banner(
             Without<QuestInfoBannerSecondaryText>,
         ),
     >,
+    mut last_clock_key: Local<Option<(u32, u32, u32, bool)>>,
 ) {
     let show_clock = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
     if let Ok(mut c_vis) = clock_root_q.single_mut() {
-        *c_vis = if show_clock {
+        let desired_vis = if show_clock {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *c_vis != desired_vis {
+            *c_vis = desired_vis;
+        }
     }
     if show_clock {
         if let Ok(mut c_txt) = clock_text_q.single_mut() {
-            let day_num = cycle.as_ref().map_or(1, |c| c.day_number);
-            let clock_str = cycle
-                .as_ref()
-                .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
-            c_txt.0 = format!("DAY {}  •  {}", day_num, clock_str);
+            let (day_num, _is_day, hour, minute, wib) =
+                extract_clock_parts(cycle.as_deref(), &mission);
+            let clock_key = (day_num, hour, minute, wib);
+            if *last_clock_key != Some(clock_key) {
+                *last_clock_key = Some(clock_key);
+                c_txt.0.clear();
+                if wib {
+                    let _ = write!(c_txt.0, "DAY {day_num}  •  {hour:02}:{minute:02} WIB");
+                } else {
+                    let _ = write!(c_txt.0, "DAY {day_num}  •  {hour:02}:{minute:02}");
+                }
+            }
         }
     }
 
     if phase.is_pregame() {
         if let Ok((mut vis, mut node)) = root_q.single_mut() {
-            *vis = Visibility::Hidden;
-            node.display = Display::None;
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
         }
         if let Ok((mut vis, mut node)) = sec_root_q.single_mut() {
-            *vis = Visibility::Hidden;
-            node.display = Display::None;
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
         }
         return;
     }
 
+    let banner = &mut *banner;
     if !mission.status_hint.is_empty() && mission.status_hint != banner.last_text {
         if !banner.timer.is_finished() && !banner.last_text.is_empty() {
-            banner.secondary_text = banner.last_text.clone();
+            banner.secondary_text.clear();
+            banner.secondary_text.push_str(&banner.last_text);
             banner.secondary_timer = banner.timer.clone();
             if let Ok(mut sec_txt) = sec_text_q.single_mut() {
-                sec_txt.0 = banner.secondary_text.clone();
+                sec_txt.0.clear();
+                sec_txt.0.push_str(&banner.secondary_text);
             }
         }
-        banner.last_text = mission.status_hint.clone();
+        banner.last_text.clear();
+        banner.last_text.push_str(&mission.status_hint);
         banner.timer.reset();
         if let Ok(mut txt) = text_q.single_mut() {
-            txt.0 = banner.last_text.clone();
+            txt.0.clear();
+            txt.0.push_str(&banner.last_text);
         }
     }
 
@@ -2023,12 +2087,18 @@ fn update_quest_info_banner(
             && !phone.is_open
             && !banner.timer.is_finished()
             && !banner.last_text.is_empty();
-        *vis = if show {
+        let desired_vis = if show {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
-        node.display = if show { Display::Flex } else { Display::None };
+        let desired_display = if show { Display::Flex } else { Display::None };
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
+        if node.display != desired_display {
+            node.display = desired_display;
+        }
     }
 
     if let Ok((mut vis, mut node)) = sec_root_q.single_mut() {
@@ -2037,12 +2107,18 @@ fn update_quest_info_banner(
             && !phone.is_open
             && !banner.secondary_timer.is_finished()
             && !banner.secondary_text.is_empty();
-        *vis = if show_sec {
+        let desired_vis = if show_sec {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
-        node.display = if show_sec { Display::Flex } else { Display::None };
+        let desired_display = if show_sec { Display::Flex } else { Display::None };
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
+        if node.display != desired_display {
+            node.display = desired_display;
+        }
     }
 }
 
@@ -3108,6 +3184,88 @@ struct PhoneUiQueries<'w, 's> {
     >,
 }
 
+fn pack_mission_hud_bits(mission: &MissionState, briefing_complete: bool) -> u32 {
+    let flags: [bool; 28] = [
+        briefing_complete,
+        mission.boundary_posts_inspected[0],
+        mission.boundary_posts_inspected[1],
+        mission.boundary_posts_inspected[2],
+        mission.boundary_posts_inspected[3],
+        mission.logging_evidence_found,
+        mission.logging_evidence_reported,
+        mission.day_shift_reported,
+        mission.generator_running,
+        mission.house_lights_on,
+        mission.radio_instructions_received,
+        mission.generator_photographed,
+        mission.report_sent,
+        mission.night_anomaly_photographed,
+        mission.powered_huts[0],
+        mission.powered_huts[1],
+        mission.powered_huts[2],
+        mission.final_return_sms_received,
+        mission.returned_to_post,
+        mission.inspected_logbook,
+        mission.archive_tape_played,
+        mission.warning_note_read,
+        mission.kitchen_window_checked,
+        mission.day2_patok_rechecked,
+        mission.day2_supply_collected,
+        mission.day2_darma_note_read,
+        mission.day3_fuel_refilled,
+        mission.day3_sos_received,
+    ];
+    let mut bits = 0u32;
+    for (idx, flag) in flags.into_iter().enumerate() {
+        if flag {
+            bits |= 1u32 << idx;
+        }
+    }
+    bits
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TopQuestCacheKey {
+    phase: GamePhase,
+    is_ch2: bool,
+    cur_day: u32,
+    is_day: bool,
+    mission_bits: u32,
+    day3_lines_repaired: u8,
+    ch2_flags: u8,
+    ch2_signal_dist_m: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PhoneBodyCacheKey {
+    phase: GamePhase,
+    active_tab: PhoneTab,
+    cutscene_step: usize,
+    incoming_len: usize,
+    last_incoming_ptr: usize,
+    typing_dots_state: u8,
+    low_battery: bool,
+    day_num: u32,
+    is_day: bool,
+    mission_bits: u32,
+    day3_lines_repaired: u8,
+}
+
+#[derive(Default)]
+struct HudOverlayCache {
+    last_hp: Option<u32>,
+    last_stamina: Option<(bool, bool, u32)>,
+    last_top_quest: Option<TopQuestCacheKey>,
+    last_unread_badge: Option<u32>,
+    last_crosshair_target: Option<bool>,
+    last_vf_meta: Option<(u32, u32, bool, i32, i32, bool)>,
+    last_vf_status: Option<(Option<CameraTargetKind>, bool)>,
+    last_phone_status: Option<(u32, bool, u32, u32, bool, u8, u8)>,
+    last_sms_tab_unread: Option<u32>,
+    last_phone_body: Option<PhoneBodyCacheKey>,
+    last_action_label: Option<&'static str>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_hud_overlay(
     phase: Res<GamePhase>,
@@ -3122,28 +3280,28 @@ fn sync_hud_overlay(
     contextual: Option<Res<ContextualTarget>>,
     mut hud: HudCoreQueries,
     mut phone_ui: PhoneUiQueries,
+    mut cache: Local<HudOverlayCache>,
 ) {
     let battery_percent = (phone.battery.clamp(0.0, 1.0) * 100.0).round() as u8;
-    let battery_warning = if phone.battery <= 0.2 {
-        "\nPERINGATAN: Baterai HP di bawah 20%!"
-    } else {
-        ""
-    };
-    let typing_notice = if phone.typing_active {
-        format!(
-            "\nPak Hendra sedang mengetik{}",
-            typing_dots(phone.typing_elapsed)
-        )
-    } else {
-        String::new()
-    };
+    let low_battery = phone.battery <= 0.2;
+    let (day_num, is_day, clock_hour, clock_min, clock_wib) =
+        extract_clock_parts(cycle.as_deref(), &mission);
+    let mission_bits = pack_mission_hud_bits(&mission, intro_journey.briefing_complete);
 
     let health_pct = mission.health.clamp(0.0, 100.0);
+    let health_u32 = health_pct.round() as u32;
     if let Ok(mut hp_txt) = hud.health_text_q.single_mut() {
-        hp_txt.0 = format!("Nyawa: {}/100", health_pct.round() as u32);
+        if cache.last_hp != Some(health_u32) {
+            cache.last_hp = Some(health_u32);
+            hp_txt.0.clear();
+            let _ = write!(hp_txt.0, "Nyawa: {health_u32}/100");
+        }
     }
     if let Ok(mut hp_bar) = hud.health_bar_q.single_mut() {
-        hp_bar.width = Val::Percent(health_pct);
+        let desired_w = Val::Percent(health_pct);
+        if hp_bar.width != desired_w {
+            hp_bar.width = desired_w;
+        }
     }
 
     let stamina_frac = stamina.as_ref().map_or(1.0, |s| s.current.clamp(0.0, 1.0));
@@ -3151,148 +3309,169 @@ fn sync_hud_overlay(
     let stamina_exhausted = stamina
         .as_ref()
         .is_some_and(|s| s.exhausted || s.exhausted_locked);
+    let stamina_u32 = (stamina_frac * 100.0).round() as u32;
     if let Ok(mut st_txt) = hud.stamina_text_q.single_mut() {
-        st_txt.0 = if stamina_locked {
-            "Napas: LELAH!".to_string()
-        } else if stamina_exhausted {
-            "Napas: ENGAH".to_string()
-        } else {
-            format!("Napas: {}%", (stamina_frac * 100.0).round() as u32)
-        };
+        let st_key = (stamina_locked, stamina_exhausted, stamina_u32);
+        if cache.last_stamina != Some(st_key) {
+            cache.last_stamina = Some(st_key);
+            st_txt.0.clear();
+            if stamina_locked {
+                st_txt.0.push_str("Napas: LELAH!");
+            } else if stamina_exhausted {
+                st_txt.0.push_str("Napas: ENGAH");
+            } else {
+                let _ = write!(st_txt.0, "Napas: {stamina_u32}%");
+            }
+        }
     }
     if let Ok((mut st_bar, mut st_col)) = hud.stamina_bar_q.single_mut() {
-        st_bar.width = Val::Percent(stamina_frac * 100.0);
-        st_col.0 = if stamina_exhausted {
+        let desired_w = Val::Percent(stamina_frac * 100.0);
+        if st_bar.width != desired_w {
+            st_bar.width = desired_w;
+        }
+        let desired_col = if stamina_exhausted {
             Color::srgb(0.88, 0.34, 0.22)
         } else {
             Color::srgb(0.24, 0.78, 0.66)
         };
+        if st_col.0 != desired_col {
+            st_col.0 = desired_col;
+        }
     }
 
-    let phase_banner = cycle.as_ref().map_or_else(
-        || {
-            if mission.is_daytime {
-                "HARI 1 - SIANG".to_string()
-            } else {
-                "HARI 1 - MALAM".to_string()
-            }
-        },
-        |c| c.phase_banner(),
-    );
-    let clock_label = cycle
-        .as_ref()
-        .map_or_else(|| mission.chapter_time_label(), |c| c.clock_label());
-
     if let Ok(mut top_text) = hud.top_q.single_mut() {
-        let quest_lines = match *phase {
-            GamePhase::Loading => "MEMUAT...".to_string(),
-            GamePhase::MainMenu => "MENU UTAMA".to_string(),
-            GamePhase::IntroSmsCutscene => {
-                "SERAH TERIMA POS\n[ ] Buka pesan Pak Hendra di HP".to_string()
-            }
-            GamePhase::ChapterComplete => "CHAPTER 1 SELESAI".to_string(),
-            GamePhase::GameOver => "GAME OVER".to_string(),
-            GamePhase::Playing => {
-                let is_ch2 = active_world
-                    .as_deref()
-                    .copied()
-                    .unwrap_or(ActiveWorld::Chapter1)
-                    == ActiveWorld::Chapter2;
-                if is_ch2 {
-                    let ch2 = ch2_mission.as_deref().cloned().unwrap_or_default();
-                    let q1 = if ch2.camp_clue_found { "x" } else { " " };
-                    let q2 = if ch2.badge_clue_found { "x" } else { " " };
-                    let q3 = if ch2.log_book_found { "x" } else { " " };
-                    let sig_line = if ch2.camp_clue_found && !ch2.log_book_found {
-                        format!("\nSinyal SOS Pak Darma: {:.0} m", ch2.signal_distance_m)
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "HUTAN LARANGAN (Ch. 2):\n[{}] Periksa Kamp Pembalak\n[{}] Cek Jejak Petugas (Lencana)\n[{}] Ambil Buku Log di Gua{}",
-                        q1, q2, q3, sig_line
-                    )
+        let is_ch2 = active_world
+            .as_deref()
+            .copied()
+            .unwrap_or(ActiveWorld::Chapter1)
+            == ActiveWorld::Chapter2;
+        let (camp_clue_found, badge_clue_found, log_book_found, signal_dist_m) = ch2_mission
+            .as_deref()
+            .map_or((false, false, false, 0), |c| {
+                let dist = if c.camp_clue_found && !c.log_book_found {
+                    c.signal_distance_m.round_ties_even() as i32
                 } else {
-                let cur_day = cycle.as_ref().map_or(1, |c| c.day_number);
-                let is_day = cycle.as_ref().map_or(mission.is_daytime, |c| c.is_daytime());
-                if cur_day == 2 {
-                    let q1 = if mission.day2_patok_rechecked { "x" } else { " " };
-                    let q2 = if mission.day2_supply_collected { "x" } else { " " };
-                    let q3 = if mission.day2_darma_note_read { "x" } else { " " };
-                    format!(
-                        "Misi Hari 2:\n[{}] Cek ulang Patok 3 (dirusak)\n[{}] Ambil Logistik di depan pos\n[{}] Baca arsip Pak Darma & tidur",
-                        q1, q2, q3
-                    )
-                } else if cur_day >= 3 {
-                    let q1 = if mission.day3_fuel_refilled { "x" } else { " " };
-                    let q2 = if mission.day3_lines_repaired >= 2 { "x" } else { " " };
-                    let q3 = if mission.day3_sos_received { "x" } else { " " };
-                    format!(
-                        "Misi Hari 3:\n[{}] Isi ulang solar genset\n[{}] Perbaiki jalur listrik ({}/2)\n[{}] Masuk Gerbang Hutan Larangan",
-                        q1, q2, mission.day3_lines_repaired, q3
-                    )
-                } else if is_day {
-                    let q_sms = if intro_journey.briefing_complete {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let q_patok = if mission.boundary_patrol_complete() {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let q_foto = if mission.logging_evidence_reported {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let q_shift = if mission.day_shift_reported {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    format!(
-                        "Misi Hari 1:\n[{}] Baca penugasan Pak Hendra\n[{}] Cek 4 Patok Batas ({}/4)\n[{}] Laporkan kerusakan hutan Patok 3\n[{}] Lapor shift selesai via HP & tidur",
-                        q_sms,
-                        q_patok,
-                        mission.boundary_posts_inspected_count(),
-                        q_foto,
-                        q_shift,
-                    )
-                } else {
-                    let q_power = if mission.generator_running
-                        && mission.house_lights_on
-                        && mission.radio_instructions_received
-                    {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let q_cables = if mission.powered_hut_count() == 3 {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let q_archive = if mission.archive_investigation_complete()
-                        && mission.kitchen_window_checked
-                    {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    format!(
-                        "Misi Malam:\n[{}] Nyalakan genset, lampu & HT\n[{}] Sambungkan kabel 3 gubuk ({}/3)\n[{}] Investigasi arsip & jendela dapur",
-                        q_power,
-                        q_cables,
-                        mission.powered_hut_count(),
-                        q_archive,
-                    )
-                }
-                }
-            }
+                    0
+                };
+                (
+                    c.camp_clue_found,
+                    c.badge_clue_found,
+                    c.log_book_found,
+                    dist,
+                )
+            });
+        let ch2_flags = u8::from(camp_clue_found)
+            | (u8::from(badge_clue_found) << 1)
+            | (u8::from(log_book_found) << 2);
+        let top_key = TopQuestCacheKey {
+            phase: *phase,
+            is_ch2,
+            cur_day: day_num,
+            is_day,
+            mission_bits,
+            day3_lines_repaired: mission.day3_lines_repaired,
+            ch2_flags,
+            ch2_signal_dist_m: signal_dist_m,
         };
-        top_text.0 = quest_lines;
+        if cache.last_top_quest != Some(top_key) {
+            cache.last_top_quest = Some(top_key);
+            top_text.0.clear();
+            match *phase {
+                GamePhase::Loading => top_text.0.push_str("MEMUAT..."),
+                GamePhase::MainMenu => top_text.0.push_str("MENU UTAMA"),
+                GamePhase::IntroSmsCutscene => top_text
+                    .0
+                    .push_str("SERAH TERIMA POS\n[ ] Buka pesan Pak Hendra di HP"),
+                GamePhase::ChapterComplete => top_text.0.push_str("CHAPTER 1 SELESAI"),
+                GamePhase::GameOver => top_text.0.push_str("GAME OVER"),
+                GamePhase::Playing => {
+                    if is_ch2 {
+                        let q1 = if camp_clue_found { "x" } else { " " };
+                        let q2 = if badge_clue_found { "x" } else { " " };
+                        let q3 = if log_book_found { "x" } else { " " };
+                        let _ = write!(
+                            top_text.0,
+                            "HUTAN LARANGAN (Ch. 2):\n[{q1}] Periksa Kamp Pembalak\n[{q2}] Cek Jejak Petugas (Lencana)\n[{q3}] Ambil Buku Log di Gua"
+                        );
+                        if camp_clue_found && !log_book_found {
+                            let _ = write!(
+                                top_text.0,
+                                "\nSinyal SOS Pak Darma: {signal_dist_m} m"
+                            );
+                        }
+                    } else if day_num == 2 {
+                        let q1 = if mission.day2_patok_rechecked { "x" } else { " " };
+                        let q2 = if mission.day2_supply_collected { "x" } else { " " };
+                        let q3 = if mission.day2_darma_note_read { "x" } else { " " };
+                        let _ = write!(
+                            top_text.0,
+                            "Misi Hari 2:\n[{q1}] Cek ulang Patok 3 (dirusak)\n[{q2}] Ambil Logistik di depan pos\n[{q3}] Baca arsip Pak Darma & tidur"
+                        );
+                    } else if day_num >= 3 {
+                        let q1 = if mission.day3_fuel_refilled { "x" } else { " " };
+                        let q2 = if mission.day3_lines_repaired >= 2 { "x" } else { " " };
+                        let q3 = if mission.day3_sos_received { "x" } else { " " };
+                        let _ = write!(
+                            top_text.0,
+                            "Misi Hari 3:\n[{q1}] Isi ulang solar genset\n[{q2}] Perbaiki jalur listrik ({}/2)\n[{q3}] Masuk Gerbang Hutan Larangan",
+                            mission.day3_lines_repaired
+                        );
+                    } else if is_day {
+                        let q_sms = if intro_journey.briefing_complete {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let q_patok = if mission.boundary_patrol_complete() {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let q_foto = if mission.logging_evidence_reported {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let q_shift = if mission.day_shift_reported {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let _ = write!(
+                            top_text.0,
+                            "Misi Hari 1:\n[{q_sms}] Baca penugasan Pak Hendra\n[{q_patok}] Cek 4 Patok Batas ({}/4)\n[{q_foto}] Laporkan kerusakan hutan Patok 3\n[{q_shift}] Lapor shift selesai via HP & tidur",
+                            mission.boundary_posts_inspected_count(),
+                        );
+                    } else {
+                        let q_power = if mission.generator_running
+                            && mission.house_lights_on
+                            && mission.radio_instructions_received
+                        {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let q_cables = if mission.powered_hut_count() == 3 {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let q_archive = if mission.archive_investigation_complete()
+                            && mission.kitchen_window_checked
+                        {
+                            "x"
+                        } else {
+                            " "
+                        };
+                        let _ = write!(
+                            top_text.0,
+                            "Misi Malam:\n[{q_power}] Nyalakan genset, lampu & HT\n[{q_cables}] Sambungkan kabel 3 gubuk ({}/3)\n[{q_archive}] Investigasi arsip & jendela dapur",
+                            mission.powered_hut_count(),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     let elapsed = (0.32 - phone.sms_effect_timer).max(0.0);
@@ -3307,55 +3486,80 @@ fn sync_hud_overlay(
     let hide_gameplay_hud = phase.is_pregame() || phone.is_open || paused.0;
 
     if let Ok((mut node, mut visibility)) = hud.top_panel_q.single_mut() {
-        node.left = Val::Px(16.0 + shake_x);
-        node.top = Val::Px(28.0 + shake_y);
-        *visibility = if hide_gameplay_hud {
+        let desired_left = Val::Px(16.0 + shake_x);
+        let desired_top = Val::Px(28.0 + shake_y);
+        if node.left != desired_left {
+            node.left = desired_left;
+        }
+        if node.top != desired_top {
+            node.top = desired_top;
+        }
+        let desired_vis = if hide_gameplay_hud {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
+        if *visibility != desired_vis {
+            *visibility = desired_vis;
+        }
     }
 
+    let show_top_buttons = *phase == GamePhase::Playing && !phone.is_open && !paused.0;
+    let desired_btn_vis = if show_top_buttons {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+
     if let Ok(mut vis) = hud.pause_btn_q.single_mut() {
-        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        if *vis != desired_btn_vis {
+            *vis = desired_btn_vis;
+        }
     }
 
     if let Ok(mut vis) = hud.quest_btn_q.single_mut() {
-        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        if *vis != desired_btn_vis {
+            *vis = desired_btn_vis;
+        }
     }
 
     if let Ok((mut vis, mut bg, mut border)) = hud.badge_btn_q.single_mut() {
-        *vis = if cfg!(not(target_os = "android"))
-            && *phase == GamePhase::Playing
-            && !phone.is_open
-            && !paused.0
-        {
+        let desired_badge_vis = if cfg!(not(target_os = "android")) && show_top_buttons {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        if phone.unread_messages > 0 {
-            *bg = BackgroundColor(Color::srgba(0.14, 0.42, 0.24, 0.94));
-            *border = BorderColor::all(Color::srgba(0.45, 0.96, 0.62, 0.95));
+        if *vis != desired_badge_vis {
+            *vis = desired_badge_vis;
+        }
+        let (desired_bg, desired_border) = if phone.unread_messages > 0 {
+            (
+                Color::srgba(0.14, 0.42, 0.24, 0.94),
+                BorderColor::all(Color::srgba(0.45, 0.96, 0.62, 0.95)),
+            )
         } else {
-            *bg = BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.84));
-            *border = BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.80));
+            (
+                Color::srgba(0.04, 0.08, 0.06, 0.84),
+                BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.80)),
+            )
+        };
+        if bg.0 != desired_bg {
+            bg.0 = desired_bg;
+        }
+        if *border != desired_border {
+            *border = desired_border;
         }
     }
     if let Ok(mut badge_txt) = hud.badge_text_q.single_mut() {
-        badge_txt.0 = if phone.unread_messages > 0 {
-            format!("PESAN BARU ({}) [H]", phone.unread_messages)
-        } else {
-            "HP BIMA [H]".to_string()
-        };
+        if cache.last_unread_badge != Some(phone.unread_messages) {
+            cache.last_unread_badge = Some(phone.unread_messages);
+            badge_txt.0.clear();
+            if phone.unread_messages > 0 {
+                let _ = write!(badge_txt.0, "PESAN BARU ({}) [H]", phone.unread_messages);
+            } else {
+                badge_txt.0.push_str("HP BIMA [H]");
+            }
+        }
     }
 
     let show_camera_vf =
@@ -3367,238 +3571,353 @@ fn sync_hud_overlay(
             || phone.is_open);
 
     if let Ok((mut vis, mut ch_node, mut ch_bg)) = hud.crosshair_q.single_mut() {
-        *vis = if *phase == GamePhase::Playing && !phone.is_open && !paused.0 && !show_phone_screen {
+        let desired_vis = if show_top_buttons && !show_phone_screen {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
         let has_target = contextual.as_ref().is_some_and(|c| c.label.is_some());
-        if has_target {
-            ch_node.width = Val::Px(10.0);
-            ch_node.height = Val::Px(10.0);
-            ch_node.margin = UiRect {
-                left: Val::Px(-5.0),
-                top: Val::Px(-5.0),
-                ..default()
-            };
-            ch_bg.0 = Color::srgba(0.95, 1.0, 0.80, 0.96);
-        } else {
-            ch_node.width = Val::Px(5.0);
-            ch_node.height = Val::Px(5.0);
-            ch_node.margin = UiRect {
-                left: Val::Px(-2.5),
-                top: Val::Px(-2.5),
-                ..default()
-            };
-            ch_bg.0 = Color::srgba(0.9, 0.95, 0.9, 0.65);
+        if cache.last_crosshair_target != Some(has_target) {
+            cache.last_crosshair_target = Some(has_target);
+            if has_target {
+                ch_node.width = Val::Px(10.0);
+                ch_node.height = Val::Px(10.0);
+                ch_node.margin = UiRect {
+                    left: Val::Px(-5.0),
+                    top: Val::Px(-5.0),
+                    ..default()
+                };
+                ch_bg.0 = Color::srgba(0.95, 1.0, 0.80, 0.96);
+            } else {
+                ch_node.width = Val::Px(5.0);
+                ch_node.height = Val::Px(5.0);
+                ch_node.margin = UiRect {
+                    left: Val::Px(-2.5),
+                    top: Val::Px(-2.5),
+                    ..default()
+                };
+                ch_bg.0 = Color::srgba(0.9, 0.95, 0.9, 0.65);
+            }
         }
     }
 
     if let Ok(mut vis) = phone_ui.phone_root_q.single_mut() {
-        *vis = if show_phone_screen {
+        let desired_vis = if show_phone_screen {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
     }
 
     if let Ok(mut vis) = phone_ui.viewfinder_root_q.single_mut() {
-        *vis = if show_camera_vf {
+        let desired_vis = if show_camera_vf {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *vis != desired_vis {
+            *vis = desired_vis;
+        }
     }
 
     if show_camera_vf {
-        let bracket_col = if phone.camera_target_locked {
+        let bracket_col = BorderColor::all(if phone.camera_target_locked {
             Color::srgba(0.25, 0.95, 0.45, 0.95)
         } else {
             Color::srgba(0.92, 0.96, 0.92, 0.85)
-        };
+        });
         for mut b_col in &mut phone_ui.bracket_q {
-            *b_col = BorderColor::all(bracket_col);
+            if *b_col != bracket_col {
+                *b_col = bracket_col;
+            }
         }
         if let Ok(mut meta_txt) = phone_ui.vf_meta_q.single_mut() {
             let pos = hud
                 .player_q
                 .single()
                 .map_or(Vec3::ZERO, |tf| tf.translation);
-            let flash_str = if phone.camera_flash_timer > 0.0 {
-                "AKTIF"
-            } else {
-                "AUTO"
-            };
-            meta_txt.0 = format!(
-                "{} | X: {:.1}  Z: {:.1} | FLASH: {}",
-                clock_label, pos.x, pos.z, flash_str
+            let pos_x_tenths = (pos.x * 10.0).round() as i32;
+            let pos_z_tenths = (pos.z * 10.0).round() as i32;
+            let flash_active = phone.camera_flash_timer > 0.0;
+            let meta_key = (
+                clock_hour,
+                clock_min,
+                clock_wib,
+                pos_x_tenths,
+                pos_z_tenths,
+                flash_active,
             );
+            if cache.last_vf_meta != Some(meta_key) {
+                cache.last_vf_meta = Some(meta_key);
+                let flash_str = if flash_active { "AKTIF" } else { "AUTO" };
+                meta_txt.0.clear();
+                if clock_wib {
+                    let _ = write!(
+                        meta_txt.0,
+                        "{clock_hour:02}:{clock_min:02} WIB | X: {:.1}  Z: {:.1} | FLASH: {flash_str}",
+                        pos.x, pos.z
+                    );
+                } else {
+                    let _ = write!(
+                        meta_txt.0,
+                        "{clock_hour:02}:{clock_min:02} | X: {:.1}  Z: {:.1} | FLASH: {flash_str}",
+                        pos.x, pos.z
+                    );
+                }
+            }
         }
         if let Ok(mut status_txt) = phone_ui.vf_status_q.single_mut() {
-            status_txt.0 = match phone.camera_target_kind {
-                Some(CameraTargetKind::Generator) => {
-                    if !mission.generator_running {
-                        "TERKUNCI: GENSET (Mati — nyalakan dulu dengan [E])".to_string()
-                    } else {
-                        "TERKUNCI: GENSET MENYALA — Tekan Jepret Foto!".to_string()
+            let vf_status_key = (phone.camera_target_kind, mission.generator_running);
+            if cache.last_vf_status != Some(vf_status_key) {
+                cache.last_vf_status = Some(vf_status_key);
+                let label = match phone.camera_target_kind {
+                    Some(CameraTargetKind::Generator) => {
+                        if !mission.generator_running {
+                            "TERKUNCI: GENSET (Mati — nyalakan dulu dengan [E])"
+                        } else {
+                            "TERKUNCI: GENSET MENYALA — Tekan Jepret Foto!"
+                        }
                     }
-                }
-                Some(CameraTargetKind::LoggingStump) => {
-                    "TERKUNCI: TUNGGUL PEMBALAKAN PATOK 3 — Tekan Jepret Foto!".to_string()
-                }
-                Some(CameraTargetKind::NightAnomaly) => {
-                    "TERKUNCI: ANOMALI MALAM — Tekan Jepret Foto!".to_string()
-                }
-                None => {
-                    "Arahkan bidikan ke Genset, Tunggul Patok 3, atau Anomali Malam.".to_string()
-                }
-            };
+                    Some(CameraTargetKind::LoggingStump) => {
+                        "TERKUNCI: TUNGGUL PEMBALAKAN PATOK 3 — Tekan Jepret Foto!"
+                    }
+                    Some(CameraTargetKind::NightAnomaly) => {
+                        "TERKUNCI: ANOMALI MALAM — Tekan Jepret Foto!"
+                    }
+                    None => "Arahkan bidikan ke Genset, Tunggul Patok 3, atau Anomali Malam.",
+                };
+                status_txt.0.clear();
+                status_txt.0.push_str(label);
+            }
         }
     }
 
     if show_phone_screen {
+        let phase_time_str = if is_day { "SIANG" } else { "MALAM" };
         if let Ok(mut status_txt) = phone_ui.phone_status_q.single_mut() {
-            status_txt.0 = format!(
-                "{} | {} | Sinyal {}/2 | Baterai {}%",
-                phase_banner, clock_label, phone.signal_bars, battery_percent
+            let status_key = (
+                day_num,
+                is_day,
+                clock_hour,
+                clock_min,
+                clock_wib,
+                phone.signal_bars,
+                battery_percent,
             );
+            if cache.last_phone_status != Some(status_key) {
+                cache.last_phone_status = Some(status_key);
+                status_txt.0.clear();
+                if clock_wib {
+                    let _ = write!(
+                        status_txt.0,
+                        "HARI {day_num} - {phase_time_str} | {clock_hour:02}:{clock_min:02} WIB | Sinyal {}/2 | Baterai {battery_percent}%",
+                        phone.signal_bars
+                    );
+                } else {
+                    let _ = write!(
+                        status_txt.0,
+                        "HARI {day_num} - {phase_time_str} | {clock_hour:02}:{clock_min:02} | Sinyal {}/2 | Baterai {battery_percent}%",
+                        phone.signal_bars
+                    );
+                }
+            }
         }
         if let Ok(mut sms_tab_txt) = phone_ui.sms_tab_q.single_mut() {
-            sms_tab_txt.0 = if phone.unread_messages > 0 {
-                format!("Pesan ({})", phone.unread_messages)
-            } else {
-                "Pesan".to_string()
-            };
+            if cache.last_sms_tab_unread != Some(phone.unread_messages) {
+                cache.last_sms_tab_unread = Some(phone.unread_messages);
+                sms_tab_txt.0.clear();
+                if phone.unread_messages > 0 {
+                    let _ = write!(sms_tab_txt.0, "Pesan ({})", phone.unread_messages);
+                } else {
+                    sms_tab_txt.0.push_str("Pesan");
+                }
+            }
         }
 
-        let mut show_action = false;
-        let mut action_label = String::new();
+        let action_label: Option<&'static str> = if *phase == GamePhase::IntroSmsCutscene {
+            let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
+            Some(if count < INTRO_DIALOGUE_LINES.len() {
+                "Lanjut Pesan [Enter]"
+            } else {
+                "Mulai Tugas Jaga [Enter]"
+            })
+        } else if *phase != GamePhase::ChapterComplete && phone.active_tab == PhoneTab::Sms {
+            if (mission.logging_evidence_found && !mission.logging_evidence_reported)
+                || (mission.generator_photographed && !mission.report_sent)
+            {
+                Some("Kirim Konfirmasi Tugas [Enter]")
+            } else if mission.boundary_patrol_complete()
+                && mission.logging_evidence_reported
+                && !mission.day_shift_reported
+            {
+                Some("Lapor Shift Selesai [Enter]")
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         if let Ok(mut body_txt) = phone_ui.phone_body_q.single_mut() {
-            if *phase == GamePhase::IntroSmsCutscene {
-                let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
-                let mut msg = String::from(
-                    "CHAT PAK HENDRA — SERAH TERIMA POS\n----------------------------------------\n",
-                );
-                for (i, line) in INTRO_DIALOGUE_LINES.iter().take(count).enumerate() {
-                    if i > 0 {
-                        msg.push('\n');
-                    }
-                    msg.push_str("Pak Hendra: \"");
-                    msg.push_str(line);
-                    msg.push_str("\"\n");
-                }
-                show_action = true;
-                action_label = if count < INTRO_DIALOGUE_LINES.len() {
-                    "Lanjut Pesan [Enter]".to_string()
-                } else {
-                    "Mulai Tugas Jaga [Enter]".to_string()
-                };
-                body_txt.0 = msg;
-            } else if *phase == GamePhase::ChapterComplete {
-                body_txt.0 = "CHAT PAK HENDRA — SHIFT MALAM SELESAI\n----------------------------------------\n[3/3 GUBUK MENYALA | ARSIP DIPERIKSA | JENDELA DAPUR DIPERIKSA]\n\nPak Hendra: \"Terima kasih, Bima. Tetap di dalam pos sampai regu pagi tiba.\"\n\n=== CHAPTER 1 SELESAI ===".to_string();
+            let typing_dots_state = if phone.typing_active {
+                1 + (((phone.typing_elapsed * 2.0) as usize % 3) as u8)
             } else {
-                body_txt.0 = match phone.active_tab {
-                    PhoneTab::Sms => {
-                        let mut msg = String::from(
-                            "CHAT PAK HENDRA\n----------------------------------------\n",
-                        );
-                        for line in &INTRO_DIALOGUE_LINES {
-                            msg.push_str("Pak Hendra: ");
-                            msg.push_str(line);
-                            msg.push('\n');
+                0
+            };
+            let body_key = PhoneBodyCacheKey {
+                phase: *phase,
+                active_tab: phone.active_tab,
+                cutscene_step: phone.cutscene_step,
+                incoming_len: phone.incoming_messages.len(),
+                last_incoming_ptr: phone
+                    .incoming_messages
+                    .last()
+                    .map_or(0, |s| s.as_ptr() as usize),
+                typing_dots_state,
+                low_battery,
+                day_num,
+                is_day,
+                mission_bits,
+                day3_lines_repaired: mission.day3_lines_repaired,
+            };
+            if cache.last_phone_body != Some(body_key) {
+                cache.last_phone_body = Some(body_key);
+                body_txt.0.clear();
+                if *phase == GamePhase::IntroSmsCutscene {
+                    let count = phone.cutscene_step.min(INTRO_DIALOGUE_LINES.len());
+                    body_txt.0.push_str(
+                        "CHAT PAK HENDRA — SERAH TERIMA POS\n----------------------------------------\n",
+                    );
+                    for (i, line) in INTRO_DIALOGUE_LINES.iter().take(count).enumerate() {
+                        if i > 0 {
+                            body_txt.0.push('\n');
                         }
-                        if mission.generator_photographed || mission.report_sent {
-                            msg.push_str("\nBima: [Foto] Genset menyala sudah dikirim, Pak.\n");
-                        }
-                        if mission.logging_evidence_reported {
-                            msg.push_str(
-                                "\nBima: [Foto] Bukti tunggul pembalakan Patok 3 sudah dikirim, Pak.\n",
-                            );
-                        }
-                        if mission.day_shift_reported {
-                            msg.push_str(
-                                "\nBima: Shift sore selesai, Pak. Semua patok sudah dicek dan kerusakan hutan sudah dilaporkan.\n",
-                            );
-                        }
-                        if mission.night_anomaly_photographed {
-                            msg.push_str(
-                                "\nBima: [Foto] Sosok anomali malam di sekitar pos tertangkap kamera!\n",
-                            );
-                        }
-                        for reply in &phone.incoming_messages {
-                            msg.push_str("\nPak Hendra: \"");
-                            msg.push_str(reply);
-                            msg.push_str("\"\n");
-                        }
-                        if phone.typing_active {
-                            msg.push_str(&typing_notice);
-                        }
-                        if !battery_warning.is_empty() {
-                            msg.push_str(battery_warning);
-                        }
-                        if (mission.logging_evidence_found && !mission.logging_evidence_reported)
-                            || (mission.generator_photographed && !mission.report_sent)
-                        {
-                            show_action = true;
-                            action_label = "Kirim Konfirmasi Tugas [Enter]".to_string();
-                        } else if mission.boundary_patrol_complete()
-                            && mission.logging_evidence_reported
-                            && !mission.day_shift_reported
-                        {
-                            show_action = true;
-                            action_label = "Lapor Shift Selesai [Enter]".to_string();
-                        }
-                        msg
+                        body_txt.0.push_str("Pak Hendra: \"");
+                        body_txt.0.push_str(line);
+                        body_txt.0.push_str("\"\n");
                     }
-                    PhoneTab::Objective => format!(
-                        "DAFTAR TUGAS — {}\n----------------------------------------\n[HARI 1 — RUTINITAS SIANG & SORE]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Lapor shift selesai lewat HP lalu tidur di kamar belakang\n\n[HARI 2 & MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan\n\n[HARI 3 — LOGISTIK & PERBAIKAN LISTRIK]\n[{}] Isi ulang solar genset pakai jeriken\n[{}] Perbaiki jalur listrik hutan ({}/2)",
-                        phase_banner,
-                        if intro_journey.briefing_complete { "x" } else { " " },
-                        if mission.boundary_patrol_complete() { "x" } else { " " },
-                        mission.boundary_posts_inspected_count(),
-                        mission.next_boundary_direction(),
-                        if mission.logging_evidence_reported { "x" } else { " " },
-                        if mission.day_shift_reported { "x" } else { " " },
-                        if mission.generator_running && mission.house_lights_on && mission.radio_instructions_received {
-                            "x"
-                        } else {
-                            " "
-                        },
-                        if mission.powered_hut_count() == 3 && mission.final_return_sms_received {
-                            "x"
-                        } else {
-                            " "
-                        },
-                        mission.powered_hut_count(),
-                        mission.next_hut_direction(),
-                        if mission.returned_to_post && mission.archive_investigation_complete() {
-                            "x"
-                        } else {
-                            " "
-                        },
-                        if mission.inspected_logbook { "x" } else { " " },
-                        if mission.archive_tape_played { "x" } else { " " },
-                        if mission.warning_note_read { "x" } else { " " },
-                        if mission.kitchen_window_checked { "x" } else { " " },
-                        if mission.day3_fuel_refilled { "x" } else { " " },
-                        if mission.day3_lines_repaired >= 2 { "x" } else { " " },
-                        mission.day3_lines_repaired,
-                    ),
-                    PhoneTab::Camera => String::new(),
-                };
+                } else if *phase == GamePhase::ChapterComplete {
+                    body_txt.0.push_str(
+                        "CHAT PAK HENDRA — SHIFT MALAM SELESAI\n----------------------------------------\n[3/3 GUBUK MENYALA | ARSIP DIPERIKSA | JENDELA DAPUR DIPERIKSA]\n\nPak Hendra: \"Terima kasih, Bima. Tetap di dalam pos sampai regu pagi tiba.\"\n\n=== CHAPTER 1 SELESAI ===",
+                    );
+                } else {
+                    match phone.active_tab {
+                        PhoneTab::Sms => {
+                            body_txt.0.push_str(
+                                "CHAT PAK HENDRA\n----------------------------------------\n",
+                            );
+                            for line in &INTRO_DIALOGUE_LINES {
+                                body_txt.0.push_str("Pak Hendra: ");
+                                body_txt.0.push_str(line);
+                                body_txt.0.push('\n');
+                            }
+                            if mission.generator_photographed || mission.report_sent {
+                                body_txt.0.push_str(
+                                    "\nBima: [Foto] Genset menyala sudah dikirim, Pak.\n",
+                                );
+                            }
+                            if mission.logging_evidence_reported {
+                                body_txt.0.push_str(
+                                    "\nBima: [Foto] Bukti tunggul pembalakan Patok 3 sudah dikirim, Pak.\n",
+                                );
+                            }
+                            if mission.day_shift_reported {
+                                body_txt.0.push_str(
+                                    "\nBima: Shift sore selesai, Pak. Semua patok sudah dicek dan kerusakan hutan sudah dilaporkan.\n",
+                                );
+                            }
+                            if mission.night_anomaly_photographed {
+                                body_txt.0.push_str(
+                                    "\nBima: [Foto] Sosok anomali malam di sekitar pos tertangkap kamera!\n",
+                                );
+                            }
+                            for reply in &phone.incoming_messages {
+                                body_txt.0.push_str("\nPak Hendra: \"");
+                                body_txt.0.push_str(reply);
+                                body_txt.0.push_str("\"\n");
+                            }
+                            if phone.typing_active {
+                                body_txt.0.push_str("\nPak Hendra sedang mengetik");
+                                body_txt.0.push_str(typing_dots(phone.typing_elapsed));
+                            }
+                            if low_battery {
+                                body_txt
+                                    .0
+                                    .push_str("\nPERINGATAN: Baterai HP di bawah 20%!");
+                            }
+                        }
+                        PhoneTab::Objective => {
+                            let _ = write!(
+                                body_txt.0,
+                                "DAFTAR TUGAS — HARI {day_num} - {phase_time_str}\n----------------------------------------\n[HARI 1 — RUTINITAS SIANG & SORE]\n[{}] Baca pesan penugasan Pak Hendra\n[{}] Patroli 4 Patok Batas (Patok {}/4 | Arah: {})\n[{}] Foto bukti pembalakan Patok 3 lewat Kamera HP\n[{}] Lapor shift selesai lewat HP lalu tidur di kamar belakang\n\n[HARI 2 & MALAM — JAGA & SURVIVAL]\n[{}] Nyalakan genset, saklar lampu pos & Radio HT\n[{}] Sambungkan kabel daya 3 gubuk (Gubuk {}/3 | Arah: {})\n[{}] Investigasi arsip ({} Log | {} Kaset | {} Catatan)\n[{}] Periksa jendela dapur setelah tiga ketukan\n\n[HARI 3 — LOGISTIK & PERBAIKAN LISTRIK]\n[{}] Isi ulang solar genset pakai jeriken\n[{}] Perbaiki jalur listrik hutan ({}/2)",
+                                if intro_journey.briefing_complete { "x" } else { " " },
+                                if mission.boundary_patrol_complete() { "x" } else { " " },
+                                mission.boundary_posts_inspected_count(),
+                                mission.next_boundary_direction(),
+                                if mission.logging_evidence_reported { "x" } else { " " },
+                                if mission.day_shift_reported { "x" } else { " " },
+                                if mission.generator_running
+                                    && mission.house_lights_on
+                                    && mission.radio_instructions_received
+                                {
+                                    "x"
+                                } else {
+                                    " "
+                                },
+                                if mission.powered_hut_count() == 3
+                                    && mission.final_return_sms_received
+                                {
+                                    "x"
+                                } else {
+                                    " "
+                                },
+                                mission.powered_hut_count(),
+                                mission.next_hut_direction(),
+                                if mission.returned_to_post
+                                    && mission.archive_investigation_complete()
+                                {
+                                    "x"
+                                } else {
+                                    " "
+                                },
+                                if mission.inspected_logbook { "x" } else { " " },
+                                if mission.archive_tape_played { "x" } else { " " },
+                                if mission.warning_note_read { "x" } else { " " },
+                                if mission.kitchen_window_checked { "x" } else { " " },
+                                if mission.day3_fuel_refilled { "x" } else { " " },
+                                if mission.day3_lines_repaired >= 2 { "x" } else { " " },
+                                mission.day3_lines_repaired,
+                            );
+                        }
+                        PhoneTab::Camera => {}
+                    }
+                }
             }
         }
 
         if let Ok(mut btn_vis) = phone_ui.action_btn_q.single_mut() {
-            *btn_vis = if show_action {
+            let desired_vis = if action_label.is_some() {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
             };
+            if *btn_vis != desired_vis {
+                *btn_vis = desired_vis;
+            }
         }
         if let Ok(mut btn_txt) = phone_ui.action_text_q.single_mut() {
-            btn_txt.0 = action_label;
+            let lbl = action_label.unwrap_or("");
+            if cache.last_action_label != Some(lbl) {
+                cache.last_action_label = Some(lbl);
+                btn_txt.0.clear();
+                btn_txt.0.push_str(lbl);
+            }
         }
     }
 
@@ -3610,12 +3929,16 @@ fn sync_hud_overlay(
         .map_or(0.0, |s| s.fatigue_vignette_alpha.clamp(0.0, 0.62));
     if let Ok((mut color, mut visibility)) = hud.flash_q.single_mut() {
         if flash_alpha > 0.005 {
-            *color = BackgroundColor(Color::srgba(0.94, 0.98, 0.94, flash_alpha));
-            *visibility = Visibility::Visible;
+            color.0 = Color::srgba(0.94, 0.98, 0.94, flash_alpha);
+            if *visibility != Visibility::Visible {
+                *visibility = Visibility::Visible;
+            }
         } else if fatigue_vignette > 0.005 && *phase == GamePhase::Playing {
-            *color = BackgroundColor(Color::srgba(0.02, 0.01, 0.03, fatigue_vignette));
-            *visibility = Visibility::Visible;
-        } else {
+            color.0 = Color::srgba(0.02, 0.01, 0.03, fatigue_vignette);
+            if *visibility != Visibility::Visible {
+                *visibility = Visibility::Visible;
+            }
+        } else if *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;
         }
     }
@@ -3717,6 +4040,14 @@ struct HungerInvHudQueries<'w, 's> {
     >,
 }
 
+#[derive(Default)]
+struct HungerInvHudCache {
+    last_show_hud: Option<bool>,
+    last_prompt_lbl: Option<Option<&'static str>>,
+    last_hunger_text: Option<(u32, u8)>,
+    last_inv_slots: Option<(bool, bool, [Option<crate::InvSlot>; 4])>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_hunger_and_inventory_hud(
     phase: Res<GamePhase>,
@@ -3729,15 +4060,22 @@ fn sync_hunger_and_inventory_hud(
     mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
     mut prev_pressed: Local<[bool; 5]>,
+    mut cache: Local<HungerInvHudCache>,
     mut q: HungerInvHudQueries,
 ) {
     let show_hud = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
-    for mut vis in &mut q.hotbar_q {
-        *vis = if show_hud {
+    if cache.last_show_hud != Some(show_hud) {
+        cache.last_show_hud = Some(show_hud);
+        let desired_vis = if show_hud {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        for mut vis in &mut q.hotbar_q {
+            if *vis != desired_vis {
+                *vis = desired_vis;
+            }
+        }
     }
 
     let prompt_lbl = if show_hud {
@@ -3745,22 +4083,30 @@ fn sync_hunger_and_inventory_hud(
     } else {
         None
     };
-    for (mut vis, mut node) in &mut q.prompt_root_q {
-        if prompt_lbl.is_some() {
-            *vis = Visibility::Inherited;
-            node.display = Display::Flex;
+    if cache.last_prompt_lbl != Some(prompt_lbl) {
+        cache.last_prompt_lbl = Some(prompt_lbl);
+        let (desired_vis, desired_display) = if prompt_lbl.is_some() {
+            (Visibility::Inherited, Display::Flex)
         } else {
-            *vis = Visibility::Hidden;
-            node.display = Display::None;
+            (Visibility::Hidden, Display::None)
+        };
+        for (mut vis, mut node) in &mut q.prompt_root_q {
+            if *vis != desired_vis {
+                *vis = desired_vis;
+            }
+            if node.display != desired_display {
+                node.display = desired_display;
+            }
         }
-    }
-    if let Some(lbl) = prompt_lbl {
-        if let Ok(mut txt) = q.prompt_txt_q.single_mut() {
-            txt.0 = if cfg!(target_os = "android") {
-                format!("Ketuk tombol — {lbl}")
-            } else {
-                format!("Tekan [E] untuk {lbl}")
-            };
+        if let Some(lbl) = prompt_lbl {
+            if let Ok(mut txt) = q.prompt_txt_q.single_mut() {
+                txt.0.clear();
+                if cfg!(target_os = "android") {
+                    let _ = write!(txt.0, "Ketuk tombol — {lbl}");
+                } else {
+                    let _ = write!(txt.0, "Tekan [E] untuk {lbl}");
+                }
+            }
         }
     }
 
@@ -3782,7 +4128,7 @@ fn sync_hunger_and_inventory_hud(
             }
         }
         prev_pressed[slot] = is_pressed;
-        bg.0 = if is_pressed {
+        let desired_col = if is_pressed {
             Color::srgba(0.18, 0.34, 0.24, 0.90)
         } else if slot == 0 && flashlight_on {
             Color::srgba(0.24, 0.28, 0.12, 0.86)
@@ -3791,64 +4137,91 @@ fn sync_hunger_and_inventory_hud(
         } else {
             Color::srgba(0.05, 0.07, 0.07, 0.72)
         };
+        if bg.0 != desired_col {
+            bg.0 = desired_col;
+        }
     }
 
     let hunger_pct = mission.hunger.clamp(0.0, 100.0);
+    let hunger_u32 = hunger_pct.round() as u32;
+    let hunger_state = if mission.poison_timer > 0.0 {
+        2u8
+    } else if hunger_pct <= 15.0 {
+        1u8
+    } else {
+        0u8
+    };
     if let Ok(mut txt) = q.hunger_txt_q.single_mut() {
-        txt.0 = if mission.poison_timer > 0.0 {
-            format!("Lapar: {}% (RACUN!)", hunger_pct.round() as u32)
-        } else if hunger_pct <= 15.0 {
-            format!("Lapar: {}% (LAPAR!)", hunger_pct.round() as u32)
-        } else {
-            format!("Lapar: {}%", hunger_pct.round() as u32)
-        };
+        let hunger_key = (hunger_u32, hunger_state);
+        if cache.last_hunger_text != Some(hunger_key) {
+            cache.last_hunger_text = Some(hunger_key);
+            txt.0.clear();
+            match hunger_state {
+                2 => {
+                    let _ = write!(txt.0, "Lapar: {hunger_u32}% (RACUN!)");
+                }
+                1 => {
+                    let _ = write!(txt.0, "Lapar: {hunger_u32}% (LAPAR!)");
+                }
+                _ => {
+                    let _ = write!(txt.0, "Lapar: {hunger_u32}%");
+                }
+            }
+        }
     }
     if let Ok((mut bar, mut col)) = q.hunger_bar_q.single_mut() {
-        bar.width = Val::Percent(hunger_pct);
-        col.0 = if mission.poison_timer > 0.0 {
+        let desired_w = Val::Percent(hunger_pct);
+        if bar.width != desired_w {
+            bar.width = desired_w;
+        }
+        let desired_col = if mission.poison_timer > 0.0 {
             Color::srgb(0.64, 0.24, 0.72)
         } else if hunger_pct <= 20.0 {
             Color::srgb(0.86, 0.28, 0.18)
         } else {
             Color::srgb(0.86, 0.60, 0.22)
         };
-    }
-
-    if let Some(ref icons) = icons {
-        for (icon_slot, mut img_node, mut vis) in &mut q.inv_icon_q {
-            if icon_slot.0 == 0 {
-                img_node.image = icons.flashlight.clone();
-                *vis = Visibility::Inherited;
-            } else if let Some(item) = inv.slots.get(icon_slot.0 - 1).and_then(|s| *s) {
-                img_node.image = match item.kind {
-                    InvItemKind::Ration => icons.ration.clone(),
-                    InvItemKind::SafeForage => icons.safe_forage.clone(),
-                    InvItemKind::ToxicForage => icons.toxic_forage.clone(),
-                    InvItemKind::Medkit => icons.medkit.clone(),
-                    InvItemKind::FuelJerrycan => icons.fuel.clone(),
-                };
-                *vis = Visibility::Inherited;
-            } else {
-                *vis = Visibility::Hidden;
-            }
+        if col.0 != desired_col {
+            col.0 = desired_col;
         }
     }
 
-    for (slot_lbl, mut txt) in &mut q.inv_txt_q {
-        if slot_lbl.0 == 0 {
-            txt.0 = if flashlight_on {
-                "ON".to_string()
-            } else {
-                "OFF".to_string()
-            };
-        } else if let Some(item) = inv.slots.get(slot_lbl.0 - 1).and_then(|s| *s) {
-            txt.0 = if item.count > 1 {
-                format!("x{}", item.count)
-            } else {
-                String::new()
-            };
-        } else {
+    let inv_key = (icons.is_some(), flashlight_on, inv.slots);
+    if cache.last_inv_slots != Some(inv_key) {
+        cache.last_inv_slots = Some(inv_key);
+        if let Some(ref icons) = icons {
+            for (icon_slot, mut img_node, mut vis) in &mut q.inv_icon_q {
+                if icon_slot.0 == 0 {
+                    img_node.image = icons.flashlight.clone();
+                    if *vis != Visibility::Inherited {
+                        *vis = Visibility::Inherited;
+                    }
+                } else if let Some(item) = inv.slots.get(icon_slot.0 - 1).and_then(|s| *s) {
+                    img_node.image = match item.kind {
+                        InvItemKind::Ration => icons.ration.clone(),
+                        InvItemKind::SafeForage => icons.safe_forage.clone(),
+                        InvItemKind::ToxicForage => icons.toxic_forage.clone(),
+                        InvItemKind::Medkit => icons.medkit.clone(),
+                        InvItemKind::FuelJerrycan => icons.fuel.clone(),
+                    };
+                    if *vis != Visibility::Inherited {
+                        *vis = Visibility::Inherited;
+                    }
+                } else if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
+            }
+        }
+
+        for (slot_lbl, mut txt) in &mut q.inv_txt_q {
             txt.0.clear();
+            if slot_lbl.0 == 0 {
+                txt.0.push_str(if flashlight_on { "ON" } else { "OFF" });
+            } else if let Some(item) = inv.slots.get(slot_lbl.0 - 1).and_then(|s| *s) {
+                if item.count > 1 {
+                    let _ = write!(txt.0, "x{}", item.count);
+                }
+            }
         }
     }
 }
@@ -4051,6 +4424,42 @@ mod tests {
             );
 
         app.update();
+    }
+
+    #[test]
+    fn hud_text_cache_rewrites_only_when_value_changes() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GamePhase::Playing)
+            .insert_resource(GamePaused::default())
+            .insert_resource(PhoneState::default())
+            .insert_resource(IntroJourney::default())
+            .insert_resource(MissionState::default())
+            .add_systems(Update, sync_hud_overlay);
+        let hp = app
+            .world_mut()
+            .spawn((Text::new(""), HudHealthText))
+            .id();
+
+        app.update();
+        assert_eq!(app.world().get::<Text>(hp).map(|t| t.0.as_str()), Some("Nyawa: 100/100"));
+        let tick_after_first = app
+            .world_mut()
+            .entity(hp)
+            .get_ref::<Text>()
+            .map(|t| t.last_changed());
+
+        app.update();
+        let tick_after_second = app
+            .world_mut()
+            .entity(hp)
+            .get_ref::<Text>()
+            .map(|t| t.last_changed());
+        assert_eq!(tick_after_first, tick_after_second, "unchanged HP must not dirty Text");
+
+        app.world_mut().resource_mut::<MissionState>().health = 63.4;
+        app.update();
+        assert_eq!(app.world().get::<Text>(hp).map(|t| t.0.as_str()), Some("Nyawa: 63/100"));
     }
 
     #[test]
