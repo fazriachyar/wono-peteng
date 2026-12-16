@@ -880,11 +880,15 @@ fn spawn_bima_player(
                 });
 
             // 2. KAMERA MATA BIMA + LENGAN KANAN (SENTER) & LENGAN KIRI (HP)
+            let is_low = matches!(settings.quality, crate::GraphicsQuality::Low);
             let mut cam_entity = player
                 .spawn((
                     Camera3d::default(),
-                    Hdr,
-                    Tonemapping::TonyMcMapface,
+                    if is_low {
+                        Tonemapping::Reinhard
+                    } else {
+                        Tonemapping::TonyMcMapface
+                    },
                     ColorGrading {
                         global: ColorGradingGlobal {
                             exposure: 0.0,
@@ -894,14 +898,14 @@ fn spawn_bima_player(
                             ..default()
                         },
                         shadows: ColorGradingSection {
-                            saturation: 0.94,
-                            contrast: 1.08,
-                            gamma: 0.97,
+                            saturation: 0.96,
+                            contrast: 1.00,
+                            gamma: 1.04,
                             ..default()
                         },
                         midtones: ColorGradingSection {
                             saturation: 0.98,
-                            contrast: 1.04,
+                            contrast: 1.02,
                             ..default()
                         },
                         highlights: ColorGradingSection {
@@ -925,13 +929,6 @@ fn spawn_bima_player(
                     Exposure {
                         ev100: settings.brightness.ev100(),
                     },
-                    EnvironmentMapLight::hemispherical_gradient(
-                        &mut images,
-                        Color::srgb(0.24, 0.34, 0.50),
-                        Color::srgb(0.14, 0.18, 0.22),
-                        Color::srgb(0.05, 0.06, 0.04),
-                    )
-                    .with_intensity(140.0),
                     SpatialListener::new(0.18),
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
@@ -946,12 +943,22 @@ fn spawn_bima_player(
                         sprint_fov_alpha: 0.0,
                     },
                 ));
-            if !matches!(settings.quality, crate::GraphicsQuality::Low) {
-                cam_entity.insert(Bloom {
-                    intensity: 0.14,
-                    low_frequency_boost: 0.55,
-                    ..Bloom::NATURAL
-                });
+            if !is_low {
+                cam_entity.insert((
+                    Hdr,
+                    EnvironmentMapLight::hemispherical_gradient(
+                        &mut images,
+                        Color::srgb(0.42, 0.54, 0.72),
+                        Color::srgb(0.24, 0.28, 0.32),
+                        Color::srgb(0.12, 0.14, 0.10),
+                    )
+                    .with_intensity(240.0),
+                    Bloom {
+                        intensity: 0.14,
+                        low_frequency_boost: 0.55,
+                        ..Bloom::NATURAL
+                    },
+                ));
             }
             cam_entity.with_children(|cam| {
                     // --- TANGAN KANAN BIMA MEMEGANG SENTER 3D ---

@@ -1300,10 +1300,14 @@ fn spawn_main_menu_ui_and_camera(
     images: &mut Assets<Image>,
     settings: &GraphicsSettings,
 ) {
+    let is_low = settings.quality == GraphicsQuality::Low;
     let mut cam = commands.spawn((
         Camera3d::default(),
-        Hdr,
-        Tonemapping::TonyMcMapface,
+        if is_low {
+            Tonemapping::Reinhard
+        } else {
+            Tonemapping::TonyMcMapface
+        },
         ColorGrading {
             global: ColorGradingGlobal {
                 exposure: 0.0,
@@ -1313,14 +1317,14 @@ fn spawn_main_menu_ui_and_camera(
                 ..default()
             },
             shadows: ColorGradingSection {
-                saturation: 0.94,
-                contrast: 1.08,
-                gamma: 0.97,
+                saturation: 0.96,
+                contrast: 1.00,
+                gamma: 1.04,
                 ..default()
             },
             midtones: ColorGradingSection {
                 saturation: 0.98,
-                contrast: 1.04,
+                contrast: 1.02,
                 ..default()
             },
             highlights: ColorGradingSection {
@@ -1340,13 +1344,6 @@ fn spawn_main_menu_ui_and_camera(
         Exposure {
             ev100: settings.brightness.ev100(),
         },
-        EnvironmentMapLight::hemispherical_gradient(
-            images,
-            Color::srgb(0.28, 0.36, 0.50),
-            Color::srgb(0.18, 0.22, 0.26),
-            Color::srgb(0.06, 0.07, 0.05),
-        )
-        .with_intensity(150.0),
         DistanceFog {
             color: Color::srgb(0.26, 0.34, 0.44),
             directional_light_color: Color::srgba(0.65, 0.72, 0.88, 0.45),
@@ -1357,12 +1354,22 @@ fn spawn_main_menu_ui_and_camera(
         Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
         MainMenuCamera,
     ));
-    if settings.quality != GraphicsQuality::Low {
-        cam.insert(Bloom {
-            intensity: 0.14,
-            low_frequency_boost: 0.55,
-            ..Bloom::NATURAL
-        });
+    if !is_low {
+        cam.insert((
+            Hdr,
+            EnvironmentMapLight::hemispherical_gradient(
+                images,
+                Color::srgb(0.42, 0.54, 0.72),
+                Color::srgb(0.24, 0.28, 0.32),
+                Color::srgb(0.12, 0.14, 0.10),
+            )
+            .with_intensity(240.0),
+            Bloom {
+                intensity: 0.14,
+                low_frequency_boost: 0.55,
+                ..Bloom::NATURAL
+            },
+        ));
     }
 
     let save_exists = has_save_file();
@@ -2921,16 +2928,71 @@ fn sync_android_immersive_fullscreen(mut focus_events: MessageReader<WindowFocus
 }
 
 fn apply_graphics_settings(
+    mut commands: Commands,
     settings: Res<GraphicsSettings>,
-    mut camera_q: Query<&mut Exposure, Or<(With<player::PlayerCamera>, With<MainMenuCamera>)>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut camera_q: Query<
+        (
+            Entity,
+            &mut Exposure,
+            Option<&mut Tonemapping>,
+            Option<&Hdr>,
+            Option<&EnvironmentMapLight>,
+            Option<&Bloom>,
+        ),
+        Or<(With<player::PlayerCamera>, With<MainMenuCamera>)>,
+    >,
     mut window_q: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     if !settings.is_changed() {
         return;
     }
 
-    for mut exposure in &mut camera_q {
+    let is_low = settings.quality == GraphicsQuality::Low;
+    for (cam_entity, mut exposure, tonemapping, has_hdr, has_env, has_bloom) in &mut camera_q {
         exposure.ev100 = settings.brightness.ev100();
+        if let Some(mut tm) = tonemapping {
+            *tm = if is_low {
+                Tonemapping::Reinhard
+            } else {
+                Tonemapping::TonyMcMapface
+            };
+        }
+        if is_low {
+            if has_hdr.is_some() {
+                commands.entity(cam_entity).remove::<Hdr>();
+            }
+            if has_env.is_some() {
+                commands.entity(cam_entity).remove::<EnvironmentMapLight>();
+            }
+            if has_bloom.is_some() {
+                commands.entity(cam_entity).remove::<Bloom>();
+            }
+        } else {
+            if has_hdr.is_none() {
+                commands.entity(cam_entity).insert(Hdr);
+            }
+            if has_env.is_none() {
+                if let Some(ref mut imgs) = images {
+                    commands.entity(cam_entity).insert(
+                        EnvironmentMapLight::hemispherical_gradient(
+                            imgs.as_mut(),
+                            Color::srgb(0.42, 0.54, 0.72),
+                            Color::srgb(0.24, 0.28, 0.32),
+                            Color::srgb(0.12, 0.14, 0.10),
+                        )
+                        .with_intensity(240.0),
+                    );
+                }
+            }
+            if has_bloom.is_none() {
+                commands.entity(cam_entity).insert(Bloom {
+                    intensity: 0.14,
+                    low_frequency_boost: 0.55,
+                    ..Bloom::NATURAL
+                });
+            }
+        }
     }
     for mut window in &mut window_q {
         window.present_mode = settings.display_mode.present_mode();
@@ -3072,7 +3134,7 @@ fn animate_horror_atmosphere(
         }
         if let Some(ref mut amb) = ambient {
             amb.color = Color::srgb(0.58, 0.66, 0.78);
-            amb.brightness = 140.0;
+            amb.brightness = 280.0;
         }
     } else {
         let sky_r = 0.010 + day * 0.410 + twilight * 0.18;
@@ -3083,17 +3145,22 @@ fn animate_horror_atmosphere(
         }
         if let Some(ref mut amb) = ambient {
             amb.color = Color::srgb(
-                0.28 + day * 0.60 + twilight * 0.10,
-                0.34 + day * 0.56 + twilight * 0.02,
-                0.48 + day * 0.46 - twilight * 0.06,
+                0.30 + day * 0.60 + twilight * 0.08,
+                0.36 + day * 0.56 + twilight * 0.02,
+                0.50 + day * 0.46 - twilight * 0.04,
             );
             let night_amb = (settings.brightness.ambient_brightness() * 0.75).clamp(10.0, 24.0);
-            amb.brightness = night_amb + day * (260.0 - night_amb);
+            let day_amb = if settings.quality == GraphicsQuality::Low {
+                1_250.0
+            } else {
+                980.0
+            };
+            amb.brightness = night_amb + day * (day_amb - night_amb);
         }
     }
 
     for mut env in &mut env_map_q {
-        env.intensity = 22.0 + day * 123.0;
+        env.intensity = 45.0 + day * 420.0;
     }
 
     if let Ok(mut fog) = fog_q.single_mut() {
@@ -3143,7 +3210,7 @@ fn animate_horror_atmosphere(
         } else if is_sun_up {
             // Smooth sun illuminance & golden-hour warmth near horizon
             let warmth = (1.0 - (sun_arc / 0.45).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            light.illuminance = 1_800.0 + sun_arc * 22_500.0;
+            light.illuminance = 1_800.0 + sun_arc * 15_200.0;
             light.color = Color::srgb(
                 1.0,
                 0.96 - warmth * 0.30,
