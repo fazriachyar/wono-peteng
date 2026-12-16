@@ -34,6 +34,7 @@ bevy_flora = { git = "https://github.com/bevy-coven/bevy_flora" }
 rand = "0.8"
 
 [target.'cfg(target_os = "android")'.dependencies]
+bevy_render = { version = "0.20", features = ["gles"] }
 jni = "0.21"
 ndk-context = "0.1"
 
