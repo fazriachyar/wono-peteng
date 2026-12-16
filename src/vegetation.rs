@@ -24,7 +24,7 @@ use crate::world_ch1::{Tree, WallCollider};
 use crate::{ActiveWorld, GamePhase, GameplayVegetationState};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
-pub const FOREST_RADIUS_METERS: f32 = 96.0;
+pub const FOREST_RADIUS_METERS: f32 = 103.0;
 #[cfg(target_os = "android")]
 pub const GRASS_SHOW_RADIUS: f32 = 18.0;
 #[cfg(not(target_os = "android"))]
@@ -44,6 +44,16 @@ impl MaterialExtension for GrassWindExtension {
 }
 
 pub type GrassWindMaterial = ExtendedMaterial<StandardMaterial, GrassWindExtension>;
+
+#[derive(Component)]
+pub struct SkyCloud {
+    pub speed: Vec2,
+    pub base_y: f32,
+    pub phase: f32,
+}
+
+#[derive(Resource)]
+pub struct SharedCloudMaterial(pub Handle<StandardMaterial>);
 
 #[derive(Resource)]
 pub struct SharedGrassMaterial(pub Handle<GrassWindMaterial>);
@@ -207,6 +217,7 @@ impl Plugin for VegetationAtmospherePlugin {
                 prepare_vegetation_assets,
                 update_vegetation_chunk_lod,
                 sync_flora_wind,
+                animate_clouds,
             ),
         )
         .add_systems(
@@ -241,10 +252,21 @@ pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
     let d_house_z = (z - 0.5).abs() - 10.1;
     let d_house = d_house_x.max(d_house_z);
 
-    // 3. Genset pad clearing: X in [8.5, 16.5], Z in [-5.0, 5.0]
-    let d_genset_x = (x - 12.5).abs() - 4.0;
-    let d_genset_z = z.abs() - 5.0;
+    // 3. Genset pad clearing behind house: (0.0, -8.4), radius ~3.8m
+    let d_genset_x = x.abs() - 3.8;
+    let d_genset_z = (z + 8.4).abs() - 3.6;
     let d_genset = d_genset_x.max(d_genset_z);
+
+    // 3b. Rear corridor from behind genset straight to Gerbang Hutan Larangan (Z in [-79.5, -10.5])
+    let rear_dx = x.abs() - 1.65;
+    let rear_dz = if z < -79.5 {
+        -79.5 - z
+    } else if z > -10.5 {
+        z + 10.5
+    } else {
+        -1.0
+    };
+    let d_rear_trail = rear_dx.max(rear_dz);
 
     // 4. Remote patrol huts (clearings of radius 5.5m)
     let huts = [
@@ -273,7 +295,16 @@ pub fn sdf_exclusion_distance(x: f32, z: f32) -> f32 {
         d_posts = d_posts.min(p.distance(post) - 2.2);
     }
 
-    d_trail.min(d_house).min(d_genset).min(d_huts).min(d_posts)
+    // 6. Asphalt highway at front edge (Z in [74.8, 84.2])
+    let d_highway = (z - 79.5).abs() - 4.7;
+
+    d_trail
+        .min(d_house)
+        .min(d_genset)
+        .min(d_rear_trail)
+        .min(d_huts)
+        .min(d_posts)
+        .min(d_highway)
 }
 
 /// Exclusion mask for Chapter 2 (Hutan Larangan): keeps dirt trail, logger camp, cliffs, and cave interior clear.
@@ -1310,19 +1341,23 @@ pub fn spawn_forest_flora_on_enter(
     let shrub_meshes = preload.shrub_meshes.clone();
 
     // 1. Dense tall canopy forest via Bridson's Poisson Disk Sampling + GPU-instanced TreePool (3 variants each)
-    let tree_spacing = if cfg!(target_os = "android") {
-        4.0_f32
+    // Chapter 2 (Hutan Larangan) is noticeably denser & taller than Chapter 1 around the ranger post.
+    let tree_spacing = if is_ch2 {
+        if cfg!(target_os = "android") { 2.75_f32 } else { 2.35_f32 }
+    } else if cfg!(target_os = "android") {
+        3.6_f32
     } else {
-        3.4_f32
+        3.0_f32
     };
+    let max_tree_samples = if is_ch2 { 6_800 } else { 5_500 };
     let tree_candidates =
-        bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, 3_200);
+        bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, max_tree_samples);
     let mut tree_rng = FastRng::from_seed(2026_0912);
     let max_tilt_rad = 3.5_f32.to_radians();
 
     let mut placed_trees: Vec<Vec2> = Vec::with_capacity(tree_candidates.len());
     for (idx, pos) in tree_candidates.into_iter().enumerate() {
-        if pos.length() > FOREST_RADIUS_METERS {
+        if pos.x.abs() > FOREST_RADIUS_METERS || pos.y.abs() > FOREST_RADIUS_METERS {
             continue;
         }
         let excl = if is_ch2 {
@@ -1331,6 +1366,10 @@ pub fn spawn_forest_flora_on_enter(
             sdf_exclusion_distance(pos.x, pos.y)
         };
         if excl < 0.6 {
+            continue;
+        }
+        // Across the asphalt highway (Z in [84.5, 93.0]): keep vegetation lighter/sparser
+        if !is_ch2 && pos.y > 84.5 && pos.y < 93.0 && !tree_rng.gen_bool(0.35) {
             continue;
         }
         placed_trees.push(pos);
@@ -1349,7 +1388,14 @@ pub fn spawn_forest_flora_on_enter(
         let yaw = tree_rng.range_f32(0.0, TAU);
         let tilt_x = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
         let tilt_z = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
-        let target_height = tree_rng.range_f32(5.5, 13.5);
+        let is_perimeter = pos.x.abs() >= 93.0 || pos.y.abs() >= 93.0;
+        let target_height = if is_perimeter {
+            tree_rng.range_f32(12.0, 16.5)
+        } else if is_ch2 {
+            tree_rng.range_f32(7.5, 15.5)
+        } else {
+            tree_rng.range_f32(5.5, 13.5)
+        };
         let scale_y = (target_height / 8.8_f32).clamp(0.62, 1.52);
         let scale_xz = scale_y * tree_rng.range_f32(0.85, 1.18);
 
@@ -1369,7 +1415,7 @@ pub fn spawn_forest_flora_on_enter(
             },
             ForestFloraEntity,
         ));
-        let tree_max_dist = if cfg!(target_os = "android") { 50.0_f32 } else { 65.0_f32 };
+        let tree_max_dist = if cfg!(target_os = "android") { 62.0_f32 } else { 82.0_f32 };
         tree_cmd.insert(FloraCullable {
             center: pos,
             max_dist_sq: tree_max_dist * tree_max_dist,
@@ -1380,14 +1426,17 @@ pub fn spawn_forest_flora_on_enter(
         }
     }
 
-    // 2. Dense understory shrubs & forest ferns around trees and clearings (instanced, no shadow cost)
-    let understory_limit = if cfg!(target_os = "android") {
-        320_usize
+    // 2. Dense understory shrubs & forest ferns distributed evenly across the entire forest
+    let understory_limit = if is_ch2 {
+        if cfg!(target_os = "android") { 980_usize } else { 1_750_usize }
+    } else if cfg!(target_os = "android") {
+        720_usize
     } else {
-        620_usize
+        1_300_usize
     };
     let mut understory_count = 0_usize;
-    for (t_idx, tree_pos) in placed_trees.iter().enumerate() {
+    let tree_stride = (placed_trees.len() / understory_limit.max(1)).max(1);
+    for (t_idx, tree_pos) in placed_trees.iter().enumerate().step_by(tree_stride) {
         if understory_count >= understory_limit {
             break;
         }
@@ -1396,11 +1445,11 @@ pub fn spawn_forest_flora_on_enter(
             if understory_count >= understory_limit {
                 break;
             }
-            if !tree_rng.gen_bool(0.78) {
+            if !tree_rng.gen_bool(0.85) {
                 continue;
             }
             let angle = tree_rng.range_f32(0.0, TAU);
-            let dist = tree_rng.range_f32(0.95, 2.75);
+            let dist = tree_rng.range_f32(0.95, 3.10);
             let bx = tree_pos.x + angle.cos() * dist;
             let bz = tree_pos.y + angle.sin() * dist;
             let b_excl = if is_ch2 {
@@ -1411,8 +1460,7 @@ pub fn spawn_forest_flora_on_enter(
             if b_excl < 0.05 {
                 continue;
             }
-            let b_pos = Vec2::new(bx, bz);
-            if b_pos.length() > FOREST_RADIUS_METERS {
+            if bx.abs() > FOREST_RADIUS_METERS || bz.abs() > FOREST_RADIUS_METERS {
                 continue;
             }
             let is_fern = (t_idx + b_idx) % 2 == 0;
@@ -1453,8 +1501,45 @@ pub fn spawn_forest_flora_on_enter(
         }
     }
 
-    // 3. Lush static ferns & shrubs flanking the dirt patrol trail (Chapter 1 trail)
+    // 3. Lush static ferns & shrubs flanking front & rear dirt trails (Chapter 1)
     if !is_ch2 {
+    for step in 0..32 {
+        let z = -76.0 + step as f32 * 2.05 + tree_rng.range_f32(-0.4, 0.4);
+        for side in [-1.0_f32, 1.0_f32] {
+            if tree_rng.gen_bool(0.28) {
+                continue;
+            }
+            let x = side * tree_rng.range_f32(2.0, 4.1);
+            if sdf_exclusion_distance(x, z) < 0.05 {
+                continue;
+            }
+            let is_fern = (step + if side > 0.0 { 1 } else { 0 }) % 2 == 0;
+            let v_idx = (step * 5 + if side > 0.0 { 1 } else { 0 }) % 3;
+            let (mesh, mat) = if is_fern {
+                (fern_meshes[v_idx].clone(), fern_mat.clone())
+            } else {
+                (shrub_meshes[v_idx].clone(), shrub_mat.clone())
+            };
+            let y = terrain_height_at(x, z) - 0.05;
+            let s_xz = tree_rng.range_f32(0.85, 1.35);
+            let s_y = tree_rng.range_f32(0.75, 1.20);
+            commands.spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+                NotShadowCaster,
+                Transform::from_xyz(x, y, z)
+                    .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
+                    .with_scale(Vec3::new(s_xz, s_y, s_xz)),
+                Visibility::Inherited,
+                FloraCullable {
+                    center: Vec2::new(x, z),
+                    max_dist_sq: 36.0 * 36.0,
+                    is_tall_tree: false,
+                },
+                ForestFloraEntity,
+            ));
+        }
+    }
     for step in 0..36 {
         let z = 11.0 + step as f32 * 2.0 + tree_rng.range_f32(-0.5, 0.5);
         for side in [-1.0_f32, 1.0_f32] {
@@ -1493,6 +1578,95 @@ pub fn spawn_forest_flora_on_enter(
             ));
         }
     }
+    }
+
+    // 3b. Dense tall perimeter trees sealing the outer map edges (leaving asphalt road ends clear)
+    if !is_ch2 {
+        let perim_step = 2.8_f32;
+        let mut p_idx = 0_u32;
+        for side in [-1.0_f32, 1.0_f32] {
+            let mut coord = -101.0_f32;
+            while coord <= 101.0_f32 {
+                for (px, pz) in [(side * 99.5, coord), (coord, side * 99.5)] {
+                    p_idx = p_idx.wrapping_add(1);
+                    if (pz - 79.5).abs() < 5.5 {
+                        continue;
+                    }
+                    let y = terrain_height_at(px, pz) - 0.15;
+                    let (pool, look_idx) = match p_idx % 3 {
+                        0 => (pine_pool.clone(), (p_idx % 3) as u32),
+                        1 => (spruce_pool.clone(), 0),
+                        _ => (oak_pool.clone(), (p_idx % 3) as u32),
+                    };
+                    let th = tree_rng.range_f32(13.0, 17.5);
+                    let sy = (th / 8.8_f32).clamp(1.2, 1.95);
+                    let sxz = sy * tree_rng.range_f32(0.90, 1.15);
+                    commands.spawn((
+                        PooledTree { pool, variant: p_idx },
+                        PooledLook(look_idx),
+                        Transform::from_xyz(px, y, pz)
+                            .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
+                            .with_scale(Vec3::new(sxz, sy, sxz)),
+                        Visibility::Inherited,
+                        NotShadowCaster,
+                        FloraCullable {
+                            center: Vec2::new(px, pz),
+                            max_dist_sq: 88.0 * 88.0,
+                            is_tall_tree: true,
+                        },
+                        ForestFloraEntity,
+                    ));
+                }
+                coord += perim_step;
+            }
+        }
+    }
+
+    // 3c. Procedural 3D drifting clouds (World 1 & World 2)
+    let cloud_mat = std_mats.add(StandardMaterial {
+        base_color: if is_ch2 {
+            Color::srgb(0.45, 0.50, 0.56)
+        } else {
+            Color::srgb(0.88, 0.91, 0.96)
+        },
+        perceptual_roughness: 0.95,
+        reflectance: 0.04,
+        ..default()
+    });
+    commands.insert_resource(SharedCloudMaterial(cloud_mat.clone()));
+    let puff_mesh = meshes.add(Sphere::new(1.0).mesh().ico(1).expect("cloud ico mesh"));
+    let cloud_count = if cfg!(target_os = "android") { 14 } else { 22 };
+    for c_i in 0..cloud_count {
+        let cx = tree_rng.range_f32(-90.0, 90.0);
+        let cz = tree_rng.range_f32(-90.0, 90.0);
+        let cy = tree_rng.range_f32(36.0, 50.0);
+        let c_scale = tree_rng.range_f32(1.0, 1.85);
+        commands
+            .spawn((
+                Transform::from_xyz(cx, cy, cz),
+                Visibility::Inherited,
+                SkyCloud {
+                    speed: Vec2::new(tree_rng.range_f32(0.45, 1.05), tree_rng.range_f32(-0.25, 0.25)),
+                    base_y: cy,
+                    phase: c_i as f32 * 0.85,
+                },
+                ForestFloraEntity,
+            ))
+            .with_children(|cloud| {
+                for puff_idx in 0..4 {
+                    let ox = (puff_idx as f32 - 1.5) * 3.1 * c_scale;
+                    let oy = if puff_idx == 1 || puff_idx == 2 { 0.8 * c_scale } else { 0.0 };
+                    let oz = ((puff_idx % 2) as f32 - 0.5) * 2.2 * c_scale;
+                    let r_xz = (3.4 + (puff_idx % 2) as f32 * 1.1) * c_scale;
+                    let r_y = (1.35 + if puff_idx == 1 { 0.55 } else { 0.0 }) * c_scale;
+                    cloud.spawn((
+                        Mesh3d(puff_mesh.clone()),
+                        MeshMaterial3d(cloud_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(ox, oy, oz).with_scale(Vec3::new(r_xz, r_y, r_xz * 0.82)),
+                    ));
+                }
+            });
     }
 }
 
@@ -1590,4 +1764,44 @@ fn sync_flora_wind(
     let gust = 0.35 + 0.25 * (t * 0.37).sin() + 0.15 * (t * 0.91).cos();
     flora_wind.strength = gust.clamp(0.15, 0.85);
     flora_wind.direction = Vec2::new((t * 0.08).cos(), (t * 0.08).sin()).normalize_or_zero();
+}
+
+fn animate_clouds(
+    time: Res<Time>,
+    cycle: Option<Res<crate::DayNightCycle>>,
+    active_world: Option<Res<ActiveWorld>>,
+    cloud_mat: Option<Res<SharedCloudMaterial>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut clouds_q: Query<(&mut Transform, &SkyCloud)>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    for (mut tf, cloud) in &mut clouds_q {
+        tf.translation.x += cloud.speed.x * dt;
+        tf.translation.z += cloud.speed.y * dt;
+        tf.translation.y = cloud.base_y + (t * 0.25 + cloud.phase).sin() * 0.35;
+        if tf.translation.x > 102.0 {
+            tf.translation.x = -102.0;
+        }
+        if tf.translation.z > 102.0 {
+            tf.translation.z = -102.0;
+        } else if tf.translation.z < -102.0 {
+            tf.translation.z = 102.0;
+        }
+    }
+    if let (Some(cm), Some(mut mats)) = (cloud_mat, materials) {
+        if let Some(mut mat) = mats.get_mut(&cm.0) {
+            let is_ch2 = active_world
+                .as_deref()
+                .copied()
+                .unwrap_or(ActiveWorld::Chapter1)
+                == ActiveWorld::Chapter2;
+            let day = 1.0 - cycle.as_ref().map_or(0.0, |c| c.night_factor());
+            mat.base_color = if is_ch2 {
+                Color::srgb(0.28 + day * 0.22, 0.32 + day * 0.24, 0.38 + day * 0.24)
+            } else {
+                Color::srgb(0.14 + day * 0.78, 0.17 + day * 0.76, 0.24 + day * 0.72)
+            };
+        }
+    }
 }

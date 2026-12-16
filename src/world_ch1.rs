@@ -19,7 +19,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub const FRONT_PATH_START_Z: f32 = 8.0;
 pub const FRONT_PATH_END_Z: f32 = 75.0;
-pub const INTRO_START_Z: f32 = 74.0;
+pub const INTRO_START_Z: f32 = 82.0;
 pub const INTRO_END_Z: f32 = 10.4;
 pub const POWER_CABLE_COUNT: usize = 3;
 pub const HOUSE_INTERIOR_DOOR_WIDTH: f32 = 1.36;
@@ -812,8 +812,8 @@ fn spawn_world_ch1(
         crate::WorldCh1Entity,
     ));
 
-    // Gerbang Batas Hutan Larangan (Opsi Transisi B menuju Chapter 2)
-    let gate_z = 56.0_f32;
+    // Gerbang Batas Hutan Larangan di ujung belakang pos (lurusan belakang rumah & genset)
+    let gate_z = -78.0_f32;
     let gate_y = terrain_height_at(0.0, gate_z);
     for side in [-1.85_f32, 1.85_f32] {
         spawn_solid_prop(
@@ -834,7 +834,7 @@ fn spawn_world_ch1(
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(1.4, 0.45, 0.12))),
         MeshMaterial3d(mats.paper_logbook.clone()),
-        Transform::from_xyz(0.0, gate_y + 1.55, gate_z - 0.10),
+        Transform::from_xyz(0.0, gate_y + 1.55, gate_z + 0.10),
         ForbiddenGateInteractable,
         crate::WorldCh1Entity,
     ));
@@ -846,10 +846,11 @@ fn spawn_world_ch1(
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(0.0, gate_y + 2.35, gate_z - 0.25),
+        Transform::from_xyz(0.0, gate_y + 2.35, gate_z + 0.25),
         crate::WorldCh1Entity,
     ));
     spawn_front_path_details(&mut commands, &mut meshes, &mats);
+    spawn_asphalt_highway(&mut commands, &mut meshes, &mut materials);
 
 
 
@@ -4047,5 +4048,59 @@ mod tests {
         assert!(offset.y.abs() <= 0.14);
         assert!(offset.z.abs() <= 0.2);
         assert!(offset.length_squared() > 0.0);
+    }
+}
+
+fn spawn_asphalt_highway(
+    commands: &mut Commands,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    materials: &mut ResMut<Assets<StandardMaterial>>,
+) {
+    let asphalt_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.11, 0.115, 0.125),
+        perceptual_roughness: 0.90,
+        metallic: 0.02,
+        ..default()
+    });
+    let shoulder_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.28, 0.27, 0.24),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    let stripe_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.84, 0.72),
+        perceptual_roughness: 0.75,
+        ..default()
+    });
+
+    let road_z = 79.5_f32;
+    let seg_len = 8.0_f32;
+    let seg_mesh = meshes.add(Cuboid::new(seg_len + 0.06, 0.14, 7.6));
+    let shoulder_mesh = meshes.add(Cuboid::new(seg_len + 0.06, 0.10, 0.65));
+    let stripe_mesh = meshes.add(Cuboid::new(2.8, 0.02, 0.16));
+
+    for i in -13_i32..=12_i32 {
+        let x = i as f32 * seg_len + seg_len * 0.5;
+        let y = terrain_height_at(x, road_z) + 0.03;
+        commands.spawn((
+            Mesh3d(seg_mesh.clone()),
+            MeshMaterial3d(asphalt_mat.clone()),
+            Transform::from_xyz(x, y, road_z),
+            crate::WorldCh1Entity,
+        ));
+        for sz in [road_z - 4.05, road_z + 4.05] {
+            commands.spawn((
+                Mesh3d(shoulder_mesh.clone()),
+                MeshMaterial3d(shoulder_mat.clone()),
+                Transform::from_xyz(x, terrain_height_at(x, sz) + 0.01, sz),
+                crate::WorldCh1Entity,
+            ));
+        }
+        commands.spawn((
+            Mesh3d(stripe_mesh.clone()),
+            MeshMaterial3d(stripe_mat.clone()),
+            Transform::from_xyz(x, y + 0.075, road_z),
+            crate::WorldCh1Entity,
+        ));
     }
 }

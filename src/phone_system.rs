@@ -241,12 +241,12 @@ impl Default for PhoneState {
 }
 
 const INTRO_DIALOGUE_LINES: [&str; 6] = [
-    "Selamat datang di Pos Pengawasan Sektor 4, Bima. Saya Pak Hendra, koordinator wilayah Polhut.",
-    "Mulai malam ini kamu menggantikan Pak Darmo. Dia menghilang tanpa kabar; sampai sekarang belum ada yang tahu ke mana dia pergi.",
-    "Nyalakan genset utama dan saklar lampu rumah dinas. Setelah itu, periksa panggilan radio HT dari Pos Pusat.",
-    "Patroli patok batas hutan lindung dan dokumentasikan bukti pembalakan liar di Patok 3 memakai kamera HP.",
-    "Jalur listrik ke tiga gubuk pantau putus. Sambungkan kabel cadangan dari genset ke masing-masing gubuk.",
-    "Jaga diri baik-baik, Bim. Kalau ada suara memanggil dari balik hutan, jangan pernah disahuti.",
+    "Selamat datang di Sektor 4, Bima. Saya Pak Hendra, koordinator lapangan Polhut. Maaf baru sempat mengabari lewat HP.",
+    "Mulai tugas hari ini kamu menggantikan Pak Darma yang hilang tanpa kabar minggu lalu, jadi tetap waspada selama di lapangan.",
+    "Dari pinggir jalan aspal ini, ikuti jalan tanah lurus ke depan menuju posko. Cek 4 patok batas dan foto bukti tebangan liar di Patok 3.",
+    "Jangan lupa kirim laporan sore lewat HP sebelum istirahat. Kalau malam listrik padam, nyalakan genset di belakang pos dan cek Radio HT.",
+    "Jalur kabel ke tiga gubuk pantau juga sering bermasalah. Nanti sambungkan kabel cadangannya dari genset kalau dibutuhkan.",
+    "Jaga kondisi ya, Bim. Kalau dengar suara memanggil dari balik pohon saat malam, abaikan saja—jangan pernah disahuti.",
 ];
 
 #[derive(Component)]

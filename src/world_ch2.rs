@@ -617,7 +617,7 @@ fn update_ch2_contextual_and_interactions(
                             .to_string();
                 }
                 *active_world = ActiveWorld::Chapter1;
-                p_tf.translation = Vec3::new(0.0, terrain_height_at(0.0, 52.0) + 0.06, 52.0);
+                p_tf.translation = Vec3::new(0.0, terrain_height_at(0.0, -74.0) + 0.06, -74.0);
                 pending_start.target = Some(PendingStartTarget::Chapter1Return);
                 pending_start.elapsed = 0.0;
                 *phase = GamePhase::Loading;

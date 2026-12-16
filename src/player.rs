@@ -2137,7 +2137,7 @@ fn handle_world_interactions(
             if cur_day == 2 && post.0 == 2 && !mission.day2_patok_rechecked {
                 mission.day2_patok_rechecked = true;
                 mission.status_hint =
-                    "Patok 3 dirusak ulang oleh pembalak! Jejak mereka mengarah ke Gerbang Hutan Larangan di utara."
+                    "Patok 3 dirusak ulang oleh pembalak! Jejak mereka mengarah ke Gerbang Hutan Larangan di belakang pos (searah genset)."
                         .to_string();
                 return;
             }
@@ -2527,7 +2527,7 @@ fn handle_world_interactions(
             if mission.day3_quests_complete() {
                 mission.day3_sos_received = true;
                 mission.status_hint =
-                    "Semua jalur listrik & solar pulih! HT menangkap sinyal SOS dari utara — Gerbang Hutan Larangan kini dapat dimasuki."
+                    "Semua jalur listrik & solar pulih! HT menangkap sinyal SOS dari arah belakang pos — Gerbang Hutan Larangan kini dapat dimasuki."
                         .to_string();
             } else {
                 mission.status_hint = format!(
@@ -2550,7 +2550,7 @@ fn handle_world_interactions(
                 if mission.day3_quests_complete() {
                     mission.day3_sos_received = true;
                     mission.status_hint =
-                        "Solar genset terisi & listrik pulih! HT menangkap sinyal SOS dari utara — buka Gerbang Hutan Larangan!"
+                        "Solar genset terisi & listrik pulih! HT menangkap sinyal SOS dari arah belakang pos — buka Gerbang Hutan Larangan!"
                             .to_string();
                 } else {
                     mission.status_hint =
