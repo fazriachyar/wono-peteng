@@ -978,6 +978,8 @@ fn spawn_bima_player(
                     }),
                     #[cfg(target_os = "android")]
                     Msaa::Off,
+                    #[cfg(target_os = "android")]
+                    bevy::render::view::NoIndirectDrawing,
                     #[cfg(not(target_os = "android"))]
                     Msaa::Sample4,
                     #[cfg(target_os = "android")]
