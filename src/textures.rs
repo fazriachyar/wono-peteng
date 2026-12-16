@@ -1271,29 +1271,41 @@ fn build_plaster_pbr(wainscot_dark: bool, quality: GraphicsQuality) -> Generated
 }
 
 fn build_ceramic_tile_pbr(quality: GraphicsQuality) -> GeneratedTex {
-    let w = pbr_albedo_size(256, quality);
+    let w = pbr_albedo_size(512, quality);
     let h = w;
-    generate_pbr_raw(w, h, 3.6, quality, |x, y, w, h| {
+    generate_pbr_raw(w, h, 3.2, quality, |x, y, w, h| {
         let u = x as f32 / w as f32;
         let v = y as f32 / h as f32;
+        // 4x4 ubin tegel/keramik posko klasik (dengan world-UV 1.4m -> ~35cm per ubin)
         let tx = (u * 4.0).fract();
         let ty = (v * 4.0).fract();
         let tile_id_x = (u * 4.0).floor() as i32;
         let tile_id_y = (v * 4.0).floor() as i32;
 
-        let grout = tx < 0.036 || tx > 0.964 || ty < 0.036 || ty > 0.964;
-        let grime = domain_warped_fbm(u * 14.0, v * 14.0, 4, 83, 1.1);
-        let tile_var = hash2(tile_id_x, tile_id_y, 51) * 0.08 - 0.04;
+        let edge_d = tx.min(1.0 - tx).min(ty.min(1.0 - ty));
+        let grout = edge_d < 0.022;
+        let bevel = ((edge_d - 0.022) / 0.032).clamp(0.0, 1.0);
+
+        let grime = domain_warped_fbm(u * 16.0, v * 16.0, 4, 83, 1.05);
+        let speckle = fbm(u * 68.0, v * 68.0, 3, 97);
+        let tile_var = hash2(tile_id_x, tile_id_y, 51) * 0.065 - 0.032;
 
         let rgba = if grout {
-            let g = 46.0 + grime * 22.0;
-            [to_u8(g), to_u8(g - 3.0), to_u8(g - 5.0), 255]
+            let g = 52.0 + grime * 18.0;
+            [to_u8(g), to_u8(g - 2.0), to_u8(g - 5.0), 255]
         } else {
-            let shade = 0.80 + grime * 0.24 + tile_var;
-            [to_u8(128.0 * shade), to_u8(124.0 * shade), to_u8(114.0 * shade), 255]
+            // Keramik krem-abu klasik posko kehutanan dengan bintik teraso halus
+            let speck_mod = if speckle > 0.66 { -0.07 } else if speckle < 0.30 { 0.05 } else { 0.0 };
+            let shade = (0.84 + grime * 0.16 + tile_var + speck_mod) * (0.90 + 0.10 * bevel);
+            [
+                to_u8(142.0 * shade),
+                to_u8(136.0 * shade),
+                to_u8(122.0 * shade),
+                255,
+            ]
         };
-        let height = if grout { 0.18 } else { 0.78 + grime * 0.10 };
-        let rough = if grout { 0.94 } else { 0.56 + grime * 0.22 };
+        let height = if grout { 0.16 } else { 0.66 + bevel * 0.18 + grime * 0.06 };
+        let rough = if grout { 0.94 } else { (0.50 + grime * 0.24 - bevel * 0.05).clamp(0.42, 0.84) };
         (rgba, height, rough, 0.0)
     })
 }

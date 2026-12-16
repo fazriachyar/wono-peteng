@@ -14,7 +14,7 @@ use crate::world_ch1::{
     HouseLightSwitch, KitchenWindowInteractable, LogbookInteractable, PowerCableNetwork,
     PowerSurge, RadioInteractable, SavePointInteractable, SpatialAudioEmitter,
     WallCollider, ARCHIVE_DOOR_CENTER_X, HOUSE_INTERIOR_DOOR_WIDTH, INTRO_END_Z, INTRO_START_Z,
-    KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
+    remote_hut_walkable_height, KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
 use crate::{ActiveWorld, ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InvItemKind, InventoryState, MissionState};
 use bevy::audio::{SpatialListener, Volume};
@@ -1115,15 +1115,7 @@ fn spawn_bima_player(
                                     ))
                                     .with_scale(Vec3::splat(0.30)),
                             ));
-                            arm.spawn((
-                                Mesh3d(pm.flashlight_lens),
-                                MeshMaterial3d(mats.flashlight_lens_off.clone()),
-                                NotShadowCaster,
-                                Transform::from_xyz(-0.012, 0.078, -0.118)
-                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                                    .with_scale(Vec3::splat(0.65)),
-                                FlashlightLensMesh,
-                            ));
+                            // Sumber cahaya diletakkan langsung di dalam reflektor lensa senter GLB (tanpa bulatan tempelan di luar)
                             arm.spawn((
                                 SpotLight {
                                     color: Color::srgb(1.0, 0.96, 0.88),
@@ -1137,7 +1129,7 @@ fn spawn_bima_player(
                                     shadow_normal_bias: 1.0,
                                     ..default()
                                 },
-                                Transform::from_xyz(-0.012, 0.080, -0.14),
+                                Transform::from_xyz(-0.008, 0.064, -0.095),
                                 FlashlightBeam,
                             ));
                         } else {
@@ -1198,41 +1190,55 @@ fn spawn_bima_player(
                         }
                     });
 
-                    // --- TANGAN KIRI BIMA MEMEGANG SMARTPHONE 3D ---
+                    // --- TANGAN KIRI BIMA MEMEGANG SMARTPHONE 3D (Model GLB baru) ---
                     cam.spawn((
                         Transform::from_xyz(-0.26, -0.44, -0.26),
                         Visibility::default(),
                         LeftPhoneArm { raise_alpha: 1.0 },
                     ))
                     .with_children(|arm| {
-                        arm.spawn((
-                            Mesh3d(pm.sleeve),
-                            MeshMaterial3d(mats.bima_uniform.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(-0.02, -0.02, 0.04)
-                                .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.22, 0.16, 0.0)),
-                        ))
-                        .with_children(|sleeve| {
-                            sleeve.spawn((
-                                Mesh3d(pm.sleeve_cuff_tab),
-                                MeshMaterial3d(mats.bima_boots.clone()),
-                                NotShadowCaster,
-                                Transform::from_xyz(-0.039, 0.0, 0.098),
+                        if let Some(phone_hand_scene) = game_assets.bima_hand_phone_scene.clone() {
+                            arm.spawn((
+                                WorldAssetRoot(phone_hand_scene),
+                                Transform::from_xyz(-0.005, -0.018, -0.010)
+                                    .with_rotation(Quat::from_euler(
+                                        EulerRot::YXZ,
+                                        PI + 0.10,
+                                        -1.18,
+                                        0.04,
+                                    ))
+                                    .with_scale(Vec3::splat(0.30)),
                             ));
-                        });
-                        arm.spawn((
-                            Mesh3d(pm.wrist_watch),
-                            MeshMaterial3d(mats.dark_iron.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(0.0, 0.004, 0.072)
-                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-                        ));
-                        arm.spawn((
-                            Mesh3d(pm.hand_left),
-                            MeshMaterial3d(mats.bima_skin.clone()),
-                            NotShadowCaster,
-                            Transform::from_xyz(0.0, 0.0, 0.02),
-                        ));
+                        } else {
+                            arm.spawn((
+                                Mesh3d(pm.sleeve),
+                                MeshMaterial3d(mats.bima_uniform.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(-0.02, -0.02, 0.04)
+                                    .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.22, 0.16, 0.0)),
+                            ))
+                            .with_children(|sleeve| {
+                                sleeve.spawn((
+                                    Mesh3d(pm.sleeve_cuff_tab),
+                                    MeshMaterial3d(mats.bima_boots.clone()),
+                                    NotShadowCaster,
+                                    Transform::from_xyz(-0.039, 0.0, 0.098),
+                                ));
+                            });
+                            arm.spawn((
+                                Mesh3d(pm.wrist_watch),
+                                MeshMaterial3d(mats.dark_iron.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.0, 0.004, 0.072)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                            ));
+                            arm.spawn((
+                                Mesh3d(pm.hand_left),
+                                MeshMaterial3d(mats.bima_skin.clone()),
+                                NotShadowCaster,
+                                Transform::from_xyz(0.0, 0.0, 0.02),
+                            ));
+                        }
                         arm.spawn((
                             Mesh3d(pm.phone_chassis),
                             MeshMaterial3d(mats.phone_chassis.clone()),
@@ -1811,6 +1817,9 @@ fn compute_walkable_height(x: f32, z: f32, world: ActiveWorld) -> f32 {
     if (x.abs() < 2.8 && z >= 5.38 && z <= 7.5) || (x.abs() < 2.1 && z <= -5.38 && z >= -7.25) {
         return 0.12;
     }
+    if let Some(hut_y) = remote_hut_walkable_height(x, z) {
+        return hut_y;
+    }
     terrain_height_at(x, z)
 }
 
@@ -1924,7 +1933,7 @@ fn tag_bima_glb_rig_parts(
     added_names: Query<(Entity, &Name), (Added<Name>, Without<BimaRigPart>)>,
     added_meshes: Query<Entity, (Added<Mesh3d>, Without<NotShadowCaster>)>,
     parents: Query<&ChildOf>,
-    rig_roots: Query<(), Or<(With<BimaLowerBody>, With<RightFlashlightArm>)>>,
+    rig_roots: Query<(), Or<(With<BimaLowerBody>, With<RightFlashlightArm>, With<LeftPhoneArm>)>>,
 ) {
     for (entity, name) in &added_names {
         let part = match name.as_str() {

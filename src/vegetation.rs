@@ -1081,19 +1081,21 @@ fn build_static_shrub_mesh(variant: usize) -> Mesh {
         let dist = rng.range_f32(0.08, 0.42);
         let cx = angle.cos() * dist;
         let cz = angle.sin() * dist;
-        let cy = rng.range_f32(0.28, 0.68);
-        let w = rng.range_f32(0.28, 0.46);
-        let h = rng.range_f32(0.32, 0.56);
+        // Tanam pangkal rumpun langsung ke tanah (y_bot <= 0.0) agar tidak melayang di lereng
+        let y_bot = rng.range_f32(-0.08, -0.02);
+        let w = rng.range_f32(0.26, 0.44);
+        let h = rng.range_f32(0.38, 0.66);
+        let y_top = y_bot + h;
         let g_var = rng.range_f32(-0.03, 0.04);
 
         for card in 0..2 {
             let yaw = angle + (card as f32) * std::f32::consts::FRAC_PI_2;
             let (s, c) = yaw.sin_cos();
             let base = positions.len() as u32;
-            let p0 = [cx - c * w, cy - h * 0.45, cz - s * w];
-            let p1 = [cx + c * w, cy - h * 0.45, cz + s * w];
-            let p2 = [cx + c * w * 0.72, cy + h * 0.55, cz + s * w * 0.72];
-            let p3 = [cx - c * w * 0.72, cy + h * 0.55, cz - s * w * 0.72];
+            let p0 = [cx - c * w, y_bot, cz - s * w];
+            let p1 = [cx + c * w, y_bot, cz + s * w];
+            let p2 = [cx + c * w * 0.78, y_top, cz + s * w * 0.78];
+            let p3 = [cx - c * w * 0.78, y_top, cz - s * w * 0.78];
             positions.extend_from_slice(&[p0, p1, p2, p3]);
             normals.extend_from_slice(&[[0.0, 0.9, 0.15]; 4]);
             uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
@@ -1569,7 +1571,7 @@ pub fn spawn_forest_flora_on_enter(
             } else {
                 (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let y = terrain_height_at(x, z) - 0.05;
+            let y = terrain_height_at(x, z) - if is_fern { 0.05 } else { 0.09 };
             let s_xz = tree_rng.range_f32(0.85, 1.35);
             let s_y = tree_rng.range_f32(0.75, 1.20);
             commands.spawn((
@@ -1606,7 +1608,7 @@ pub fn spawn_forest_flora_on_enter(
             } else {
                 (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let y = terrain_height_at(x, z) - 0.05;
+            let y = terrain_height_at(x, z) - if is_fern { 0.05 } else { 0.09 };
             let s_xz = tree_rng.range_f32(0.85, 1.35);
             let s_y = tree_rng.range_f32(0.70, 1.15);
 

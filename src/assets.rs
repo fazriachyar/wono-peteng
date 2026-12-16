@@ -66,6 +66,9 @@ pub struct GameAssets {
     pub generator_scene: Option<Handle<WorldAsset>>,
     pub bima_body_scene: Option<Handle<WorldAsset>>,
     pub bima_hand_flashlight_scene: Option<Handle<WorldAsset>>,
+    pub bima_hand_phone_scene: Option<Handle<WorldAsset>>,
+    pub darma_logbook_scene: Option<Handle<WorldAsset>>,
+    pub archive_bookshelf_scene: Option<Handle<WorldAsset>>,
     pub weathered_wall: Option<Handle<Image>>,
     pub heritage_tile: Option<Handle<Image>>,
     pub wood_teak: Option<Handle<Image>>,
@@ -86,6 +89,9 @@ impl GameAssets {
             generator_scene: None,
             bima_body_scene: None,
             bima_hand_flashlight_scene: None,
+            bima_hand_phone_scene: None,
+            darma_logbook_scene: None,
+            archive_bookshelf_scene: None,
             weathered_wall: None,
             heritage_tile: None,
             wood_teak: None,
@@ -148,6 +154,9 @@ impl GameAssets {
             &self.generator_scene,
             &self.bima_body_scene,
             &self.bima_hand_flashlight_scene,
+            &self.bima_hand_phone_scene,
+            &self.darma_logbook_scene,
+            &self.archive_bookshelf_scene,
         ] {
             if let Some(handle) = scene {
                 total += 1;
@@ -263,6 +272,12 @@ impl FromWorld for GameAssets {
         let bima_body_scene = load_optional(asset_server, "models/bima_body.glb#Scene0");
         let bima_hand_flashlight_scene =
             load_optional(asset_server, "models/bima_hand_flashlight.glb#Scene0");
+        let bima_hand_phone_scene =
+            load_optional(asset_server, "models/bima_hand_phone.glb#Scene0");
+        let darma_logbook_scene =
+            load_optional(asset_server, "models/darma_logbook.glb#Scene0");
+        let archive_bookshelf_scene =
+            load_optional(asset_server, "models/archive_bookshelf.glb#Scene0");
         let weathered_wall = load_optional(asset_server, "textures/weathered_wall.png");
         let heritage_tile = load_optional(asset_server, "textures/heritage_tile.png");
         let wood_teak = load_optional(asset_server, "textures/wood_teak.png");
@@ -298,6 +313,9 @@ impl FromWorld for GameAssets {
             generator_scene,
             bima_body_scene,
             bima_hand_flashlight_scene,
+            bima_hand_phone_scene,
+            darma_logbook_scene,
+            archive_bookshelf_scene,
             weathered_wall,
             heritage_tile,
             wood_teak,

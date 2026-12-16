@@ -71,6 +71,37 @@ const REMOTE_HUTS: [RemoteHutLayout; 3] = [
     },
 ];
 
+/// Menghitung ketinggian lantai/tangga gubuk panggung agar pemain bisa naik tangga dan masuk ke dalam gubuk.
+pub fn remote_hut_walkable_height(x: f32, z: f32) -> Option<f32> {
+    for hut in REMOTE_HUTS {
+        let dx = x - hut.x;
+        let dz = z - hut.z;
+        if dx * dx + dz * dz > 6.0 * 6.0 {
+            continue;
+        }
+        let inv_rot = Quat::from_rotation_y(-hut.yaw);
+        let local = inv_rot * Vec3::new(dx, 0.0, dz);
+        let lx = local.x;
+        let lz = local.z;
+        let base_y = terrain_height_at(hut.x, hut.z);
+        let deck_y = base_y + HUT_PLATFORM_HEIGHT + 0.20;
+
+        // Lantai dalam gubuk + teras depan pintu
+        if (lx.abs() <= 2.34 && lz >= -2.24 && lz <= 2.30)
+            || (lx.abs() <= 0.98 && lz > 2.30 && lz <= 3.16)
+        {
+            return Some(deck_y);
+        }
+        // Tangga naik ke pintu gubuk (z lokal 4.35 -> 3.16)
+        if lx.abs() <= 0.74 && lz > 3.16 && lz <= 4.35 {
+            let t = ((4.35 - lz) / (4.35 - 3.16)).clamp(0.0, 1.0);
+            let step_ground = terrain_height_at(x, z);
+            return Some(step_ground + (deck_y - step_ground) * t);
+        }
+    }
+    None
+}
+
 
 fn is_ch1_active(world: Option<Res<crate::ActiveWorld>>) -> bool {
     world.is_none_or(|w| *w == crate::ActiveWorld::Chapter1)
@@ -191,6 +222,7 @@ impl Plugin for WorldCh1Plugin {
         })
         .init_resource::<WorldCh1MeshCache>()
         .init_resource::<WorldAnomalyState>()
+            .init_resource::<NightRainState>()
             .init_resource::<WorldHorrorState>()
             .init_resource::<HorrorAppearanceQueue>()
             .init_resource::<ForestAudioState>()
@@ -267,6 +299,12 @@ pub struct MainMenuCloud {
     pub speed: f32,
     pub base_z: f32,
     pub span: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct NightRainState {
+    pub active: bool,
+    pub rolled_for_night: bool,
 }
 
 #[derive(Component)]
@@ -781,6 +819,21 @@ fn spawn_world_ch1(
         Transform::from_xyz(18.0, 12.5, 22.0).looking_at(Vec3::ZERO, Vec3::Y),
         crate::WorldCh1Entity,
     ));
+    // Kabel gantung & kap lampu teras menempel plafon depan agar bohlam & cahaya tepat menyatu
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.012, 0.28))),
+        MeshMaterial3d(mats.dark_iron.clone()),
+        NotShadowCaster,
+        Transform::from_xyz(0.0, 2.91, 6.85),
+        crate::WorldCh1Entity,
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.16, 0.06))),
+        MeshMaterial3d(mats.dark_iron.clone()),
+        NotShadowCaster,
+        Transform::from_xyz(0.0, 2.79, 6.85),
+        crate::WorldCh1Entity,
+    ));
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(0.075))),
         MeshMaterial3d(mats.porch_lamp_bulb.clone()),
@@ -797,7 +850,7 @@ fn spawn_world_ch1(
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(0.0, 2.55, 6.85),
+        Transform::from_xyz(0.0, 2.72, 6.85),
         FlickeringLamp {
             base_intensity: 4_500.0,
             speed: 0.62,
@@ -862,6 +915,19 @@ fn spawn_world_ch1(
     ));
 
     // Berkas Arsip Pak Darma (Opsi 1 Hari 2) diletakkan rata di atas meja ruang arsip (floor_y 0.14 + meja 0.76 + half 0.03 = 0.93)
+    if let Some(logbook_scene) = game_assets.darma_logbook_scene.clone() {
+        commands
+            .spawn((
+                Transform::from_xyz(-3.4, 0.90, -2.1).with_rotation(Quat::from_rotation_y(-0.35)),
+                Visibility::Inherited,
+                PropCullable::post_interior(-3.4, -2.1),
+                Day2DarmaArchiveInteractable,
+                crate::WorldCh1Entity,
+            ))
+            .with_children(|book| {
+                book.spawn((WorldAssetRoot(logbook_scene), Transform::IDENTITY));
+            });
+    } else {
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.36, 0.06, 0.28))),
         MeshMaterial3d(mats.paper_logbook.clone()),
@@ -872,6 +938,7 @@ fn spawn_world_ch1(
         Day2DarmaArchiveInteractable,
         crate::WorldCh1Entity,
     ));
+    }
 
     // Gerbang Batas Hutan Larangan di ujung belakang pos (lurusan belakang rumah & genset)
     let gate_z = -78.0_f32;
@@ -948,7 +1015,7 @@ fn spawn_world_ch1(
         Vec3::new(4.2, 0.12, 1.8),
     );
 
-    let tile_mesh = meshes.add(Cuboid::new(11.0, 0.14, 11.0));
+    let tile_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(11.0, 0.14, 11.0), 1.4));
     commands.spawn((
         Mesh3d(tile_mesh),
         MeshMaterial3d(mats.ceramic_floor.clone()),
@@ -1324,17 +1391,32 @@ fn spawn_world_ch1(
         Vec3::new(3.4, floor_y, 3.1),
         Vec3::new(1.6, 0.78, 0.80),
     );
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.32, 0.025, 0.24))),
-        MeshMaterial3d(mats.paper_logbook.clone()),
-        NotShadowCaster,
-        Transform::from_xyz(-3.55, floor_y + 0.795, 2.48)
-            .with_rotation(Quat::from_rotation_y(0.24)),
-        Visibility::Inherited,
-        PropCullable::post_interior(-3.55, 2.48),
-        LogbookInteractable,
-        crate::WorldCh1Entity,
-    ));
+    if let Some(logbook_scene) = game_assets.darma_logbook_scene.clone() {
+        commands
+            .spawn((
+                Transform::from_xyz(-3.55, floor_y + 0.76, 2.48)
+                    .with_rotation(Quat::from_rotation_y(0.24)),
+                Visibility::Inherited,
+                PropCullable::post_interior(-3.55, 2.48),
+                LogbookInteractable,
+                crate::WorldCh1Entity,
+            ))
+            .with_children(|book| {
+                book.spawn((WorldAssetRoot(logbook_scene), Transform::IDENTITY));
+            });
+    } else {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.32, 0.025, 0.24))),
+            MeshMaterial3d(mats.paper_logbook.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(-3.55, floor_y + 0.795, 2.48)
+                .with_rotation(Quat::from_rotation_y(0.24)),
+            Visibility::Inherited,
+            PropCullable::post_interior(-3.55, 2.48),
+            LogbookInteractable,
+            crate::WorldCh1Entity,
+        ));
+    }
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.28, 0.05, 0.19))),
         MeshMaterial3d(mats.dark_iron.clone()),
@@ -1346,13 +1428,21 @@ fn spawn_world_ch1(
         ArchiveTapeInteractable,
         crate::WorldCh1Entity,
     ));
+    // Bingkai papan kayu menempel rata di permukaan dalam tembok kiri (x = -5.38)
+    spawn_interior_prop(
+        &mut commands,
+        &mut meshes,
+        mats.dark_timber.clone(),
+        Vec3::new(-5.365, 1.72, 2.35),
+        Vec3::new(0.025, 0.64, 0.96),
+    );
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.06, 0.56, 0.88))),
+        Mesh3d(meshes.add(Cuboid::new(0.022, 0.56, 0.88))),
         MeshMaterial3d(mats.paper_logbook.clone()),
         NotShadowCaster,
-        Transform::from_xyz(-5.22, 1.75, 2.35).with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+        Transform::from_xyz(-5.342, 1.72, 2.35),
         Visibility::Inherited,
-        PropCullable::post_interior(-5.22, 2.35),
+        PropCullable::post_interior(-5.342, 2.35),
         ForbiddenNoteInteractable,
         crate::WorldCh1Entity,
     ));
@@ -1372,30 +1462,52 @@ fn spawn_world_ch1(
         Vec3::new(-3.4, floor_y, -2.1),
         Vec3::new(1.10, 0.76, 0.65),
     );
-    spawn_archive_bookshelf(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-5.21, floor_y, -1.75),
-        true,
-        0,
-    );
-    spawn_archive_bookshelf(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-5.21, floor_y, -3.65),
-        true,
-        1,
-    );
-    spawn_archive_bookshelf(
-        &mut commands,
-        &mut meshes,
-        &mats,
-        Vec3::new(-3.45, floor_y, -5.21),
-        false,
-        2,
-    );
+    if let Some(shelf_scene) = game_assets.archive_bookshelf_scene.clone() {
+        for (pos, yaw, half_ext) in [
+            (Vec3::new(-5.16, floor_y, -1.75), 0.0_f32, Vec3::new(0.22, 1.02, 0.56)),
+            (Vec3::new(-5.16, floor_y, -3.65), 0.0_f32, Vec3::new(0.22, 1.02, 0.56)),
+            (Vec3::new(-3.45, floor_y, -5.16), -FRAC_PI_2, Vec3::new(0.56, 1.02, 0.22)),
+        ] {
+            commands
+                .spawn((
+                    Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
+                    Visibility::Inherited,
+                    PropCullable::post_interior(pos.x, pos.z),
+                    WallCollider {
+                        half_extents: half_ext,
+                    },
+                    crate::WorldCh1Entity,
+                ))
+                .with_children(|shelf| {
+                    shelf.spawn((WorldAssetRoot(shelf_scene.clone()), Transform::IDENTITY));
+                });
+        }
+    } else {
+        spawn_archive_bookshelf(
+            &mut commands,
+            &mut meshes,
+            &mats,
+            Vec3::new(-5.21, floor_y, -1.75),
+            true,
+            0,
+        );
+        spawn_archive_bookshelf(
+            &mut commands,
+            &mut meshes,
+            &mats,
+            Vec3::new(-5.21, floor_y, -3.65),
+            true,
+            1,
+        );
+        spawn_archive_bookshelf(
+            &mut commands,
+            &mut meshes,
+            &mats,
+            Vec3::new(-3.45, floor_y, -5.21),
+            false,
+            2,
+        );
+    }
 
     // --- KAMAR BELAKANG (KAMAR TIDUR): Lantai kayu bersih, hanya 2 objek utama menempel sudut/dinding ---
     spawn_interior_prop(
@@ -1715,7 +1827,7 @@ fn spawn_world_ch1(
         Transform::from_translation(genset_pos),
         Visibility::default(),
         WallCollider {
-            half_extents: Vec3::new(0.45, 0.45, 0.34),
+            half_extents: Vec3::new(0.78, 0.48, 0.34),
         },
         GeneratorInteractable,
         crate::WorldCh1Entity,
@@ -1741,13 +1853,13 @@ fn spawn_world_ch1(
             Mesh3d(genset_panel_mesh),
             MeshMaterial3d(mats.dark_iron.clone()),
             NotShadowCaster,
-            Transform::from_xyz(0.0, 0.42, 0.23),
+            Transform::from_xyz(0.0, 0.42, 0.32),
         ));
         parent.spawn((
             Mesh3d(genset_led_mesh),
             MeshMaterial3d(mats.indicator_off.clone()),
             NotShadowCaster,
-            Transform::from_xyz(0.06, 0.46, 0.255),
+            Transform::from_xyz(0.06, 0.46, 0.345),
             GeneratorIndicatorLed,
         ));
         parent.spawn((
@@ -3130,13 +3242,15 @@ fn spawn_remote_huts(
     mats: &GameMaterials,
     bulb_material: Handle<StandardMaterial>,
 ) {
-    let stilt_mesh = meshes.add(Cuboid::new(0.24, HUT_PLATFORM_HEIGHT, 0.24));
-    let floor_mesh = meshes.add(Cuboid::new(4.8, 0.20, 4.6));
-    let side_wall_mesh = meshes.add(Cuboid::new(0.20, 2.60, 4.6));
-    let back_wall_mesh = meshes.add(Cuboid::new(4.8, 2.60, 0.20));
-    let front_wall_mesh = meshes.add(Cuboid::new(1.50, 2.60, 0.20));
-    let lintel_mesh = meshes.add(Cuboid::new(1.80, 0.44, 0.20));
-    let roof_mesh = meshes.add(Cuboid::new(2.90, 0.18, 4.9));
+    let stilt_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(0.24, HUT_PLATFORM_HEIGHT, 0.24), 1.2));
+    let floor_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(4.8, 0.20, 4.6), 1.4));
+    let side_wall_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(0.20, 2.60, 4.6), 1.4));
+    let back_wall_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(4.8, 2.60, 0.20), 1.4));
+    let front_wall_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(1.50, 2.60, 0.20), 1.4));
+    let lintel_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(1.80, 0.44, 0.20), 1.4));
+    let roof_mesh = meshes.add(build_world_uv_box_mesh(Vec3::new(2.90, 0.18, 4.9), 1.45));
+    let lamp_cord_mesh = meshes.add(Cylinder::new(0.012, 0.24));
+    let lamp_shade_mesh = meshes.add(Cylinder::new(0.15, 0.055));
     let batten_mesh = meshes.add(Cuboid::new(0.055, 0.065, 4.7));
     let post_mesh = meshes.add(Cuboid::new(0.18, 2.70, 0.18));
     let door_mesh = meshes.add(Cuboid::new(1.45, 1.95, 0.13));
@@ -3241,7 +3355,7 @@ fn spawn_remote_huts(
         spawn_hut_mesh_prop(
             commands,
             roof_mesh.clone(),
-            mats.dark_timber.clone(),
+            mats.roof_tiles.clone(),
             raised_origin,
             rotation,
             Vec3::new(-1.22, 2.76, 0.0),
@@ -3253,7 +3367,7 @@ fn spawn_remote_huts(
         spawn_hut_mesh_prop(
             commands,
             roof_mesh.clone(),
-            mats.dark_timber.clone(),
+            mats.roof_tiles.clone(),
             raised_origin,
             rotation,
             Vec3::new(1.22, 2.76, 0.0),
@@ -3397,8 +3511,9 @@ fn spawn_remote_huts(
             true,
         );
 
-        let panel_local = Vec3::new(2.18, 1.30, 0.0);
-        let panel_rotation = rotation * Quat::from_rotation_y(FRAC_PI_2);
+        // Panel & colokan listrik berada di dinding dalam kanan gubuk menghadap ke dalam ruangan
+        let panel_local = Vec3::new(2.14, 1.32, -0.35);
+        let panel_rotation = rotation * Quat::from_rotation_y(-FRAC_PI_2);
         let panel_position = raised_origin + rotation * panel_local;
         commands.spawn((
             Mesh3d(panel_mesh.clone()),
@@ -3437,11 +3552,36 @@ fn spawn_remote_huts(
             PropCullable::remote_hut_detail(panel_position.x, panel_position.z, 36.0),
             crate::WorldCh1Entity,
         ));
+        // Lampu gantung dalam ruangan gubuk (menyala hangat saat listrik tersambung)
+        spawn_hut_mesh_prop(
+            commands,
+            lamp_cord_mesh.clone(),
+            mats.dark_iron.clone(),
+            raised_origin,
+            rotation,
+            Vec3::new(0.0, 2.66, 0.0),
+            Vec3::new(0.024, 0.24, 0.024),
+            Quat::IDENTITY,
+            false,
+            true,
+        );
+        spawn_hut_mesh_prop(
+            commands,
+            lamp_shade_mesh.clone(),
+            mats.dark_iron.clone(),
+            raised_origin,
+            rotation,
+            Vec3::new(0.0, 2.55, 0.0),
+            Vec3::new(0.30, 0.055, 0.30),
+            Quat::IDENTITY,
+            false,
+            true,
+        );
         commands.spawn((
             PointLight {
-                color: Color::srgb(1.0, 0.76, 0.46),
+                color: Color::srgb(1.0, 0.80, 0.50),
                 intensity: 0.0,
-                range: 12.0,
+                range: 16.0,
                 radius: 0.10,
                 shadow_maps_enabled: false,
                 ..default()
@@ -3450,7 +3590,7 @@ fn spawn_remote_huts(
             CabinInteriorLight(hut.id),
             PowerSurge {
                 timer: 0.0,
-                base_intensity: 12_000.0,
+                base_intensity: 20_000.0,
             },
             crate::WorldCh1Entity,
         ));
@@ -3459,6 +3599,34 @@ fn spawn_remote_huts(
             MeshMaterial3d(bulb_material.clone()),
             NotShadowCaster,
             Transform::from_translation(raised_origin + rotation * Vec3::new(0.0, 2.48, 0.0)),
+            Visibility::Hidden,
+            CabinInteriorBulb(hut.id),
+            crate::WorldCh1Entity,
+        ));
+        // Lampu tanda listrik di atas pintu depan gubuk (terlihat dari luar hutan saat gubuk sudah menyala)
+        let porch_lamp_pos = raised_origin + rotation * Vec3::new(0.0, 2.26, 2.38);
+        commands.spawn((
+            PointLight {
+                color: Color::srgb(1.0, 0.78, 0.44),
+                intensity: 0.0,
+                range: 11.0,
+                radius: 0.08,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(porch_lamp_pos),
+            CabinInteriorLight(hut.id),
+            PowerSurge {
+                timer: 0.0,
+                base_intensity: 8_000.0,
+            },
+            crate::WorldCh1Entity,
+        ));
+        commands.spawn((
+            Mesh3d(bulb_mesh.clone()),
+            MeshMaterial3d(bulb_material.clone()),
+            NotShadowCaster,
+            Transform::from_translation(porch_lamp_pos).with_scale(Vec3::splat(0.78)),
             Visibility::Hidden,
             CabinInteriorBulb(hut.id),
             crate::WorldCh1Entity,
@@ -3845,12 +4013,30 @@ fn animate_main_menu_weather(
     mut commands: Commands,
     time: Res<Time>,
     phase: Res<GamePhase>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut night_rain: ResMut<NightRainState>,
+    player_q: Query<&Transform, (With<PlayerRoot>, Without<MenuRainDrop>, Without<MainMenuCloud>)>,
     mut clouds: Query<(&mut Transform, &mut Visibility, &MainMenuCloud), Without<MenuRainDrop>>,
     mut drops: Query<(&mut Transform, &mut Visibility, &MenuRainDrop), Without<MainMenuCloud>>,
     menu_audio: Query<Entity, With<MenuRainAudio>>,
 ) {
     let dt = time.delta_secs();
     let in_menu = phase.is_pregame();
+
+    // Peluang hujan 50% setiap kali memasuki malam hari (menggunakan pool MenuRainDrop yang sudah ada)
+    let is_night = !in_menu && cycle.as_ref().is_some_and(|c| !c.is_daytime());
+    if is_night {
+        if !night_rain.rolled_for_night {
+            let mut rng = StdRng::seed_from_u64(
+                time.elapsed_secs_f64().to_bits() ^ 0x51A7_9E37_79B9_7F4A,
+            );
+            night_rain.active = rng.gen_bool(0.5);
+            night_rain.rolled_for_night = true;
+        }
+    } else {
+        night_rain.active = false;
+        night_rain.rolled_for_night = false;
+    }
 
     for (mut tf, mut vis, cloud) in &mut clouds {
         *vis = if in_menu {
@@ -3867,21 +4053,36 @@ fn animate_main_menu_weather(
         }
     }
 
+    let rain_visible = in_menu || night_rain.active;
+    let player_pos = player_q.single().map(|t| t.translation).unwrap_or(Vec3::ZERO);
+
     for (mut tf, mut vis, drop) in &mut drops {
-        *vis = if in_menu {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if in_menu {
-            tf.translation.y -= drop.speed * dt;
-            tf.translation.x -= drop.speed * 0.06 * dt;
-            if tf.translation.y < drop.bottom_y {
+        if !rain_visible {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        tf.translation.y -= drop.speed * dt;
+        tf.translation.x -= drop.speed * 0.06 * dt;
+        if tf.translation.y < drop.bottom_y {
+            if in_menu {
                 tf.translation.y = drop.top_y;
                 tf.translation.x = drop.base_x;
                 tf.translation.z = drop.base_z;
+            } else {
+                // Fokuskan rintik hujan malam di sekitar posisi pemain
+                let ox = (drop.base_x - 4.0).clamp(-14.0, 14.0);
+                let oz = (drop.base_z - 6.0).clamp(-14.0, 14.0);
+                tf.translation.x = player_pos.x + ox;
+                tf.translation.z = player_pos.z + oz;
+                tf.translation.y = player_pos.y + drop.top_y;
             }
         }
+        let inside_house = !in_menu && tf.translation.x.abs() < 5.45 && tf.translation.z.abs() < 5.45;
+        *vis = if inside_house {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
     }
 
     if !in_menu {
