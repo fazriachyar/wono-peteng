@@ -3642,6 +3642,7 @@ struct HungerInvHudQueries<'w, 's> {
             With<HudTopPromptRoot>,
             Without<HudHotbarRoot>,
             Without<HudInvIcon>,
+            Without<HudHungerBarFill>,
         ),
     >,
     prompt_txt_q: Query<
@@ -3679,6 +3680,7 @@ struct HungerInvHudQueries<'w, 's> {
             Without<HudHealthBarFill>,
             Without<HudStaminaBarFill>,
             Without<HudInvButton>,
+            Without<HudTopPromptRoot>,
         ),
     >,
     inv_btn_q: Query<
@@ -4030,10 +4032,23 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(GamePhase::Playing)
+            .insert_resource(GamePaused::default())
             .insert_resource(PhoneState::default())
             .insert_resource(IntroJourney::default())
             .insert_resource(MissionState::default())
-            .add_systems(Update, sync_hud_overlay);
+            .insert_resource(QuestInfoBanner::default())
+            .insert_resource(PlayerControls::default())
+            .insert_resource(InventoryState::default())
+            .insert_resource(StaminaState::default())
+            .add_systems(
+                Update,
+                (
+                    sync_hud_overlay,
+                    sync_hunger_and_inventory_hud,
+                    update_quest_info_banner,
+                    sync_quest_panel_collapse,
+                ),
+            );
 
         app.update();
     }

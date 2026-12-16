@@ -101,6 +101,7 @@ fn spawn_world_ch2(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mats: Res<GameMaterials>,
     phase: Res<GamePhase>,
+    game_assets: Option<Res<crate::assets::GameAssets>>,
     asset_server: Option<Res<AssetServer>>,
     mut ch2_mission: ResMut<Ch2MissionState>,
     existing_ch2: Query<(), With<WorldCh2Entity>>,
@@ -127,8 +128,11 @@ fn spawn_world_ch2(
         WorldCh2Entity,
     ));
 
-    if let Some(ref server) = asset_server {
-        let horizon_tex: Handle<Image> = server.load("textures/forest_horizon.png");
+    let horizon_tex = game_assets
+        .as_ref()
+        .and_then(|assets| assets.forest_horizon.clone())
+        .or_else(|| asset_server.as_ref().map(|server| server.load("textures/forest_horizon.png")));
+    if let Some(horizon_tex) = horizon_tex {
         let h_mat = materials.add(StandardMaterial {
             base_color: Color::srgb(0.45, 0.52, 0.50),
             base_color_texture: Some(horizon_tex),

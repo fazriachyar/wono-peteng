@@ -71,6 +71,7 @@ pub struct GameAssets {
     pub forest_ground: Option<Handle<Image>>,
     pub tree_bark: Option<Handle<Image>>,
     pub tree_foliage: Option<Handle<Image>>,
+    pub forest_horizon: Option<Handle<Image>>,
     pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
@@ -88,6 +89,7 @@ impl GameAssets {
             forest_ground: None,
             tree_bark: None,
             tree_foliage: None,
+            forest_horizon: None,
             grass_wind_shader: None,
             audio: HashMap::new(),
         }
@@ -119,6 +121,13 @@ impl GameAssets {
         for handle in self.image_handles() {
             total += 1;
             if is_settled_state(asset_server.get_load_state(handle.id())) {
+                loaded += 1;
+            }
+        }
+
+        if let Some(ref horizon) = self.forest_horizon {
+            total += 1;
+            if is_settled_state(asset_server.get_load_state(horizon.id())) {
                 loaded += 1;
             }
         }
@@ -249,6 +258,7 @@ impl FromWorld for GameAssets {
         let forest_ground = load_optional(asset_server, "textures/forest_ground.png");
         let tree_bark = load_optional(asset_server, "textures/tree_bark.png");
         let tree_foliage = load_optional(asset_server, "textures/tree_foliage.png");
+        let forest_horizon = load_optional(asset_server, "textures/forest_horizon.png");
         let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
@@ -281,6 +291,7 @@ impl FromWorld for GameAssets {
             forest_ground,
             tree_bark,
             tree_foliage,
+            forest_horizon,
             grass_wind_shader,
             audio,
         }
@@ -394,5 +405,22 @@ mod tests {
     #[test]
     fn asset_root_resolves_the_project_assets_directory() {
         assert!(Path::new(&asset_root_path()).join("audio").is_dir());
+    }
+
+    #[test]
+    fn forest_horizon_png_decodes_cleanly() {
+        let path = Path::new(&asset_root_path()).join("textures/forest_horizon.png");
+        let bytes = std::fs::read(&path).expect("forest_horizon.png should exist");
+        let img = Image::from_buffer(
+            &bytes,
+            bevy::image::ImageType::Extension("png"),
+            bevy::image::CompressedImageFormats::NONE,
+            true,
+            bevy::image::ImageSampler::Default,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+        .expect("forest_horizon.png should decode as a valid PNG image");
+        assert_eq!(img.width(), 2048);
+        assert_eq!(img.height(), 512);
     }
 }

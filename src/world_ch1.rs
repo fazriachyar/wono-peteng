@@ -852,8 +852,21 @@ fn spawn_world_ch1(
     ));
     spawn_front_path_details(&mut commands, &mut meshes, &mats);
     spawn_asphalt_highway(&mut commands, &mut meshes, &mut materials);
-    if let Some(ref server) = asset_server {
-        spawn_forest_horizon_ring(&mut commands, &mut meshes, &mut materials, server, 103.5, 210.0, 34.0, 14.5);
+    let horizon_tex = game_assets
+        .forest_horizon
+        .clone()
+        .or_else(|| asset_server.as_ref().map(|s| s.load("textures/forest_horizon.png")));
+    if let Some(horizon_tex) = horizon_tex {
+        spawn_forest_horizon_ring(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            horizon_tex,
+            103.5,
+            210.0,
+            34.0,
+            14.5,
+        );
     }
 
 
@@ -4112,13 +4125,12 @@ pub(crate) fn spawn_forest_horizon_ring(
     commands: &mut Commands,
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
-    asset_server: &AssetServer,
+    horizon_tex: Handle<Image>,
     radius: f32,
     width: f32,
     height: f32,
     center_y: f32,
 ) {
-    let horizon_tex: Handle<Image> = asset_server.load("textures/forest_horizon.png");
     let mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.80, 0.78),
         base_color_texture: Some(horizon_tex),
