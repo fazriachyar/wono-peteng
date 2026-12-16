@@ -61,6 +61,18 @@ pub enum GameplayVegetationState {
     ActiveGameplay,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PendingStartTarget {
+    NewGame,
+    ContinueSave,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct PendingGameStart {
+    pub target: Option<PendingStartTarget>,
+    pub elapsed: f32,
+}
+
 pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
     phase.is_in_gameplay()
 }
@@ -935,6 +947,7 @@ pub fn main() {
         .init_resource::<DayNightCycle>()
         .insert_resource(MissionState::default())
         .init_resource::<InventoryState>()
+        .init_resource::<PendingGameStart>()
         .add_plugins((
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
@@ -985,6 +998,10 @@ fn configure_cluster_settings(
 }
 
 fn setup_loading_screen(mut commands: Commands) {
+    spawn_loading_screen_ui(&mut commands);
+}
+
+fn spawn_loading_screen_ui(commands: &mut Commands) {
     commands.spawn((Camera2d, LoadingCamera));
     commands
         .spawn((
@@ -1069,10 +1086,21 @@ fn setup_loading_screen(mut commands: Commands) {
         });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct LoadingUiQueries<'w, 's> {
+    loading_root_q: Query<'w, 's, Entity, With<LoadingScreenRoot>>,
+    loading_cam_q: Query<'w, 's, Entity, With<LoadingCamera>>,
+    bar_q: Query<'w, 's, &'static mut Node, With<LoadingBarFill>>,
+    pct_q: Query<'w, 's, &'static mut Text, (With<LoadingPercentText>, Without<LoadingStatusText>)>,
+    status_q: Query<'w, 's, &'static mut Text, (With<LoadingStatusText>, Without<LoadingPercentText>)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_loading_screen(
     mut commands: Commands,
+    time: Res<Time>,
     mut phase: ResMut<GamePhase>,
+    mut pending_start: ResMut<PendingGameStart>,
     settings: Res<GraphicsSettings>,
     asset_server: Option<Res<AssetServer>>,
     game_assets: Option<Res<GameAssets>>,
@@ -1080,11 +1108,7 @@ fn update_loading_screen(
     veg_preload: Option<Res<VegetationPreloadState>>,
     tree_pools: Option<Res<Assets<TreePool>>>,
     mut images: Option<ResMut<Assets<Image>>>,
-    loading_root_q: Query<Entity, With<LoadingScreenRoot>>,
-    loading_cam_q: Query<Entity, With<LoadingCamera>>,
-    mut bar_q: Query<&mut Node, With<LoadingBarFill>>,
-    mut pct_q: Query<&mut Text, (With<LoadingPercentText>, Without<LoadingStatusText>)>,
-    mut status_q: Query<&mut Text, (With<LoadingStatusText>, Without<LoadingPercentText>)>,
+    mut ui: LoadingUiQueries,
 ) {
     if *phase != GamePhase::Loading {
         return;
@@ -1107,19 +1131,64 @@ fn update_loading_screen(
         _ => 1.0,
     };
 
+    if let Some(target) = pending_start.target {
+        pending_start.elapsed += time.delta_secs();
+        let ready = asset_progress.is_complete() && textures_applied && veg_ready;
+        let anim_frac = (pending_start.elapsed / 0.85).clamp(0.0, 1.0);
+        let overall = if ready {
+            anim_frac
+        } else {
+            (anim_frac * 0.85).min(0.85)
+        };
+        let pct = (overall * 100.0).round() as u32;
+
+        for mut node in &mut ui.bar_q {
+            node.width = Val::Percent(overall * 100.0);
+        }
+        for mut txt in &mut ui.pct_q {
+            txt.0 = format!("{pct}%");
+        }
+        for mut txt in &mut ui.status_q {
+            txt.0 = match target {
+                PendingStartTarget::NewGame => {
+                    "Menyiapkan Pos Sektor IV & vegetasi hutan...".to_string()
+                }
+                PendingStartTarget::ContinueSave => {
+                    "Memuat data patroli tersimpan...".to_string()
+                }
+            };
+        }
+
+        if ready && anim_frac >= 1.0 {
+            for entity in &ui.loading_root_q {
+                commands.entity(entity).despawn();
+            }
+            for entity in &ui.loading_cam_q {
+                commands.entity(entity).despawn();
+            }
+            pending_start.target = None;
+            pending_start.elapsed = 0.0;
+            *phase = match target {
+                PendingStartTarget::NewGame => GamePhase::IntroSmsCutscene,
+                PendingStartTarget::ContinueSave => GamePhase::Playing,
+            };
+        }
+        return;
+    }
+
     let overall = (asset_progress.fraction() * 0.55
         + if textures_applied { 0.15 } else { 0.0 }
         + veg_frac * 0.30)
         .clamp(0.0, 1.0);
     let pct = (overall * 100.0).round() as u32;
 
-    for mut node in &mut bar_q {
+    for mut node in &mut ui.bar_q {
         node.width = Val::Percent(overall * 100.0);
     }
-    for mut txt in &mut pct_q {
+    for mut txt in &mut ui.pct_q {
         txt.0 = format!("{pct}%");
     }
-    for mut txt in &mut status_q {
+    for mut txt in &mut ui.status_q {
         txt.0 = if !asset_progress.is_complete() {
             format!(
                 "Memuat tekstur & aset lingkungan... ({}/{})",
@@ -1135,10 +1204,10 @@ fn update_loading_screen(
     }
 
     if asset_progress.is_complete() && textures_applied && veg_ready {
-        for entity in &loading_root_q {
+        for entity in &ui.loading_root_q {
             commands.entity(entity).despawn();
         }
-        for entity in &loading_cam_q {
+        for entity in &ui.loading_cam_q {
             commands.entity(entity).despawn();
         }
         *phase = GamePhase::MainMenu;
@@ -1762,11 +1831,13 @@ fn animate_main_menu_camera(
 fn handle_main_menu_interactions(
     mut commands: Commands,
     mut phase: ResMut<GamePhase>,
+    mut pending_start: ResMut<PendingGameStart>,
     mut page: ResMut<MenuPage>,
     mut settings: ResMut<GraphicsSettings>,
     mut mission: Option<ResMut<MissionState>>,
     mut cycle: Option<ResMut<DayNightCycle>>,
     mut intro: Option<ResMut<IntroJourney>>,
+    mut inv: Option<ResMut<InventoryState>>,
     touches: Option<Res<Touches>>,
     mut exit_writer: MessageWriter<AppExit>,
     mut buttons: Query<
@@ -1830,13 +1901,19 @@ fn handle_main_menu_interactions(
                         if let Some(ref mut i) = intro {
                             **i = IntroJourney::default();
                         }
-                        *phase = GamePhase::IntroSmsCutscene;
+                        if let Some(ref mut inventory) = inv {
+                            **inventory = InventoryState::default();
+                        }
+                        pending_start.target = Some(PendingStartTarget::NewGame);
+                        pending_start.elapsed = 0.0;
+                        *phase = GamePhase::Loading;
                         if let Ok(root) = menu_root_q.single() {
                             commands.entity(root).despawn();
                         }
                         for camera in &menu_camera_q {
                             commands.entity(camera).despawn();
                         }
+                        spawn_loading_screen_ui(&mut commands);
                     }
                     MenuAction::ContinueSave => {
                         if let (Some(ref mut m), Some(ref mut c)) = (mission.as_mut(), cycle.as_mut()) {
@@ -1847,13 +1924,16 @@ fn handle_main_menu_interactions(
                                     i.briefing_complete = true;
                                     i.departure_finished = true;
                                 }
-                                *phase = GamePhase::Playing;
+                                pending_start.target = Some(PendingStartTarget::ContinueSave);
+                                pending_start.elapsed = 0.0;
+                                *phase = GamePhase::Loading;
                                 if let Ok(root) = menu_root_q.single() {
                                     commands.entity(root).despawn();
                                 }
                                 for camera in &menu_camera_q {
                                     commands.entity(camera).despawn();
                                 }
+                                spawn_loading_screen_ui(&mut commands);
                             }
                         }
                     }

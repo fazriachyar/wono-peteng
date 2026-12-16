@@ -24,7 +24,7 @@ use crate::world_ch1::{Tree, WallCollider};
 use crate::{GamePhase, GameplayVegetationState};
 
 pub const CHUNK_SIZE_METERS: f32 = 12.0;
-pub const FOREST_RADIUS_METERS: f32 = 75.0;
+pub const FOREST_RADIUS_METERS: f32 = 96.0;
 #[cfg(target_os = "android")]
 pub const GRASS_SHOW_RADIUS: f32 = 18.0;
 #[cfg(not(target_os = "android"))]
@@ -110,8 +110,10 @@ pub struct VegetationPreloadState {
     pine_pool: Option<Handle<TreePool>>,
     oak_pool: Option<Handle<TreePool>>,
     spruce_pool: Option<Handle<TreePool>>,
-    shrub_pool: Option<Handle<TreePool>>,
-    fern_pool: Option<Handle<TreePool>>,
+    fern_meshes: Vec<Handle<Mesh>>,
+    shrub_meshes: Vec<Handle<Mesh>>,
+    fern_material: Option<Handle<StandardMaterial>>,
+    shrub_material: Option<Handle<StandardMaterial>>,
     grass_task: Option<Task<Vec<PreparedGrassMeshData>>>,
     prepared_grass: Vec<CachedGrassChunk>,
 }
@@ -127,8 +129,6 @@ impl VegetationPreloadState {
             self.pine_pool.as_ref(),
             self.oak_pool.as_ref(),
             self.spruce_pool.as_ref(),
-            self.shrub_pool.as_ref(),
-            self.fern_pool.as_ref(),
         ];
         for h in handles.into_iter().flatten() {
             if pools.get(h).is_some() {
@@ -138,7 +138,7 @@ impl VegetationPreloadState {
         if self.grass_ready {
             done += 1.0;
         }
-        (done / 6.0).clamp(0.0, 1.0)
+        (done / 4.0).clamp(0.0, 1.0)
     }
 }
 
@@ -316,7 +316,7 @@ fn fbm_density(x: f32, z: f32) -> f32 {
         freq *= 2.05;
     }
     if norm > 0.0 {
-        (sum / norm).clamp(0.28, 0.99)
+        (sum / norm).clamp(0.48, 0.99)
     } else {
         0.65
     }
@@ -435,18 +435,18 @@ fn bridson_poisson_region(
 /// Uses flat i32 sentinel grid and SplitMix64 FastRng for maximum throughput.
 fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32) -> Vec<(f32, f32)> {
     let min_dist = if cfg!(target_os = "android") {
-        0.22_f32
+        0.15_f32
     } else {
-        0.185_f32
+        0.125_f32
     };
     let min_dist_sq = min_dist * min_dist;
     let cell_size = min_dist / std::f32::consts::SQRT_2;
     let grid_dim = (CHUNK_SIZE_METERS / cell_size).ceil() as usize + 1;
     let mut grid: Vec<i32> = vec![-1; grid_dim * grid_dim];
     let max_samples = if cfg!(target_os = "android") {
-        650_usize
+        1_100_usize
     } else {
-        950_usize
+        1_650_usize
     };
     let mut samples: Vec<(f32, f32)> = Vec::with_capacity(max_samples);
     let mut active: Vec<usize> = Vec::with_capacity(256);
@@ -562,7 +562,7 @@ fn build_grass_chunk_mesh(
         return None;
     }
 
-    let blades_per_clump = 2_usize;
+    let blades_per_clump = 3_usize;
     let two_segment = true;
     let verts_per_blade = if two_segment { 5_usize } else { 7_usize };
     let tris_per_blade = if two_segment { 9_usize } else { 15_usize };
@@ -788,7 +788,7 @@ fn understory_lod_settings() -> LodSettings {
 }
 
 fn build_all_grass_chunks_parallel() -> Vec<PreparedGrassMeshData> {
-    let half_grid = 6_i32;
+    let half_grid = 8_i32;
     let mut grass_coords: Vec<(Vec2, i32, i32)> = Vec::with_capacity(144);
     for gx in -half_grid..=half_grid {
         for gz in -half_grid..=half_grid {
@@ -830,11 +830,123 @@ fn build_all_grass_chunks_parallel() -> Vec<PreparedGrassMeshData> {
 
 /// Pre-builds all `TreePool` variants and grass chunk meshes asynchronously during startup/loading
 /// so entering gameplay is instantaneous with zero hitching and complete textures.
+
+fn build_static_fern_mesh(variant: usize) -> Mesh {
+    let frond_count = 7 + (variant % 3) * 2;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut rng = FastRng::from_seed(91_001 + variant as u64 * 1_337);
+    for i in 0..frond_count {
+        let angle = (i as f32 / frond_count as f32) * TAU + rng.range_f32(-0.18, 0.18);
+        let len = rng.range_f32(0.55, 0.85);
+        let arch = rng.range_f32(0.28, 0.48);
+        let width = rng.range_f32(0.14, 0.22);
+        let (sin_a, cos_a) = angle.sin_cos();
+        let rx = -sin_a;
+        let rz = cos_a;
+
+        let base = positions.len() as u32;
+        let p0 = [rx * -width * 0.35, 0.02, rz * -width * 0.35];
+        let p1 = [rx * width * 0.35, 0.02, rz * width * 0.35];
+        let mid_r = len * 0.52;
+        let p2 = [
+            cos_a * mid_r - rx * width * 0.65,
+            arch,
+            sin_a * mid_r - rz * width * 0.65,
+        ];
+        let p3 = [
+            cos_a * mid_r + rx * width * 0.65,
+            arch,
+            sin_a * mid_r + rz * width * 0.65,
+        ];
+        let tip = [cos_a * len, arch * 0.45, sin_a * len];
+
+        positions.extend_from_slice(&[p0, p1, p2, p3, tip]);
+        normals.extend_from_slice(&[[0.0, 1.0, 0.0]; 5]);
+        uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [0.0, 0.55], [1.0, 0.55], [0.5, 1.0]]);
+        let g_var = rng.range_f32(-0.03, 0.04);
+        colors.extend_from_slice(&[
+            [0.08, 0.18 + g_var, 0.06, 1.0],
+            [0.08, 0.18 + g_var, 0.06, 1.0],
+            [0.14, 0.30 + g_var, 0.10, 1.0],
+            [0.14, 0.30 + g_var, 0.10, 1.0],
+            [0.20, 0.38 + g_var, 0.12, 1.0],
+        ]);
+        indices.extend_from_slice(&[
+            base, base + 1, base + 2,
+            base + 1, base + 3, base + 2,
+            base + 2, base + 3, base + 4,
+        ]);
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+fn build_static_shrub_mesh(variant: usize) -> Mesh {
+    let cluster_count = 6 + (variant % 3) * 2;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut rng = FastRng::from_seed(77_201 + variant as u64 * 2_111);
+    for i in 0..cluster_count {
+        let angle = (i as f32 / cluster_count as f32) * TAU + rng.range_f32(-0.25, 0.25);
+        let dist = rng.range_f32(0.08, 0.42);
+        let cx = angle.cos() * dist;
+        let cz = angle.sin() * dist;
+        let cy = rng.range_f32(0.28, 0.68);
+        let w = rng.range_f32(0.28, 0.46);
+        let h = rng.range_f32(0.32, 0.56);
+        let g_var = rng.range_f32(-0.03, 0.04);
+
+        for card in 0..2 {
+            let yaw = angle + (card as f32) * std::f32::consts::FRAC_PI_2;
+            let (s, c) = yaw.sin_cos();
+            let base = positions.len() as u32;
+            let p0 = [cx - c * w, cy - h * 0.45, cz - s * w];
+            let p1 = [cx + c * w, cy - h * 0.45, cz + s * w];
+            let p2 = [cx + c * w * 0.72, cy + h * 0.55, cz + s * w * 0.72];
+            let p3 = [cx - c * w * 0.72, cy + h * 0.55, cz - s * w * 0.72];
+            positions.extend_from_slice(&[p0, p1, p2, p3]);
+            normals.extend_from_slice(&[[0.0, 0.9, 0.15]; 4]);
+            uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            colors.extend_from_slice(&[
+                [0.07, 0.16 + g_var, 0.05, 1.0],
+                [0.07, 0.16 + g_var, 0.05, 1.0],
+                [0.14, 0.28 + g_var, 0.09, 1.0],
+                [0.14, 0.28 + g_var, 0.09, 1.0],
+            ]);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
 fn prepare_vegetation_assets(
     mut state: ResMut<VegetationPreloadState>,
     mut bg_pools: BackgroundPools,
     pools_asset: Option<ResMut<Assets<TreePool>>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut std_mats: Option<ResMut<Assets<StandardMaterial>>>,
     asset_server: Option<Res<AssetServer>>,
 ) {
     if asset_server.is_none() || pools_asset.is_none() || meshes.is_none() {
@@ -846,7 +958,6 @@ fn prepare_vegetation_assets(
     if !state.started {
         state.started = true;
         let tall_lod = tall_tree_lod_settings();
-        let low_lod = understory_lod_settings();
 
         let mut pine = TreePreset::Pine.params();
         pine.seed = 10_103;
@@ -854,19 +965,33 @@ fn prepare_vegetation_assets(
         oak.seed = 20_207;
         let mut spruce = TreePreset::Spruce.params();
         spruce.seed = 30_311;
-        let mut shrub = TreePreset::Shrub.params();
-        shrub.seed = 40_409;
-        let mut fern = TreePreset::Fern.params();
-        fern.seed = 50_513;
 
-        let shrub_age = 0.72 * shrub.mature_at();
-        let fern_age = fern.mature_at();
+        state.pine_pool = Some(bg_pools.build(&pine, 3, f32::INFINITY, &tall_lod));
+        state.oak_pool = Some(bg_pools.build(&oak, 3, f32::INFINITY, &tall_lod));
+        state.spruce_pool = Some(bg_pools.build(&spruce, 3, f32::INFINITY, &tall_lod));
 
-        state.pine_pool = Some(bg_pools.build(&pine, 5, f32::INFINITY, &tall_lod));
-        state.oak_pool = Some(bg_pools.build(&oak, 5, f32::INFINITY, &tall_lod));
-        state.spruce_pool = Some(bg_pools.build(&spruce, 4, f32::INFINITY, &tall_lod));
-        state.shrub_pool = Some(bg_pools.build(&shrub, 4, shrub_age, &low_lod));
-        state.fern_pool = Some(bg_pools.build(&fern, 4, fern_age, &low_lod));
+        if let Some(ref mut mesh_assets) = meshes {
+            state.fern_meshes = (0..3).map(|v| mesh_assets.add(build_static_fern_mesh(v))).collect();
+            state.shrub_meshes = (0..3).map(|v| mesh_assets.add(build_static_shrub_mesh(v))).collect();
+        }
+        if let Some(ref mut mats) = std_mats {
+            state.fern_material = Some(mats.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.86,
+                reflectance: 0.08,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            }));
+            state.shrub_material = Some(mats.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.88,
+                reflectance: 0.06,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            }));
+        }
 
         state.grass_task = Some(
             AsyncComputeTaskPool::get_or_init(TaskPool::default)
@@ -899,8 +1024,6 @@ fn prepare_vegetation_assets(
                 state.pine_pool.as_ref(),
                 state.oak_pool.as_ref(),
                 state.spruce_pool.as_ref(),
-                state.shrub_pool.as_ref(),
-                state.fern_pool.as_ref(),
             ];
             let all_loaded = handles
                 .into_iter()
@@ -1017,6 +1140,8 @@ pub fn despawn_forest_flora_on_exit(
 pub fn spawn_forest_flora_on_enter(
     mut commands: Commands,
     mut bg_pools: BackgroundPools,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut std_mats: ResMut<Assets<StandardMaterial>>,
     mut preload: ResMut<VegetationPreloadState>,
     existing_flora: Query<Entity, With<ForestFloraEntity>>,
 ) {
@@ -1025,14 +1150,13 @@ pub fn spawn_forest_flora_on_enter(
     }
 
     let tall_lod = tall_tree_lod_settings();
-    let low_lod = understory_lod_settings();
 
     let pine_pool = preload
         .pine_pool
         .get_or_insert_with(|| {
             let mut p = TreePreset::Pine.params();
             p.seed = 10_103;
-            bg_pools.build(&p, 5, f32::INFINITY, &tall_lod)
+            bg_pools.build(&p, 3, f32::INFINITY, &tall_lod)
         })
         .clone();
     let oak_pool = preload
@@ -1040,7 +1164,7 @@ pub fn spawn_forest_flora_on_enter(
         .get_or_insert_with(|| {
             let mut p = TreePreset::Oak.params();
             p.seed = 20_207;
-            bg_pools.build(&p, 5, f32::INFINITY, &tall_lod)
+            bg_pools.build(&p, 3, f32::INFINITY, &tall_lod)
         })
         .clone();
     let spruce_pool = preload
@@ -1048,36 +1172,53 @@ pub fn spawn_forest_flora_on_enter(
         .get_or_insert_with(|| {
             let mut p = TreePreset::Spruce.params();
             p.seed = 30_311;
-            bg_pools.build(&p, 4, f32::INFINITY, &tall_lod)
-        })
-        .clone();
-    let shrub_pool = preload
-        .shrub_pool
-        .get_or_insert_with(|| {
-            let mut p = TreePreset::Shrub.params();
-            p.seed = 40_409;
-            let age = 0.72 * p.mature_at();
-            bg_pools.build(&p, 4, age, &low_lod)
-        })
-        .clone();
-    let fern_pool = preload
-        .fern_pool
-        .get_or_insert_with(|| {
-            let mut p = TreePreset::Fern.params();
-            p.seed = 50_513;
-            let age = p.mature_at();
-            bg_pools.build(&p, 4, age, &low_lod)
+            bg_pools.build(&p, 3, f32::INFINITY, &tall_lod)
         })
         .clone();
 
-    // 1. Dense tall canopy forest via Bridson's Poisson Disk Sampling + GPU-instanced TreePool
+    if preload.fern_meshes.is_empty() {
+        preload.fern_meshes = (0..3).map(|v| meshes.add(build_static_fern_mesh(v))).collect();
+    }
+    if preload.shrub_meshes.is_empty() {
+        preload.shrub_meshes = (0..3).map(|v| meshes.add(build_static_shrub_mesh(v))).collect();
+    }
+    let fern_mat = preload
+        .fern_material
+        .get_or_insert_with(|| {
+            std_mats.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.86,
+                reflectance: 0.08,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    let shrub_mat = preload
+        .shrub_material
+        .get_or_insert_with(|| {
+            std_mats.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.88,
+                reflectance: 0.06,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    let fern_meshes = preload.fern_meshes.clone();
+    let shrub_meshes = preload.shrub_meshes.clone();
+
+    // 1. Dense tall canopy forest via Bridson's Poisson Disk Sampling + GPU-instanced TreePool (3 variants each)
     let tree_spacing = if cfg!(target_os = "android") {
-        4.2_f32
+        4.0_f32
     } else {
-        3.6_f32
+        3.4_f32
     };
     let tree_candidates =
-        bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, 1_800);
+        bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, 3_200);
     let mut tree_rng = FastRng::from_seed(2026_0912);
     let max_tilt_rad = 3.5_f32.to_radians();
 
@@ -1121,22 +1262,22 @@ pub fn spawn_forest_flora_on_enter(
             },
             ForestFloraEntity,
         ));
-        let tree_max_dist = if cfg!(target_os = "android") { 48.0_f32 } else { 62.0_f32 };
+        let tree_max_dist = if cfg!(target_os = "android") { 50.0_f32 } else { 65.0_f32 };
         tree_cmd.insert(FloraCullable {
             center: pos,
             max_dist_sq: tree_max_dist * tree_max_dist,
             is_tall_tree: true,
         });
-        if pos.length_squared() > 28.0 * 28.0 {
+        if pos.length_squared() > 22.0 * 22.0 {
             tree_cmd.insert(NotShadowCaster);
         }
     }
 
     // 2. Dense understory shrubs & forest ferns around trees and clearings (instanced, no shadow cost)
     let understory_limit = if cfg!(target_os = "android") {
-        220_usize
+        320_usize
     } else {
-        420_usize
+        620_usize
     };
     let mut understory_count = 0_usize;
     for (t_idx, tree_pos) in placed_trees.iter().enumerate() {
@@ -1148,7 +1289,7 @@ pub fn spawn_forest_flora_on_enter(
             if understory_count >= understory_limit {
                 break;
             }
-            if !tree_rng.gen_bool(0.76) {
+            if !tree_rng.gen_bool(0.78) {
                 continue;
             }
             let angle = tree_rng.range_f32(0.0, TAU);
@@ -1163,28 +1304,27 @@ pub fn spawn_forest_flora_on_enter(
                 continue;
             }
             let is_fern = (t_idx + b_idx) % 2 == 0;
-            let pool = if is_fern {
-                fern_pool.clone()
+            let v_idx = (t_idx * 7 + b_idx) % 3;
+            let (mesh, mat) = if is_fern {
+                (fern_meshes[v_idx].clone(), fern_mat.clone())
             } else {
-                shrub_pool.clone()
+                (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let by = terrain_height_at(bx, bz) - 0.06;
+            let by = terrain_height_at(bx, bz) - 0.05;
             let s_xz = if is_fern {
-                tree_rng.range_f32(0.80, 1.35)
+                tree_rng.range_f32(0.90, 1.45)
             } else {
-                tree_rng.range_f32(0.65, 1.15)
+                tree_rng.range_f32(0.75, 1.25)
             };
             let s_y = if is_fern {
-                tree_rng.range_f32(0.75, 1.25)
+                tree_rng.range_f32(0.85, 1.35)
             } else {
-                tree_rng.range_f32(0.55, 0.95)
+                tree_rng.range_f32(0.65, 1.05)
             };
 
             commands.spawn((
-                PooledTree {
-                    pool,
-                    variant: (t_idx * 7 + b_idx) as u32,
-                },
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
                 NotShadowCaster,
                 Transform::from_xyz(bx, by, bz)
                     .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
@@ -1192,7 +1332,7 @@ pub fn spawn_forest_flora_on_enter(
                 Visibility::Inherited,
                 FloraCullable {
                     center: Vec2::new(bx, bz),
-                    max_dist_sq: 38.0 * 38.0,
+                    max_dist_sq: 36.0 * 36.0,
                     is_tall_tree: false,
                 },
                 ForestFloraEntity,
@@ -1201,11 +1341,11 @@ pub fn spawn_forest_flora_on_enter(
         }
     }
 
-    // 3. Lush ferns & shrubs flanking the dirt patrol trail (x in [2.1..4.3], z in [11.0..74.0])
-    for step in 0..32 {
+    // 3. Lush static ferns & shrubs flanking the dirt patrol trail (x in [2.1..4.3], z in [11.0..74.0])
+    for step in 0..36 {
         let z = 11.0 + step as f32 * 2.0 + tree_rng.range_f32(-0.5, 0.5);
         for side in [-1.0_f32, 1.0_f32] {
-            if tree_rng.gen_bool(0.28) {
+            if tree_rng.gen_bool(0.25) {
                 continue;
             }
             let x = side * tree_rng.range_f32(2.05, 4.30);
@@ -1213,20 +1353,19 @@ pub fn spawn_forest_flora_on_enter(
                 continue;
             }
             let is_fern = (step + if side > 0.0 { 1 } else { 0 }) % 2 == 0;
-            let pool = if is_fern {
-                fern_pool.clone()
+            let v_idx = (step * 3 + if side > 0.0 { 1 } else { 0 }) % 3;
+            let (mesh, mat) = if is_fern {
+                (fern_meshes[v_idx].clone(), fern_mat.clone())
             } else {
-                shrub_pool.clone()
+                (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let y = terrain_height_at(x, z) - 0.06;
-            let s_xz = tree_rng.range_f32(0.75, 1.25);
-            let s_y = tree_rng.range_f32(0.60, 1.05);
+            let y = terrain_height_at(x, z) - 0.05;
+            let s_xz = tree_rng.range_f32(0.85, 1.35);
+            let s_y = tree_rng.range_f32(0.70, 1.15);
 
             commands.spawn((
-                PooledTree {
-                    pool,
-                    variant: (step * 3 + if side > 0.0 { 1 } else { 0 }) as u32,
-                },
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
                 NotShadowCaster,
                 Transform::from_xyz(x, y, z)
                     .with_rotation(Quat::from_rotation_y(tree_rng.range_f32(0.0, TAU)))
@@ -1234,7 +1373,7 @@ pub fn spawn_forest_flora_on_enter(
                 Visibility::Inherited,
                 FloraCullable {
                     center: Vec2::new(x, z),
-                    max_dist_sq: 38.0 * 38.0,
+                    max_dist_sq: 36.0 * 36.0,
                     is_tall_tree: false,
                 },
                 ForestFloraEntity,

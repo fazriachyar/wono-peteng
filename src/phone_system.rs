@@ -331,6 +331,7 @@ struct HudTopPromptText;
 
 #[derive(Resource, Clone)]
 struct InvItemIcons {
+    flashlight: Handle<Image>,
     ration: Handle<Image>,
     safe_forage: Handle<Image>,
     toxic_forage: Handle<Image>,
@@ -437,6 +438,26 @@ fn setup_phone_hud(
     *hud_spawned = true;
 
     let icons = InvItemIcons {
+        flashlight: build_pixel_icon(&mut images, |x, y| {
+            let d = x as i32 + y as i32;
+            let diff = (x as i32 - y as i32).abs();
+            // Angled flashlight: yellow lens top-right, dark metallic handle bottom-left
+            if (10..=13).contains(&x) && (2..=5).contains(&y) && d <= 16 {
+                if x >= 11 && y <= 4 {
+                    [255, 238, 120, 255]
+                } else {
+                    [196, 178, 86, 255]
+                }
+            } else if (3..=11).contains(&x) && (4..=12).contains(&y) && diff <= 2 && d >= 10 && d <= 20 {
+                if (8..=10).contains(&x) && (5..=7).contains(&y) {
+                    [150, 162, 172, 255]
+                } else {
+                    [58, 66, 74, 255]
+                }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }),
         ration: build_pixel_icon(&mut images, |x, y| {
             if (3..=12).contains(&x) && (4..=12).contains(&y) {
                 if x == 3 || x == 12 || y == 4 || y == 12 {
@@ -731,7 +752,8 @@ fn setup_phone_hud(
                 Pickable::IGNORE,
             ))
             .with_children(|bar| {
-                for slot in 0..4usize {
+                for slot in 0..5usize {
+                    let is_flashlight_slot = slot == 0;
                     bar.spawn((
                         Button,
                         Interaction::None,
@@ -765,18 +787,26 @@ fn setup_phone_hud(
                             Pickable::IGNORE,
                         ));
                         cell.spawn((
-                            ImageNode::new(icons.ration.clone()),
+                            ImageNode::new(if is_flashlight_slot {
+                                icons.flashlight.clone()
+                            } else {
+                                icons.ration.clone()
+                            }),
                             Node {
                                 width: Val::Px(34.0),
                                 height: Val::Px(34.0),
                                 ..default()
                             },
-                            Visibility::Hidden,
+                            if is_flashlight_slot {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
                             Pickable::IGNORE,
                             HudInvIcon(slot),
                         ));
                         cell.spawn((
-                            Text::new(""),
+                            Text::new(if is_flashlight_slot { "OFF" } else { "" }),
                             TextFont {
                                 font_size: FontSize::Px(11.0),
                                 ..default()
@@ -3407,6 +3437,7 @@ fn sync_hud_overlay(
 
 #[derive(SystemParam)]
 struct HungerInvHudQueries<'w, 's> {
+    flashlight_q: Query<'w, 's, &'static crate::player::RightFlashlightArm>,
     hotbar_q: Query<
         'w,
         's,
@@ -3505,10 +3536,11 @@ fn sync_hunger_and_inventory_hud(
     phone: Res<PhoneState>,
     contextual: Option<Res<ContextualTarget>>,
     icons: Option<Res<InvItemIcons>>,
+    mut controls: ResMut<PlayerControls>,
     mut mission: ResMut<MissionState>,
     mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
-    mut prev_pressed: Local<[bool; 4]>,
+    mut prev_pressed: Local<[bool; 5]>,
     mut q: HungerInvHudQueries,
 ) {
     let show_hud = *phase == GamePhase::Playing && !paused.0 && !phone.is_open;
@@ -3543,19 +3575,27 @@ fn sync_hunger_and_inventory_hud(
     }
 
     if !show_hud {
-        *prev_pressed = [false; 4];
+        *prev_pressed = [false; 5];
         return;
     }
 
+    let flashlight_on = q.flashlight_q.single().is_ok_and(|arm| arm.is_on);
+
     for (btn, interaction, mut bg) in &mut q.inv_btn_q {
-        let slot = btn.0.min(3);
+        let slot = btn.0.min(4);
         let is_pressed = *interaction == Interaction::Pressed;
         if is_pressed && !prev_pressed[slot] {
-            crate::player::use_inventory_slot(slot, &mut inv, &mut mission, &mut stamina);
+            if slot == 0 {
+                controls.flashlight_slot_toggled = true;
+            } else {
+                crate::player::use_inventory_slot(slot - 1, &mut inv, &mut mission, &mut stamina);
+            }
         }
         prev_pressed[slot] = is_pressed;
         bg.0 = if is_pressed {
             Color::srgba(0.18, 0.34, 0.24, 0.90)
+        } else if slot == 0 && flashlight_on {
+            Color::srgba(0.24, 0.28, 0.12, 0.86)
         } else if *interaction == Interaction::Hovered {
             Color::srgba(0.10, 0.16, 0.14, 0.84)
         } else {
@@ -3586,7 +3626,10 @@ fn sync_hunger_and_inventory_hud(
 
     if let Some(ref icons) = icons {
         for (icon_slot, mut img_node, mut vis) in &mut q.inv_icon_q {
-            if let Some(item) = inv.slots.get(icon_slot.0).and_then(|s| *s) {
+            if icon_slot.0 == 0 {
+                img_node.image = icons.flashlight.clone();
+                *vis = Visibility::Inherited;
+            } else if let Some(item) = inv.slots.get(icon_slot.0 - 1).and_then(|s| *s) {
                 img_node.image = match item.kind {
                     InvItemKind::Ration => icons.ration.clone(),
                     InvItemKind::SafeForage => icons.safe_forage.clone(),
@@ -3602,7 +3645,13 @@ fn sync_hunger_and_inventory_hud(
     }
 
     for (slot_lbl, mut txt) in &mut q.inv_txt_q {
-        if let Some(item) = inv.slots.get(slot_lbl.0).and_then(|s| *s) {
+        if slot_lbl.0 == 0 {
+            txt.0 = if flashlight_on {
+                "ON".to_string()
+            } else {
+                "OFF".to_string()
+            };
+        } else if let Some(item) = inv.slots.get(slot_lbl.0 - 1).and_then(|s| *s) {
             txt.0 = if item.count > 1 {
                 format!("x{}", item.count)
             } else {

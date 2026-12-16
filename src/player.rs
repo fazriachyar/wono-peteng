@@ -107,6 +107,7 @@ pub struct PlayerControls {
     pub sprint_pressed: bool,
     pub interact_just_pressed: bool,
     pub flashlight_just_pressed: bool,
+    pub flashlight_slot_toggled: bool,
     pub phone_just_pressed: bool,
     pub camera_just_pressed: bool,
     pub submit_just_pressed: bool,
@@ -432,7 +433,7 @@ fn collect_desktop_controls(
     }
 
     controls.interact_just_pressed = keys.just_pressed(KeyCode::KeyE);
-    controls.flashlight_just_pressed = keys.just_pressed(KeyCode::KeyF);
+    controls.flashlight_just_pressed = keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Digit1);
     controls.phone_just_pressed =
         keys.just_pressed(KeyCode::KeyH) || keys.just_pressed(KeyCode::Tab);
     controls.camera_just_pressed = keys.just_pressed(KeyCode::KeyC);
@@ -1158,13 +1159,13 @@ fn update_sleep_deprivation(
     }
     let dt = time.delta_secs();
 
-    if keys.just_pressed(KeyCode::Digit1) {
+    if keys.just_pressed(KeyCode::Digit2) {
         use_inventory_slot(0, &mut inv, &mut mission, &mut stamina);
-    } else if keys.just_pressed(KeyCode::Digit2) {
-        use_inventory_slot(1, &mut inv, &mut mission, &mut stamina);
     } else if keys.just_pressed(KeyCode::Digit3) {
-        use_inventory_slot(2, &mut inv, &mut mission, &mut stamina);
+        use_inventory_slot(1, &mut inv, &mut mission, &mut stamina);
     } else if keys.just_pressed(KeyCode::Digit4) {
+        use_inventory_slot(2, &mut inv, &mut mission, &mut stamina);
+    } else if keys.just_pressed(KeyCode::Digit5) {
         use_inventory_slot(3, &mut inv, &mut mission, &mut stamina);
     }
 
@@ -1981,7 +1982,7 @@ fn update_contextual_target(
 fn handle_world_interactions(
     mut commands: Commands,
     game_assets: Res<GameAssets>,
-    controls: Res<PlayerControls>,
+    mut controls: ResMut<PlayerControls>,
     phase: Res<GamePhase>,
     phone: Res<PhoneState>,
     mats: Res<GameMaterials>,
@@ -2006,7 +2007,8 @@ fn handle_world_interactions(
             "Patroli selesai dan laporan terkirim. Ambil Kabel Daya di dekat genset.".to_string();
     }
 
-    if controls.flashlight_just_pressed {
+    if controls.flashlight_just_pressed || controls.flashlight_slot_toggled {
+        controls.flashlight_slot_toggled = false;
         if let Ok(mut arm) = queries.flashlight_arm.single_mut() {
             arm.is_on = !arm.is_on;
             if let Ok(mut beam) = queries.flashlight_beam.single_mut() {
