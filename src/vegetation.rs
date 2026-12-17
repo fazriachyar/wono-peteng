@@ -531,18 +531,18 @@ fn bridson_poisson_region(
 /// Uses flat i32 sentinel grid and SplitMix64 FastRng for maximum throughput.
 fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32, is_ch2: bool) -> Vec<(f32, f32)> {
     let min_dist = if cfg!(target_os = "android") {
-        0.15_f32
+        0.138_f32
     } else {
-        0.125_f32
+        0.11_f32
     };
     let min_dist_sq = min_dist * min_dist;
     let cell_size = min_dist / std::f32::consts::SQRT_2;
     let grid_dim = (CHUNK_SIZE_METERS / cell_size).ceil() as usize + 1;
     let mut grid: Vec<i32> = vec![-1; grid_dim * grid_dim];
     let max_samples = if cfg!(target_os = "android") {
-        1_100_usize
+        1_250_usize
     } else {
-        1_650_usize
+        2_150_usize
     };
     let mut samples: Vec<(f32, f32)> = Vec::with_capacity(max_samples);
     let mut active: Vec<usize> = Vec::with_capacity(256);
@@ -635,7 +635,7 @@ fn bridson_poisson_chunk(center_x: f32, center_z: f32, gx: i32, gz: i32, is_ch2:
         if excl < 0.0 {
             continue;
         }
-        let density = fbm_density(wx, wz);
+        let density = (0.38 + fbm_density(wx, wz) * 0.62).clamp(0.38, 1.0);
         if rng.next_f32() > density {
             continue;
         }
@@ -660,12 +660,17 @@ fn build_grass_chunk_mesh(
         return None;
     }
 
-    let blades_per_clump = 3_usize;
+    let blades_per_clump = if cfg!(target_os = "android") {
+        3_usize
+    } else {
+        4_usize
+    };
     let two_segment = true;
     let verts_per_blade = if two_segment { 5_usize } else { 7_usize };
     let tris_per_blade = if two_segment { 9_usize } else { 15_usize };
 
-    let total_blades = clumps.len() * blades_per_clump;
+    // Extra capacity for lightweight low-poly tropical forest fern clusters (~10% of clumps, 0 extra draw calls)
+    let total_blades = clumps.len() * blades_per_clump + (clumps.len() / 3);
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(total_blades * verts_per_blade);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity(total_blades * verts_per_blade);
     let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(total_blades * verts_per_blade);
@@ -691,9 +696,9 @@ fn build_grass_chunk_mesh(
             let right_x = -dir_z;
             let right_z = dir_x;
 
-            let blade_h = rng.range_f32(0.28, 0.72);
-            let blade_w = rng.range_f32(0.042, 0.072);
-            let bend = rng.range_f32(0.06, 0.22);
+            let blade_h = rng.range_f32(0.34, 0.88);
+            let blade_w = rng.range_f32(0.064, 0.108);
+            let bend = rng.range_f32(0.09, 0.28);
             let dry_tint = rng.next_f32();
             let lush_tint = rng.next_f32();
 
@@ -1112,6 +1117,77 @@ fn build_static_shrub_mesh(variant: usize) -> Mesh {
                 [0.90, 0.98 + g_var, 0.82, 1.0],
             ]);
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+
+        // ~9% of clumps also sprout a low-poly 4-frond tropical forest fern (zero extra draw calls)
+        if rng.next_f32() < 0.09 {
+            let fx = lx_c;
+            let fz = lz_c;
+            let wx = center_x + fx;
+            let wz = center_z + fz;
+            let ground_y = if is_ch2 {
+                ch2_terrain_height_at(wx, wz)
+            } else {
+                terrain_height_at(wx, wz)
+            };
+            let base_yaw = rng.range_f32(0.0, TAU);
+            let fern_root = [0.032, 0.078, 0.024, 1.0];
+            let fern_mid = [0.065, 0.195, 0.052, 1.0];
+            let fern_tip = [0.125, 0.285, 0.075, 1.0];
+
+            for f_i in 0..4 {
+                let fyaw = base_yaw + (f_i as f32) * (TAU * 0.25) + rng.range_f32(-0.22, 0.22);
+                let (dir_z, dir_x) = fyaw.sin_cos();
+                let right_x = -dir_z;
+                let right_z = dir_x;
+                let fh = rng.range_f32(0.32, 0.56);
+                let fw = rng.range_f32(0.14, 0.22);
+                let fbend = rng.range_f32(0.34, 0.52);
+
+                let b_idx = positions.len() as u32;
+                let n_up = Vec3::new(dir_x * 0.25, 0.96, dir_z * 0.25).normalize().to_array();
+                let seg_t = [0.0_f32, 0.52];
+                let seg_w = [0.45_f32, 1.0];
+                let seg_c = [fern_root, fern_mid];
+                for s in 0..2 {
+                    let t = seg_t[s];
+                    let hw = fw * 0.5 * seg_w[s];
+                    let fwd = fbend * t;
+                    let cx = fx + dir_x * fwd;
+                    let cy = ground_y + fh * (t * 1.15 - 0.15 * t * t);
+                    let cz = fz + dir_z * fwd;
+                    let p_l = [cx - right_x * hw, cy, cz - right_z * hw];
+                    let p_r = [cx + right_x * hw, cy, cz + right_z * hw];
+                    min_pt = min_pt.min(Vec3A::from(p_l)).min(Vec3A::from(p_r));
+                    max_pt = max_pt.max(Vec3A::from(p_l)).max(Vec3A::from(p_r));
+                    positions.push(p_l);
+                    positions.push(p_r);
+                    normals.push(n_up);
+                    normals.push(n_up);
+                    uvs.push([0.0, t]);
+                    uvs.push([1.0, t]);
+                    colors.push(seg_c[s]);
+                    colors.push(seg_c[s]);
+                }
+                let p_tip = [fx + dir_x * fbend * 1.12, ground_y + fh * 0.82, fz + dir_z * fbend * 1.12];
+                min_pt = min_pt.min(Vec3A::from(p_tip));
+                max_pt = max_pt.max(Vec3A::from(p_tip));
+                positions.push(p_tip);
+                normals.push(n_up);
+                uvs.push([0.5, 1.0]);
+                colors.push(fern_tip);
+                indices.extend_from_slice(&[
+                    b_idx,
+                    b_idx + 1,
+                    b_idx + 2,
+                    b_idx + 1,
+                    b_idx + 3,
+                    b_idx + 2,
+                    b_idx + 2,
+                    b_idx + 3,
+                    b_idx + 4,
+                ]);
+            }
         }
     }
 

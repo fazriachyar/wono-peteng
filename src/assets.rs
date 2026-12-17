@@ -87,6 +87,21 @@ pub struct GameAssets {
     pub village_wood_aged: Option<Handle<Image>>,
     pub village_house_wall: Option<Handle<Image>>,
     pub village_door_wood: Option<Handle<Image>>,
+    pub ui_btn_sprint: Option<Handle<Image>>,
+    pub ui_btn_interact: Option<Handle<Image>>,
+    pub ui_btn_phone: Option<Handle<Image>>,
+    pub ui_btn_pause: Option<Handle<Image>>,
+    pub ui_btn_quest: Option<Handle<Image>>,
+    pub item_icon_flashlight: Option<Handle<Image>>,
+    pub item_icon_ration: Option<Handle<Image>>,
+    pub item_icon_berry: Option<Handle<Image>>,
+    pub item_icon_mushroom: Option<Handle<Image>>,
+    pub item_icon_medkit: Option<Handle<Image>>,
+    pub item_icon_fuel: Option<Handle<Image>>,
+    pub item_icon_herb: Option<Handle<Image>>,
+    pub item_icon_honey: Option<Handle<Image>>,
+    pub item_icon_bamboo_water: Option<Handle<Image>>,
+    pub item_icon_resin: Option<Handle<Image>>,
     pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
@@ -120,6 +135,21 @@ impl GameAssets {
             village_wood_aged: None,
             village_house_wall: None,
             village_door_wood: None,
+            ui_btn_sprint: None,
+            ui_btn_interact: None,
+            ui_btn_phone: None,
+            ui_btn_pause: None,
+            ui_btn_quest: None,
+            item_icon_flashlight: None,
+            item_icon_ration: None,
+            item_icon_berry: None,
+            item_icon_mushroom: None,
+            item_icon_medkit: None,
+            item_icon_fuel: None,
+            item_icon_herb: None,
+            item_icon_honey: None,
+            item_icon_bamboo_water: None,
+            item_icon_resin: None,
             grass_wind_shader: None,
             audio: HashMap::new(),
         }
@@ -147,6 +177,21 @@ impl GameAssets {
             self.village_wood_aged.as_ref(),
             self.village_house_wall.as_ref(),
             self.village_door_wood.as_ref(),
+            self.ui_btn_sprint.as_ref(),
+            self.ui_btn_interact.as_ref(),
+            self.ui_btn_phone.as_ref(),
+            self.ui_btn_pause.as_ref(),
+            self.ui_btn_quest.as_ref(),
+            self.item_icon_flashlight.as_ref(),
+            self.item_icon_ration.as_ref(),
+            self.item_icon_berry.as_ref(),
+            self.item_icon_mushroom.as_ref(),
+            self.item_icon_medkit.as_ref(),
+            self.item_icon_fuel.as_ref(),
+            self.item_icon_herb.as_ref(),
+            self.item_icon_honey.as_ref(),
+            self.item_icon_bamboo_water.as_ref(),
+            self.item_icon_resin.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -351,6 +396,21 @@ impl FromWorld for GameAssets {
         let village_wood_aged = load_optional(asset_server, "textures/village_wood_aged.png");
         let village_house_wall = load_optional(asset_server, "textures/village_house_wall.png");
         let village_door_wood = load_optional(asset_server, "textures/village_door_wood.png");
+        let ui_btn_sprint = load_optional(asset_server, "textures/ui/btn_sprint.png");
+        let ui_btn_interact = load_optional(asset_server, "textures/ui/btn_interact.png");
+        let ui_btn_phone = load_optional(asset_server, "textures/ui/btn_phone.png");
+        let ui_btn_pause = load_optional(asset_server, "textures/ui/btn_pause.png");
+        let ui_btn_quest = load_optional(asset_server, "textures/ui/btn_quest.png");
+        let item_icon_flashlight = load_optional(asset_server, "textures/items/item_flashlight.png");
+        let item_icon_ration = load_optional(asset_server, "textures/items/item_ration.png");
+        let item_icon_berry = load_optional(asset_server, "textures/items/item_berry.png");
+        let item_icon_mushroom = load_optional(asset_server, "textures/items/item_mushroom.png");
+        let item_icon_medkit = load_optional(asset_server, "textures/items/item_medkit.png");
+        let item_icon_fuel = load_optional(asset_server, "textures/items/item_fuel.png");
+        let item_icon_herb = load_optional(asset_server, "textures/items/item_herb.png");
+        let item_icon_honey = load_optional(asset_server, "textures/items/item_honey.png");
+        let item_icon_bamboo_water = load_optional(asset_server, "textures/items/item_bamboo_water.png");
+        let item_icon_resin = load_optional(asset_server, "textures/items/item_resin.png");
         let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let stinger_handle = load_optional(asset_server, "audio/jumpscare_stinger.wav");
@@ -398,6 +458,21 @@ impl FromWorld for GameAssets {
             village_wood_aged,
             village_house_wall,
             village_door_wood,
+            ui_btn_sprint,
+            ui_btn_interact,
+            ui_btn_phone,
+            ui_btn_pause,
+            ui_btn_quest,
+            item_icon_flashlight,
+            item_icon_ration,
+            item_icon_berry,
+            item_icon_mushroom,
+            item_icon_medkit,
+            item_icon_fuel,
+            item_icon_herb,
+            item_icon_honey,
+            item_icon_bamboo_water,
+            item_icon_resin,
             grass_wind_shader,
             audio,
         }

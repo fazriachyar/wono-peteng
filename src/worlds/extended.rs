@@ -18,6 +18,9 @@ use crate::{
     PendingStartTarget, WorldExtendedEntity,
 };
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorldExtendedSystems;
+
 pub struct WorldExtendedPlugin;
 
 impl Plugin for WorldExtendedPlugin {
@@ -27,12 +30,17 @@ impl Plugin for WorldExtendedPlugin {
             (
                 despawn_world_extended_on_switch,
                 spawn_world_extended.run_if(is_extended_world_active),
-                update_base_hub_supply_and_expedition.run_if(is_ch1_base_active),
-                update_extended_world_interactions.run_if(is_extended_world_active),
+                update_base_hub_supply_and_expedition
+                    .run_if(is_ch1_base_active)
+                    .after(crate::player::update_contextual_target),
+                update_extended_world_interactions
+                    .run_if(is_extended_world_active)
+                    .after(crate::player::update_contextual_target),
                 animate_village_doors.run_if(is_extended_world_active),
                 update_extended_atmosphere.run_if(is_extended_world_active),
                 debug_world_travel_shortcuts,
             )
+                .in_set(WorldExtendedSystems)
                 .run_if(crate::game_has_started),
         );
     }
@@ -475,7 +483,12 @@ fn update_base_hub_supply_and_expedition(
         }
         if ext.road_supply_available && !ext.carrying_supply_crate {
             let to_crate = crate_tf.translation - eye;
-            if to_crate.length() <= 3.2 && to_crate.normalize_or_zero().dot(forward) >= 0.78 {
+            let flat_to = Vec2::new(crate_tf.translation.x - p_tf.translation.x, crate_tf.translation.z - p_tf.translation.z);
+            let flat_fwd = Vec2::new(forward.x, forward.z).normalize_or_zero();
+            let flat_dist = flat_to.length();
+            let aim_ok = to_crate.normalize_or_zero().dot(forward) >= 0.50
+                || (flat_dist <= 2.6 && flat_to.normalize_or_zero().dot(flat_fwd) >= 0.40);
+            if to_crate.length() <= 4.2 && aim_ok {
                 contextual.label = Some("Angkut Peti Supply Jalan Aspal");
                 if controls.interact_just_pressed {
                     ext.road_supply_available = false;
@@ -492,7 +505,11 @@ fn update_base_hub_supply_and_expedition(
     // 2. Rak Logistik Base di Pos Sektor IV (membongkar peti supply & membuka alat ekspedisi)
     if let Ok(drop_tf) = q.dropoff_q.single() {
         let to_drop = drop_tf.translation - eye;
-        if to_drop.length() <= 3.0 && to_drop.normalize_or_zero().dot(forward) >= 0.78 {
+        let flat_to = Vec2::new(drop_tf.translation.x - p_tf.translation.x, drop_tf.translation.z - p_tf.translation.z);
+        let flat_fwd = Vec2::new(forward.x, forward.z).normalize_or_zero();
+        let drop_aim_ok = to_drop.normalize_or_zero().dot(forward) >= 0.52
+            || (flat_to.length() <= 2.5 && flat_to.normalize_or_zero().dot(flat_fwd) >= 0.42);
+        if to_drop.length() <= 3.8 && drop_aim_ok {
             if ext.carrying_supply_crate {
                 contextual.label = Some("Bongkar Peti Supply di Base Pos");
                 if controls.interact_just_pressed {

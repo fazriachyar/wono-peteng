@@ -353,6 +353,10 @@ struct InvItemIcons {
     toxic_forage: Handle<Image>,
     medkit: Handle<Image>,
     fuel: Handle<Image>,
+    forest_herb: Handle<Image>,
+    wild_honey: Handle<Image>,
+    bamboo_water: Handle<Image>,
+    pine_resin: Handle<Image>,
 }
 
 fn build_pixel_icon(images: &mut Assets<Image>, draw: impl Fn(usize, usize) -> [u8; 4]) -> Handle<Image> {
@@ -650,98 +654,56 @@ fn setup_phone_hud(
     }
     *hud_spawned = true;
 
+    let fallback_icon = |images: &mut Assets<Image>, col: [u8; 4]| {
+        build_pixel_icon(images, move |x, y| {
+            if (3..=12).contains(&x) && (3..=12).contains(&y) {
+                col
+            } else {
+                [0, 0, 0, 0]
+            }
+        })
+    };
     let icons = InvItemIcons {
-        flashlight: build_pixel_icon(&mut images, |x, y| {
-            let d = x as i32 + y as i32;
-            let diff = (x as i32 - y as i32).abs();
-            // Angled flashlight: yellow lens top-right, dark metallic handle bottom-left
-            if (10..=13).contains(&x) && (2..=5).contains(&y) && d <= 16 {
-                if x >= 11 && y <= 4 {
-                    [255, 238, 120, 255]
-                } else {
-                    [196, 178, 86, 255]
-                }
-            } else if (3..=11).contains(&x) && (4..=12).contains(&y) && diff <= 2 && d >= 10 && d <= 20 {
-                if (8..=10).contains(&x) && (5..=7).contains(&y) {
-                    [150, 162, 172, 255]
-                } else {
-                    [58, 66, 74, 255]
-                }
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
-        ration: build_pixel_icon(&mut images, |x, y| {
-            if (3..=12).contains(&x) && (4..=12).contains(&y) {
-                if x == 3 || x == 12 || y == 4 || y == 12 {
-                    [78, 56, 36, 255]
-                } else if y == 7 {
-                    [204, 168, 92, 255]
-                } else {
-                    [154, 118, 72, 255]
-                }
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
-        safe_forage: build_pixel_icon(&mut images, |x, y| {
-            let dx = x as i32 - 8;
-            let dy = y as i32 - 6;
-            if y <= 8 && dx * dx + dy * dy <= 22 {
-                [198, 146, 76, 255]
-            } else if (6..=9).contains(&x) && (8..=13).contains(&y) {
-                [226, 214, 186, 255]
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
-        toxic_forage: build_pixel_icon(&mut images, |x, y| {
-            let dx = x as i32 - 8;
-            let dy = y as i32 - 6;
-            if y <= 8 && dx * dx + dy * dy <= 22 {
-                if (x == 6 && y == 5) || (x == 10 && y == 6) || (x == 8 && y == 3) {
-                    [245, 240, 230, 255]
-                } else {
-                    [208, 36, 36, 255]
-                }
-            } else if (6..=9).contains(&x) && (8..=13).contains(&y) {
-                [218, 206, 188, 255]
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
-        medkit: build_pixel_icon(&mut images, |x, y| {
-            if (2..=13).contains(&x) && (4..=13).contains(&y) {
-                if ((7..=8).contains(&x) && (6..=11).contains(&y))
-                    || ((5..=10).contains(&x) && (8..=9).contains(&y))
-                {
-                    [210, 34, 34, 255]
-                } else if x == 2 || x == 13 || y == 4 || y == 13 {
-                    [165, 175, 180, 255]
-                } else {
-                    [238, 242, 245, 255]
-                }
-            } else if (6..=9).contains(&x) && y == 3 {
-                [140, 148, 154, 255]
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
-        fuel: build_pixel_icon(&mut images, |x, y| {
-            if (4..=12).contains(&x) && (4..=13).contains(&y) {
-                if x == 4 || x == 12 || y == 4 || y == 13 {
-                    [130, 26, 22, 255]
-                } else if (6..=10).contains(&x) && (7..=10).contains(&y) && (x == y || x + y == 16) {
-                    [235, 190, 70, 255]
-                } else {
-                    [204, 44, 34, 255]
-                }
-            } else if (5..=7).contains(&x) && (2..=3).contains(&y) {
-                [220, 180, 56, 255]
-            } else {
-                [0, 0, 0, 0]
-            }
-        }),
+        flashlight: assets
+            .item_icon_flashlight
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [235, 220, 120, 255])),
+        ration: assets
+            .item_icon_ration
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [175, 132, 74, 255])),
+        safe_forage: assets
+            .item_icon_berry
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [104, 82, 198, 255])),
+        toxic_forage: assets
+            .item_icon_mushroom
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [212, 54, 48, 255])),
+        medkit: assets
+            .item_icon_medkit
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [235, 238, 240, 255])),
+        fuel: assets
+            .item_icon_fuel
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [204, 44, 34, 255])),
+        forest_herb: assets
+            .item_icon_herb
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [56, 158, 72, 255])),
+        wild_honey: assets
+            .item_icon_honey
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [232, 168, 42, 255])),
+        bamboo_water: assets
+            .item_icon_bamboo_water
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [108, 178, 86, 255])),
+        pine_resin: assets
+            .item_icon_resin
+            .clone()
+            .unwrap_or_else(|| fallback_icon(&mut images, [216, 134, 36, 255])),
     };
     commands.insert_resource(icons.clone());
 
@@ -1154,32 +1116,44 @@ fn setup_phone_hud(
             Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(28.0),
+                top: Val::Px(26.0),
                 right: Val::Px(16.0),
-                width: Val::Px(38.0),
-                height: Val::Px(38.0),
+                width: Val::Px(42.0),
+                height: Val::Px(42.0),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.2)),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.4)),
+                border_radius: BorderRadius::all(Val::Px(21.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.04, 0.07, 0.06, 0.82)),
-            BorderColor::all(Color::srgba(0.36, 0.56, 0.44, 0.78)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.58)),
             Pickable::default(),
             HudPauseButton,
             PhoneUiAction::PauseGame,
         ))
         .with_children(|btn| {
-            btn.spawn((
-                Text::new("||"),
-                TextFont {
-                    font_size: FontSize::Px(15.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.92, 0.96, 0.93)),
-                Pickable::IGNORE,
-            ));
+            if let Some(ref icon) = assets.ui_btn_pause {
+                btn.spawn((
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        width: Val::Px(20.0),
+                        height: Val::Px(20.0),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+            } else {
+                btn.spawn((
+                    Text::new("||"),
+                    TextFont {
+                        font_size: FontSize::Px(15.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Pickable::IGNORE,
+                ));
+            }
         });
 
     commands
@@ -1188,23 +1162,35 @@ fn setup_phone_hud(
             Interaction::None,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(74.0),
+                top: Val::Px(76.0),
                 right: Val::Px(16.0),
-                height: Val::Px(32.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                height: Val::Px(34.0),
+                padding: UiRect::axes(Val::Px(11.0), Val::Px(5.0)),
+                column_gap: Val::Px(6.0),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.2)),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.4)),
+                border_radius: BorderRadius::all(Val::Px(17.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.82)),
-            BorderColor::all(Color::srgba(0.36, 0.64, 0.46, 0.80)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.56)),
             Pickable::default(),
             HudQuestToggleButton,
             PhoneUiAction::ToggleQuestPanel,
         ))
         .with_children(|btn| {
+            if let Some(ref icon) = assets.ui_btn_quest {
+                btn.spawn((
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        width: Val::Px(16.0),
+                        height: Val::Px(16.0),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+            }
             btn.spawn((
                 Text::new("Quest 0/4"),
                 TextFont {
@@ -5269,13 +5255,13 @@ fn sync_hunger_and_inventory_hud(
         }
         prev_pressed[slot] = is_pressed;
         let desired_col = if is_pressed {
-            Color::srgba(0.18, 0.34, 0.24, 0.90)
+            Color::srgba(1.0, 1.0, 1.0, 0.40)
         } else if slot == 0 && flashlight_on {
-            Color::srgba(0.24, 0.28, 0.12, 0.86)
+            Color::srgba(1.0, 0.96, 0.78, 0.34)
         } else if *interaction == Interaction::Hovered {
-            Color::srgba(0.10, 0.16, 0.14, 0.84)
+            Color::srgba(1.0, 1.0, 1.0, 0.30)
         } else {
-            Color::srgba(0.05, 0.07, 0.07, 0.72)
+            Color::srgba(1.0, 1.0, 1.0, 0.18)
         };
         if bg.0 != desired_col {
             bg.0 = desired_col;
@@ -5343,6 +5329,10 @@ fn sync_hunger_and_inventory_hud(
                         InvItemKind::ToxicForage => icons.toxic_forage.clone(),
                         InvItemKind::Medkit => icons.medkit.clone(),
                         InvItemKind::FuelJerrycan => icons.fuel.clone(),
+                        InvItemKind::ForestHerb => icons.forest_herb.clone(),
+                        InvItemKind::WildHoney => icons.wild_honey.clone(),
+                        InvItemKind::BambooWater => icons.bamboo_water.clone(),
+                        InvItemKind::PineResin => icons.pine_resin.clone(),
                     };
                     if *vis != Visibility::Inherited {
                         *vis = Visibility::Inherited;

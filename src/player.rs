@@ -93,9 +93,11 @@ impl Plugin for PlayerPlugin {
         )
         .add_systems(
             Update,
-            (collect_mobile_controls, sync_mobile_controls)
-                .chain()
-                .in_set(PlayerInputSet),
+            collect_mobile_controls.in_set(PlayerInputSet),
+        )
+        .add_systems(
+            PostUpdate,
+            sync_mobile_controls.run_if(crate::game_has_started),
         );
     }
 }
@@ -465,6 +467,7 @@ struct MobileInteractLabelText;
 fn setup_mobile_controls(
     mut commands: Commands,
     phase: Res<GamePhase>,
+    assets: Res<GameAssets>,
     mut controls_spawned: Local<bool>,
 ) {
     if phase.is_pregame() || *controls_spawned {
@@ -485,8 +488,8 @@ fn setup_mobile_controls(
                 border_radius: BorderRadius::all(Val::Px(72.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.10, 0.13, 0.16, 0.40)),
-            BorderColor::all(Color::srgba(0.75, 0.82, 0.88, 0.48)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.45)),
             MobileJoystickVisual,
         ))
         .with_children(|joystick| {
@@ -500,32 +503,53 @@ fn setup_mobile_controls(
                     border_radius: BorderRadius::all(Val::Px(27.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.75, 0.82, 0.88, 0.48)),
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.55)),
                 MobileJoystickVisual,
                 MobileJoystickKnob,
             ));
         });
 
-    // 2. Hold Sprint Button (Bottom-Right)
-    spawn_mobile_action_button(&mut commands, "LARI", MobileAction::Sprint, 24.0, 24.0, 74.0, 74.0);
-    // 3. Contextual Interact Button (Above Lari, hidden by default)
+    // 2. Hold Sprint Button (Bottom-Right, white translucent circular icon button)
+    spawn_mobile_action_button(
+        &mut commands,
+        "LARI",
+        assets.ui_btn_sprint.clone(),
+        MobileAction::Sprint,
+        24.0,
+        24.0,
+        74.0,
+        74.0,
+    );
+    // 3. Contextual Interact Button (Above Lari, hidden by default, white translucent pill + hand icon)
     spawn_mobile_action_button(
         &mut commands,
         "INTERAKSI",
+        assets.ui_btn_interact.clone(),
         MobileAction::Interact,
         24.0,
-        108.0,
-        136.0,
-        52.0,
+        112.0,
+        148.0,
+        54.0,
     );
-    // 4. Compact HP Button (Top-Right)
-    spawn_mobile_action_button(&mut commands, "HP", MobileAction::Phone, 62.0, 28.0, 52.0, 38.0);
+    // 4. Compact HP Button (Top-Right next to Pause, white translucent circular icon button)
+    spawn_mobile_action_button(
+        &mut commands,
+        "HP",
+        assets.ui_btn_phone.clone(),
+        MobileAction::Phone,
+        66.0,
+        26.0,
+        42.0,
+        42.0,
+    );
 }
 
 #[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
 fn spawn_mobile_action_button(
     commands: &mut Commands,
     label: &'static str,
+    icon: Option<Handle<Image>>,
     action: MobileAction,
     right: f32,
     y_offset: f32,
@@ -542,6 +566,13 @@ fn spawn_mobile_action_button(
     } else {
         Visibility::Visible
     };
+    let radius = height * 0.5;
+    let icon_px = match action {
+        MobileAction::Sprint => 40.0,
+        MobileAction::Interact => 26.0,
+        MobileAction::Phone => 22.0,
+        _ => 24.0,
+    };
     commands
         .spawn((
             Button,
@@ -555,28 +586,43 @@ fn spawn_mobile_action_button(
                 height: Val::Px(height),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                padding: UiRect::horizontal(Val::Px(8.0)),
+                column_gap: Val::Px(6.0),
+                padding: UiRect::horizontal(Val::Px(10.0)),
                 border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(12.0)),
+                border_radius: BorderRadius::all(Val::Px(radius)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.08, 0.09, 0.82)),
-            BorderColor::all(Color::srgba(0.58, 0.78, 0.66, 0.78)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.60)),
             visibility,
             MobileActionButton(action),
         ))
         .with_children(|button| {
-            let mut text_cmd = button.spawn((
-                Text::new(label),
-                TextFont {
-                    font_size: FontSize::Px(13.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.92, 0.96, 0.93)),
-                Pickable::IGNORE,
-            ));
-            if matches!(action, MobileAction::Interact) {
-                text_cmd.insert(MobileInteractLabelText);
+            let has_icon = icon.is_some();
+            if let Some(handle) = icon {
+                button.spawn((
+                    ImageNode::new(handle),
+                    Node {
+                        width: Val::Px(icon_px),
+                        height: Val::Px(icon_px),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+            }
+            if matches!(action, MobileAction::Interact) || !has_icon {
+                let mut text_cmd = button.spawn((
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Pickable::IGNORE,
+                ));
+                if matches!(action, MobileAction::Interact) {
+                    text_cmd.insert(MobileInteractLabelText);
+                }
             }
         });
 }
@@ -820,7 +866,11 @@ fn sync_mobile_controls(
         if *last_label != Some(label) {
             *last_label = Some(label);
             if let Ok(mut txt) = interact_label_q.single_mut() {
-                let display = if label.starts_with("Ambil") || label == "Petik" {
+                let display = if label.starts_with("Angkut") {
+                    "ANGKUT"
+                } else if label.starts_with("Bongkar") {
+                    "BONGKAR"
+                } else if label.starts_with("Ambil") || label == "Petik" {
                     "AMBIL"
                 } else {
                     label
@@ -1344,6 +1394,42 @@ pub fn use_inventory_slot(
             mission.status_hint =
                 "Jeriken Solar: bawa dan tekan [E] di dekat Genset belakang pos untuk mengisi solar.".to_string();
             false
+        }
+        InvItemKind::ForestHerb => {
+            inv.consume_slot(slot);
+            mission.health = (mission.health + 16.0).min(100.0);
+            mission.hunger = (mission.hunger + 10.0).min(100.0);
+            mission.poison_timer = 0.0;
+            mission.status_hint =
+                "Mengunyah Daun Sirih Hutan (+16 Nyawa, +10 Lapar, racun dinetralkan).".to_string();
+            true
+        }
+        InvItemKind::WildHoney => {
+            inv.consume_slot(slot);
+            mission.hunger = (mission.hunger + 36.0).min(100.0);
+            mission.health = (mission.health + 22.0).min(100.0);
+            stamina.current = (stamina.current + 0.65).min(1.0);
+            mission.status_hint =
+                "Meminum Madu Hutan Liar (+36 Lapar, +22 Nyawa, +65% Stamina).".to_string();
+            true
+        }
+        InvItemKind::BambooWater => {
+            inv.consume_slot(slot);
+            stamina.current = 1.0;
+            mission.hunger = (mission.hunger + 14.0).min(100.0);
+            mission.health = (mission.health + 8.0).min(100.0);
+            mission.status_hint =
+                "Meminum Air Mata Air Bambu (Stamina penuh 100%, +14 Lapar, tubuh terasa segar).".to_string();
+            true
+        }
+        InvItemKind::PineResin => {
+            inv.consume_slot(slot);
+            mission.health = (mission.health + 20.0).min(100.0);
+            stamina.current = (stamina.current + 0.40).min(1.0);
+            mission.poison_timer = (mission.poison_timer - 2.0).max(0.0);
+            mission.status_hint =
+                "Menghirup aroma hangat Getah Damar (+20 Nyawa, +40% Stamina, pikiran lebih tenang).".to_string();
+            true
         }
     }
 }
@@ -2917,11 +3003,7 @@ fn handle_world_interactions(
         }
         let to_f = f_tf.translation + Vec3::Y * 0.1 - eye;
         if to_f.length() < 2.4 && to_f.normalize_or_zero().dot(forward) > 0.45 {
-            let kind = if forage.is_toxic {
-                InvItemKind::ToxicForage
-            } else {
-                InvItemKind::SafeForage
-            };
+            let kind = forage.item_kind;
             if !inv.add_item(kind, 1) {
                 mission.status_hint = "Tas penuh (4/4)! Pakai salah satu item [1-4] terlebih dahulu.".to_string();
                 return;

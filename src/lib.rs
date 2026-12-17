@@ -963,6 +963,10 @@ pub enum InvItemKind {
     ToxicForage,
     Medkit,
     FuelJerrycan,
+    ForestHerb,
+    WildHoney,
+    BambooWater,
+    PineResin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

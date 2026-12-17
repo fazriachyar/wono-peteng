@@ -8,7 +8,7 @@ use crate::meshes::{
 use crate::phone_system::{PhoneState, PhoneTab};
 use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
-use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
+use crate::{DayNightCycle, GamePhase, GraphicsSettings, InvItemKind, MissionState};
 use bevy::asset::LoadState;
 use bevy_seedling::prelude::{EffectsQuery, SampleEffects, VolumeNode};
 use bevy::light::{
@@ -356,7 +356,7 @@ pub struct Tree;
 
 #[derive(Component)]
 pub struct ForagePickup {
-    pub is_toxic: bool,
+    pub item_kind: InvItemKind,
     pub label: &'static str,
     pub collected: bool,
 }
@@ -1713,69 +1713,156 @@ fn spawn_world_ch1(
             });
     }
 
-    // Jamur & Berry Hutan (sebagian aman, sebagian beracun)
+    // Variasi Item Hutan (Jamur, Berry, Daun Sirih Herbal, Madu Hutan, Air Bambu, Getah Damar)
     let stem_mesh = meshes.add(Cylinder::new(0.035, 0.12));
     let cap_mesh = meshes.add(Sphere::new(0.10));
     let berry_mesh = meshes.add(Sphere::new(0.07));
-    for (idx, (fx, fz, is_toxic, is_berry)) in [
-        (10.5_f32, 16.0_f32, false, false),
-        (-12.0, 14.5, true, false),
-        (18.5, 4.0, false, true),
-        (-17.0, -4.5, true, true),
-        (22.0, -14.0, false, false),
-        (-21.5, 19.0, false, true),
-        (14.0, -28.0, true, false),
-        (-25.0, -18.0, false, false),
-        (28.0, 18.0, true, true),
-        (-11.0, -32.0, false, true),
-        (6.0, 31.0, false, false),
-        (-29.0, 6.0, true, false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let leaf_mesh = meshes.add(Cuboid::new(0.16, 0.014, 0.24));
+    let honey_mesh = meshes.add(Cylinder::new(0.11, 0.14));
+    let bamboo_mesh = meshes.add(Cylinder::new(0.055, 0.30));
+    let resin_mesh = meshes.add(Cuboid::new(0.12, 0.09, 0.11));
+
+    let herb_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.16, 0.52, 0.22),
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+    let honey_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.90, 0.62, 0.12),
+        emissive: LinearRgba::new(0.18, 0.10, 0.01, 1.0),
+        perceptual_roughness: 0.25,
+        ..default()
+    });
+    let bamboo_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.32, 0.58, 0.24),
+        perceptual_roughness: 0.48,
+        ..default()
+    });
+    let resin_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.50, 0.10),
+        emissive: LinearRgba::new(0.42, 0.20, 0.02, 1.0),
+        perceptual_roughness: 0.22,
+        ..default()
+    });
+
+    // (x, z, item_kind, is_berry_visual, label)
+    let forest_items: &[(f32, f32, InvItemKind, bool, &'static str)] = &[
+        // Jamur & Berry (lama)
+        (10.5, 16.0, InvItemKind::SafeForage, false, "Jamur Hutan (Aman)"),
+        (-12.0, 14.5, InvItemKind::ToxicForage, false, "Jamur Merah Liar"),
+        (18.5, 4.0, InvItemKind::SafeForage, true, "Berry Hutan Segar"),
+        (-17.0, -4.5, InvItemKind::ToxicForage, true, "Berry Gelap Liar"),
+        (22.0, -14.0, InvItemKind::SafeForage, false, "Jamur Hutan (Aman)"),
+        (-21.5, 19.0, InvItemKind::SafeForage, true, "Berry Hutan Segar"),
+        (14.0, -28.0, InvItemKind::ToxicForage, false, "Jamur Merah Liar"),
+        (-25.0, -18.0, InvItemKind::SafeForage, false, "Jamur Hutan (Aman)"),
+        (28.0, 18.0, InvItemKind::ToxicForage, true, "Berry Gelap Liar"),
+        (-11.0, -32.0, InvItemKind::SafeForage, true, "Berry Hutan Segar"),
+        (6.0, 31.0, InvItemKind::SafeForage, false, "Jamur Hutan (Aman)"),
+        (-29.0, 6.0, InvItemKind::ToxicForage, false, "Jamur Merah Liar"),
+        // Daun Sirih Herbal (penawar racun & pemulih nyawa)
+        (13.5, 25.0, InvItemKind::ForestHerb, false, "Daun Sirih Hutan"),
+        (-14.5, 29.0, InvItemKind::ForestHerb, false, "Daun Sirih Hutan"),
+        (24.0, -3.5, InvItemKind::ForestHerb, false, "Daun Sirih Hutan"),
+        (-23.0, -24.0, InvItemKind::ForestHerb, false, "Daun Sirih Hutan"),
+        // Madu Hutan Liar (pemulih lapar, nyawa & stamina)
+        (16.5, -10.5, InvItemKind::WildHoney, false, "Madu Hutan Liar"),
+        (-19.0, 8.5, InvItemKind::WildHoney, false, "Madu Hutan Liar"),
+        (9.0, 44.0, InvItemKind::WildHoney, false, "Madu Hutan Liar"),
+        // Tabung Air Bambu (stamina penuh & segarkan lelah)
+        (-9.5, 38.0, InvItemKind::BambooWater, false, "Air Mata Air Bambu"),
+        (20.0, 13.0, InvItemKind::BambooWater, false, "Air Mata Air Bambu"),
+        (-15.5, -14.0, InvItemKind::BambooWater, false, "Air Mata Air Bambu"),
+        // Getah Damar Hutan (tenangkan mental & pulihkan tenaga)
+        (11.0, -20.5, InvItemKind::PineResin, false, "Getah Damar Hutan"),
+        (-26.5, 14.0, InvItemKind::PineResin, false, "Getah Damar Hutan"),
+        (15.0, 54.0, InvItemKind::PineResin, false, "Getah Damar Hutan"),
+    ];
+
+    for (idx, &(fx, fz, item_kind, is_berry, label)) in forest_items.iter().enumerate() {
         let fy = terrain_height_at(fx, fz);
-        let label = match (is_berry, is_toxic) {
-            (false, false) => "Jamur Hutan (Aman)",
-            (false, true) => "Jamur Merah Liar",
-            (true, false) => "Berry Hutan Segar",
-            (true, true) => "Berry Gelap Liar",
-        };
-        let top_mat = match (is_berry, is_toxic) {
-            (false, false) => mats.forage_safe_mushroom.clone(),
-            (false, true) => mats.forage_toxic_mushroom.clone(),
-            (true, false) => mats.forage_safe_berry.clone(),
-            (true, true) => mats.forage_toxic_berry.clone(),
-        };
         let yaw = (idx as f32) * 1.1;
         commands
             .spawn((
                 Transform::from_xyz(fx, fy, fz).with_rotation(Quat::from_rotation_y(yaw)),
                 Visibility::Visible,
                 ForagePickup {
-                    is_toxic,
+                    item_kind,
                     label,
                     collected: false,
                 },
                 crate::WorldCh1Entity,
             ))
-            .with_children(|f| {
-                f.spawn((
-                    Mesh3d(stem_mesh.clone()),
-                    MeshMaterial3d(mats.aged_wood.clone()),
-                    NotShadowCaster,
-                    Transform::from_xyz(0.0, 0.06, 0.0),
-                ));
-                f.spawn((
-                    Mesh3d(if is_berry { berry_mesh.clone() } else { cap_mesh.clone() }),
-                    MeshMaterial3d(top_mat),
-                    NotShadowCaster,
-                    Transform::from_xyz(0.0, 0.14, 0.0).with_scale(if is_berry {
-                        Vec3::splat(1.1)
-                    } else {
-                        Vec3::new(1.25, 0.65, 1.25)
-                    }),
-                ));
+            .with_children(|f| match item_kind {
+                InvItemKind::SafeForage | InvItemKind::ToxicForage => {
+                    let is_toxic = item_kind == InvItemKind::ToxicForage;
+                    let top_mat = match (is_berry, is_toxic) {
+                        (false, false) => mats.forage_safe_mushroom.clone(),
+                        (false, true) => mats.forage_toxic_mushroom.clone(),
+                        (true, false) => mats.forage_safe_berry.clone(),
+                        (true, true) => mats.forage_toxic_berry.clone(),
+                    };
+                    f.spawn((
+                        Mesh3d(stem_mesh.clone()),
+                        MeshMaterial3d(mats.aged_wood.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.06, 0.0),
+                    ));
+                    f.spawn((
+                        Mesh3d(if is_berry { berry_mesh.clone() } else { cap_mesh.clone() }),
+                        MeshMaterial3d(top_mat),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.14, 0.0).with_scale(if is_berry {
+                            Vec3::splat(1.1)
+                        } else {
+                            Vec3::new(1.25, 0.65, 1.25)
+                        }),
+                    ));
+                }
+                InvItemKind::ForestHerb => {
+                    for leaf_i in 0..3 {
+                        let ang = (leaf_i as f32) * (TAU / 3.0);
+                        f.spawn((
+                            Mesh3d(leaf_mesh.clone()),
+                            MeshMaterial3d(herb_mat.clone()),
+                            NotShadowCaster,
+                            Transform::from_xyz(ang.cos() * 0.07, 0.09, ang.sin() * 0.07)
+                                .with_rotation(Quat::from_euler(EulerRot::YXZ, ang, 0.35, 0.0)),
+                        ));
+                    }
+                }
+                InvItemKind::WildHoney => {
+                    f.spawn((
+                        Mesh3d(honey_mesh.clone()),
+                        MeshMaterial3d(honey_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.09, 0.0),
+                    ));
+                }
+                InvItemKind::BambooWater => {
+                    f.spawn((
+                        Mesh3d(bamboo_mesh.clone()),
+                        MeshMaterial3d(bamboo_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.12, 0.0)
+                            .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.25, 0.0, 0.35)),
+                    ));
+                }
+                InvItemKind::PineResin => {
+                    f.spawn((
+                        Mesh3d(leaf_mesh.clone()),
+                        MeshMaterial3d(mats.aged_wood.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.03, 0.0).with_scale(Vec3::new(1.2, 2.2, 1.1)),
+                    ));
+                    f.spawn((
+                        Mesh3d(resin_mesh.clone()),
+                        MeshMaterial3d(resin_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(0.0, 0.11, 0.0),
+                    ));
+                }
+                _ => {}
             });
     }
 
