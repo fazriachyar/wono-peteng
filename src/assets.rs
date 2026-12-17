@@ -290,6 +290,23 @@ impl FromWorld for GameAssets {
                 "audio/footsteps_horror.wav",
             ),
             ("kentongan", "audio/kentongan.ogg", "audio/kentongan.wav"),
+            ("voice_bima_intro", "audio/voices/voice_bima_intro.ogg", "audio/voices/voice_bima_intro.ogg"),
+            ("voice_bima_self_talk_1", "audio/voices/voice_bima_self_talk_1.ogg", "audio/voices/voice_bima_self_talk_1.ogg"),
+            ("voice_bima_self_talk_2", "audio/voices/voice_bima_self_talk_2.ogg", "audio/voices/voice_bima_self_talk_2.ogg"),
+            ("voice_bima_clue_logbook", "audio/voices/voice_bima_clue_logbook.ogg", "audio/voices/voice_bima_clue_logbook.ogg"),
+            ("voice_bima_clue_radio", "audio/voices/voice_bima_clue_radio.ogg", "audio/voices/voice_bima_clue_radio.ogg"),
+            ("voice_bima_power_genset", "audio/voices/voice_bima_power_genset.ogg", "audio/voices/voice_bima_power_genset.ogg"),
+            ("voice_bima_world2_forest", "audio/voices/voice_bima_world2_forest.ogg", "audio/voices/voice_bima_world2_forest.ogg"),
+            ("voice_bima_world3_village", "audio/voices/voice_bima_world3_village.ogg", "audio/voices/voice_bima_world3_village.ogg"),
+            ("voice_bima_world4_tower", "audio/voices/voice_bima_world4_tower.ogg", "audio/voices/voice_bima_world4_tower.ogg"),
+            ("voice_bima_world5_cave", "audio/voices/voice_bima_world5_cave.ogg", "audio/voices/voice_bima_world5_cave.ogg"),
+            ("voice_bima_world6_peak", "audio/voices/voice_bima_world6_peak.ogg", "audio/voices/voice_bima_world6_peak.ogg"),
+            ("voice_bima_fear_reaction", "audio/voices/voice_bima_fear_reaction.ogg", "audio/voices/voice_bima_fear_reaction.ogg"),
+            ("voice_darma_tape", "audio/voices/voice_darma_tape.ogg", "audio/voices/voice_darma_tape.ogg"),
+            ("voice_darma_radio_distress", "audio/voices/voice_darma_radio_distress.ogg", "audio/voices/voice_darma_radio_distress.ogg"),
+            ("voice_ghost_call_1", "audio/voices/voice_ghost_call_1.ogg", "audio/voices/voice_ghost_call_1.ogg"),
+            ("voice_ghost_call_2", "audio/voices/voice_ghost_call_2.ogg", "audio/voices/voice_ghost_call_2.ogg"),
+            ("voice_ghost_call_3", "audio/voices/voice_ghost_call_3.ogg", "audio/voices/voice_ghost_call_3.ogg"),
         ];
         let mut audio: HashMap<&'static str, AudioAsset> = audio_files
             .into_iter()

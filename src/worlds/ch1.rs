@@ -2208,10 +2208,13 @@ fn spawn_spatial_one_shot(
             .with_volume(volume),
         Some(Transform::from_translation(position)),
     ) {
-        commands.entity(entity).insert(SpatialAudioEmitter {
-            base_volume: volume,
-            reference_distance,
-        });
+        commands.entity(entity).insert((
+            SpatialAudioEmitter {
+                base_volume: volume,
+                reference_distance,
+            },
+            crate::TransientGameplayAudio,
+        ));
     }
 }
 

@@ -20,27 +20,31 @@ use bevy_flora::TreePool;
 
 mod assets;
 mod audio;
+mod dialogue;
 mod meshes;
 mod noise_util;
-mod vfx;
 mod phone_system;
 mod player;
 mod textures;
 mod vegetation;
-mod world_ch1;
+mod vfx;
+mod worlds;
+
+pub(crate) use worlds::ch1 as world_ch1;
+pub(crate) use worlds::ch2 as world_ch2;
+pub(crate) use worlds::ch3 as world_ch3;
+pub(crate) use worlds::ch4 as world_ch4;
+pub(crate) use worlds::ch5 as world_ch5;
+pub(crate) use worlds::ch6 as world_ch6;
+pub(crate) use worlds::extended as world_extended;
 
 use assets::GameAssets;
+use dialogue::DialogueVoicePlugin;
 use phone_system::PhonePlugin;
 use player::{IntroJourney, PlayerPlugin};
 use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
 use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
 use vfx::VfxPlugin;
-mod world_ch2;
-mod world_ch3;
-mod world_ch4;
-mod world_ch5;
-mod world_ch6;
-mod world_extended;
 use world_ch1::WorldCh1Plugin;
 use world_ch2::WorldCh2Plugin;
 use world_extended::WorldExtendedPlugin;
@@ -1736,6 +1740,7 @@ pub fn main() {
             WorldExtendedPlugin,
             SeedlingPlugins,
             VfxPlugin,
+            DialogueVoicePlugin,
             PlayerPlugin,
             PhonePlugin,
             VegetationAtmospherePlugin,
