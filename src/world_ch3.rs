@@ -7,8 +7,8 @@ use crate::meshes::{
 };
 use crate::textures::GameMaterials;
 use crate::world_extended::{
-    grounded_tree_y, spawn_ext_box, spawn_grounded_tree_variant, ExtendedInteractable,
-    ExtendedInteractableKind, SharedTreeMeshes, TreeVariant, VillageDoor, WorldExtendedMeshCache,
+    spawn_ext_box, ExtendedInteractable,
+    ExtendedInteractableKind, VillageDoor, WorldExtendedMeshCache,
 };
 use crate::WorldExtendedEntity;
 
@@ -412,26 +412,5 @@ pub fn spawn_world_ch3(
         WorldExtendedEntity,
     ));
 
-    // 7. Hutan sekeliling desa dengan 4 VARIASI POHON grounded (shared mesh palette = performa super lancar)
-    let tree_palette = SharedTreeMeshes::new(meshes, mesh_cache);
-    let variants = [
-        TreeVariant::BeringinTua,
-        TreeVariant::JatiRimba,
-        TreeVariant::PinusGunung,
-        TreeVariant::JatiRimba,
-        TreeVariant::PohonMati,
-    ];
-    let mut t_idx = 0usize;
-    for side in [-1.0_f32, 1.0_f32] {
-        for i in 0..14 {
-            let tz = -34.0 + i as f32 * 5.6;
-            let tx = side * (17.5 + ((i * 5) % 4) as f32 * 2.1);
-            let ty = grounded_tree_y(tx, tz, terrain_height);
-            let h = 5.4 + ((i * 3) % 4) as f32 * 0.9;
-            let variant = variants[t_idx % variants.len()];
-            let yaw = (t_idx as f32) * 1.17;
-            spawn_grounded_tree_variant(commands, &tree_palette, mats, variant, tx, ty, tz, h, yaw);
-            t_idx += 1;
-        }
-    }
+    // Pohon sekeliling menggunakan hutan bevy_flora (Pine/Oak/Spruce) yang sama persis dengan World 1 & 2.
 }

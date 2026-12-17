@@ -275,7 +275,7 @@ impl FromWorld for GameMaterials {
             }),
             aged_wood: materials.add(StandardMaterial {
                 base_color_texture: Some(wood.0),
-                normal_map_texture: Some(wood.1),
+                normal_map_texture: Some(wood.1.clone()),
                 metallic_roughness_texture: Some(wood.2),
                 perceptual_roughness: 0.88,
                 reflectance: 0.09,
@@ -385,8 +385,8 @@ impl FromWorld for GameMaterials {
             grass_fiber_texture,
             rock_moss: materials.add(StandardMaterial {
                 base_color_texture: Some(rock.0),
-                normal_map_texture: Some(rock.1),
-                metallic_roughness_texture: Some(rock.2),
+                normal_map_texture: Some(rock.1.clone()),
+                metallic_roughness_texture: Some(rock.2.clone()),
                 perceptual_roughness: 0.92,
                 reflectance: 0.09,
                 metallic: 0.0,
@@ -464,8 +464,8 @@ impl FromWorld for GameMaterials {
             phone_screen_image,
             fabric_bed: materials.add(StandardMaterial {
                 base_color_texture: Some(fabric.0),
-                normal_map_texture: Some(fabric.1),
-                metallic_roughness_texture: Some(fabric.2),
+                normal_map_texture: Some(fabric.1.clone()),
+                metallic_roughness_texture: Some(fabric.2.clone()),
                 perceptual_roughness: 1.0,
                 metallic: 0.0,
                 ..default()
@@ -671,13 +671,22 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             ch2_rock: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.20, 0.21, 0.23),
-                perceptual_roughness: 0.94,
+                base_color: Color::srgb(0.68, 0.70, 0.66),
+                normal_map_texture: Some(rock.1.clone()),
+                metallic_roughness_texture: Some(rock.2.clone()),
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
+                double_sided: true,
+                cull_mode: None,
                 ..default()
             }),
             ch2_camp_tarp: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.18, 0.30, 0.38),
-                perceptual_roughness: 0.85,
+                base_color: Color::srgb(0.20, 0.32, 0.38),
+                normal_map_texture: Some(fabric.1.clone()),
+                perceptual_roughness: 0.90,
+                reflectance: 0.06,
+                double_sided: true,
+                cull_mode: None,
                 ..default()
             }),
             ch2_clue_glow: materials.add(StandardMaterial {
@@ -693,33 +702,40 @@ impl FromWorld for GameMaterials {
                 ..default()
             }),
             river_water: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.42, 0.62, 0.68),
-                emissive: LinearRgba::rgb(0.015, 0.04, 0.055),
-                perceptual_roughness: 0.18,
-                reflectance: 0.68,
-                metallic: 0.05,
+                base_color: Color::srgb(0.58, 0.74, 0.80),
+                emissive: LinearRgba::rgb(0.02, 0.05, 0.065),
+                perceptual_roughness: 0.14,
+                reflectance: 0.72,
+                metallic: 0.06,
                 ..default()
             }),
             cave_limestone: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.72, 0.74, 0.70),
-                perceptual_roughness: 0.92,
+                base_color: Color::srgb(0.74, 0.76, 0.72),
+                normal_map_texture: Some(rock.1.clone()),
+                metallic_roughness_texture: Some(rock.2.clone()),
+                perceptual_roughness: 0.90,
                 reflectance: 0.08,
+                double_sided: true,
+                cull_mode: None,
                 ..default()
             }),
             village_wood_aged: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.80, 0.76, 0.72),
+                base_color: Color::srgb(0.84, 0.80, 0.76),
+                normal_map_texture: Some(wood.1.clone()),
                 perceptual_roughness: 0.88,
                 reflectance: 0.08,
                 ..default()
             }),
             village_house_wall: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.88, 0.84, 0.78),
+                base_color: Color::srgb(0.90, 0.86, 0.82),
+                normal_map_texture: Some(wood.1.clone()),
                 perceptual_roughness: 0.86,
                 reflectance: 0.08,
                 ..default()
             }),
             village_door_wood: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.92, 0.88, 0.84),
+                base_color: Color::srgb(0.94, 0.90, 0.86),
+                normal_map_texture: Some(wood.1.clone()),
                 perceptual_roughness: 0.82,
                 reflectance: 0.12,
                 ..default()
@@ -845,6 +861,21 @@ fn apply_external_textures(
         &mut materials,
         &[&game_materials.village_house_wall],
     );
+    if let Some(ref door_handle) = assets.village_door_wood {
+        if matches!(asset_server.get_load_state(door_handle.id()), Some(LoadState::Loaded)) {
+            if let Some(mut img) = images.get_mut(door_handle) {
+                img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::ClampToEdge,
+                    address_mode_v: ImageAddressMode::ClampToEdge,
+                    mag_filter: ImageFilterMode::Linear,
+                    min_filter: ImageFilterMode::Linear,
+                    mipmap_filter: ImageFilterMode::Linear,
+                    anisotropy_clamp: aniso,
+                    ..Default::default()
+                });
+            }
+        }
+    }
     apply_base_color_texture(
         &asset_server,
         assets.village_door_wood.as_ref(),

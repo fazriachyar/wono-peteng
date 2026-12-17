@@ -1,9 +1,10 @@
 use bevy::ecs::system::SystemParam;
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::assets::GameAssets;
-use crate::audio::spawn_audio;
+use crate::audio::{AudioPlaybackOptions, spawn_audio};
 use crate::meshes::{build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
 use crate::player::{ContextualTarget, PlayerControls, PlayerRoot};
 use crate::textures::GameMaterials;
@@ -188,217 +189,6 @@ pub(crate) fn spawn_ext_box(
     ec.id()
 }
 
-/// 4 variasi spesies pohon hutan Indonesia (dibangun dari shared mesh palette agar performa super lancar).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TreeVariant {
-    /// Pohon Jati / Rimba tropis tinggi dengan cabang & 3 gugus kanopi lebar.
-    JatiRimba,
-    /// Pohon Pinus / Cemara gunung bertingkat kerucut (khas lereng pegunungan Jawa).
-    PinusGunung,
-    /// Pohon Beringin tua berbatang tebal dengan akar banir menancap kuat & tajuk rimbun.
-    BeringinTua,
-    /// Pohon kering/mati meranggas dengan ranting patah (menambah atmosfer horor realistis).
-    PohonMati,
-}
-
-/// Palette mesh pohon yang dibuat SEKALI per World lalu di-share ke puluhan pohon (hemat VRAM & GPU instancing-friendly).
-pub(crate) struct SharedTreeMeshes {
-    pub(crate) trunk_unit: Handle<Mesh>,
-    pub(crate) branch_unit: Handle<Mesh>,
-    pub(crate) pine_cone: Handle<Mesh>,
-    pub(crate) canopy_lobe: Handle<Mesh>,
-    pub(crate) root_buttress: Handle<Mesh>,
-}
-
-impl SharedTreeMeshes {
-    pub(crate) fn new(meshes: &mut Assets<Mesh>, mesh_cache: &mut WorldExtendedMeshCache) -> Self {
-        Self {
-            trunk_unit: mesh_cache.add(meshes, Cylinder::new(0.24, 1.0)),
-            branch_unit: mesh_cache.add(meshes, Cylinder::new(0.11, 1.0)),
-            pine_cone: mesh_cache.add(meshes, Cone::new(1.0, 1.0)),
-            canopy_lobe: mesh_cache.add(meshes, Sphere::new(1.0)),
-            root_buttress: mesh_cache.add(meshes, Cone::new(0.45, 1.4)),
-        }
-    }
-}
-
-/// Mengambil ketinggian tanah minimum dari 5 titik di sekitar pangkal pohon agar tidak pernah melayang di lereng miring.
-pub(crate) fn grounded_tree_y(x: f32, z: f32, height_fn: impl Fn(f32, f32) -> f32) -> f32 {
-    let r = 0.65_f32;
-    height_fn(x, z)
-        .min(height_fn(x - r, z))
-        .min(height_fn(x + r, z))
-        .min(height_fn(x, z - r))
-        .min(height_fn(x, z + r))
-}
-
-/// Spawn satu pohon grounded sesuai variasi spesies dengan pangkal batang ditanam 0.85 m ke bawah tanah.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_grounded_tree_variant(
-    commands: &mut Commands,
-    palette: &SharedTreeMeshes,
-    mats: &GameMaterials,
-    variant: TreeVariant,
-    tx: f32,
-    min_ground_y: f32,
-    tz: f32,
-    trunk_height: f32,
-    yaw: f32,
-) {
-    let embed = 0.85_f32;
-    let total_h = trunk_height + embed;
-    let rot_y = Quat::from_rotation_y(yaw);
-
-    match variant {
-        TreeVariant::JatiRimba => {
-            // Batang utama tegak sedikit miring alami
-            let lean = Quat::from_euler(EulerRot::YXZ, yaw, 0.03, -0.02);
-            commands.spawn((
-                Mesh3d(palette.trunk_unit.clone()),
-                MeshMaterial3d(mats.tree_bark.clone()),
-                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
-                    .with_rotation(lean)
-                    .with_scale(Vec3::new(1.05, total_h, 1.05)),
-                WallCollider {
-                    half_extents: Vec3::new(0.28, total_h * 0.5, 0.28),
-                },
-                WorldExtendedEntity,
-            ));
-            // 2 dahan samping
-            for (side, pitch, h_frac) in [(-1.0_f32, 0.58_f32, 0.72_f32), (1.0_f32, -0.52_f32, 0.80_f32)] {
-                let off = rot_y * Vec3::new(side * 0.65, trunk_height * h_frac, 0.15);
-                commands.spawn((
-                    Mesh3d(palette.branch_unit.clone()),
-                    MeshMaterial3d(mats.tree_bark.clone()),
-                    Transform::from_xyz(tx + off.x, min_ground_y + off.y, tz + off.z)
-                        .with_rotation(rot_y * Quat::from_rotation_z(pitch))
-                        .with_scale(Vec3::new(0.85, 2.2, 0.85)),
-                    WorldExtendedEntity,
-                ));
-            }
-            // 3 gugus kanopi daun asimetris lebar
-            let r = (trunk_height * 0.34).clamp(1.7, 2.9);
-            for (local_off, sc) in [
-                (Vec3::new(0.0, trunk_height + r * 0.18, 0.0), Vec3::new(r * 1.18, r * 0.68, r * 1.12)),
-                (Vec3::new(r * 0.48, trunk_height + r * 0.02, -r * 0.28), Vec3::new(r * 0.82, r * 0.56, r * 0.82)),
-                (Vec3::new(-r * 0.36, trunk_height + r * 0.58, r * 0.22), Vec3::new(r * 0.76, r * 0.60, r * 0.76)),
-            ] {
-                let w_off = rot_y * local_off;
-                commands.spawn((
-                    Mesh3d(palette.canopy_lobe.clone()),
-                    MeshMaterial3d(mats.forest_leaf.clone()),
-                    Transform::from_xyz(tx + w_off.x, min_ground_y + w_off.y, tz + w_off.z)
-                        .with_scale(sc),
-                    WorldExtendedEntity,
-                ));
-            }
-        }
-        TreeVariant::PinusGunung => {
-            // Batang cemara/pinus lurus
-            commands.spawn((
-                Mesh3d(palette.trunk_unit.clone()),
-                MeshMaterial3d(mats.tree_bark.clone()),
-                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
-                    .with_scale(Vec3::new(0.88, total_h, 0.88)),
-                WallCollider {
-                    half_extents: Vec3::new(0.24, total_h * 0.5, 0.24),
-                },
-                WorldExtendedEntity,
-            ));
-            // 4 tingkat kerucut daun cemara bertingkat makin tirus ke puncak
-            let tiers: [(f32, f32, f32); 4] = [
-                (0.46, 2.35, 2.55),
-                (0.66, 1.90, 2.35),
-                (0.84, 1.42, 2.15),
-                (1.00, 0.92, 1.85),
-            ];
-            for (h_frac, rad, cone_h) in tiers {
-                commands.spawn((
-                    Mesh3d(palette.pine_cone.clone()),
-                    MeshMaterial3d(mats.forest_leaf.clone()),
-                    Transform::from_xyz(tx, min_ground_y + trunk_height * h_frac + cone_h * 0.35, tz)
-                        .with_rotation(rot_y)
-                        .with_scale(Vec3::new(rad, cone_h, rad)),
-                    WorldExtendedEntity,
-                ));
-            }
-        }
-        TreeVariant::BeringinTua => {
-            // Batang tebal beringin tua
-            commands.spawn((
-                Mesh3d(palette.trunk_unit.clone()),
-                MeshMaterial3d(mats.tree_bark.clone()),
-                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
-                    .with_scale(Vec3::new(1.75, total_h, 1.75)),
-                WallCollider {
-                    half_extents: Vec3::new(0.46, total_h * 0.5, 0.46),
-                },
-                WorldExtendedEntity,
-            ));
-            // 3 akar banir besar menancap kuat ke tanah di sekeliling pangkal
-            for k in 0..3 {
-                let ang = yaw + (k as f32) * (std::f32::consts::TAU / 3.0);
-                let rx = tx + ang.cos() * 0.52;
-                let rz = tz + ang.sin() * 0.52;
-                commands.spawn((
-                    Mesh3d(palette.root_buttress.clone()),
-                    MeshMaterial3d(mats.tree_bark.clone()),
-                    Transform::from_xyz(rx, min_ground_y + 0.25, rz)
-                        .with_rotation(Quat::from_rotation_y(-ang) * Quat::from_rotation_z(0.28)),
-                    WorldExtendedEntity,
-                ));
-            }
-            // Tajuk rimbun sangat lebar (3 gugus besar)
-            let r = (trunk_height * 0.42).clamp(2.2, 3.6);
-            for (local_off, sc) in [
-                (Vec3::new(0.0, trunk_height + r * 0.12, 0.0), Vec3::new(r * 1.35, r * 0.62, r * 1.30)),
-                (Vec3::new(r * 0.55, trunk_height - r * 0.05, r * 0.30), Vec3::new(r * 0.90, r * 0.55, r * 0.88)),
-                (Vec3::new(-r * 0.52, trunk_height - r * 0.02, -r * 0.32), Vec3::new(r * 0.88, r * 0.52, r * 0.92)),
-            ] {
-                let w_off = rot_y * local_off;
-                commands.spawn((
-                    Mesh3d(palette.canopy_lobe.clone()),
-                    MeshMaterial3d(mats.forest_leaf.clone()),
-                    Transform::from_xyz(tx + w_off.x, min_ground_y + w_off.y, tz + w_off.z)
-                        .with_scale(sc),
-                    WorldExtendedEntity,
-                ));
-            }
-        }
-        TreeVariant::PohonMati => {
-            // Batang tua miring kering tanpa daun
-            let lean = Quat::from_euler(EulerRot::YXZ, yaw, 0.09, -0.07);
-            commands.spawn((
-                Mesh3d(palette.trunk_unit.clone()),
-                MeshMaterial3d(mats.tree_bark.clone()),
-                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
-                    .with_rotation(lean)
-                    .with_scale(Vec3::new(0.95, total_h * 0.92, 0.95)),
-                WallCollider {
-                    half_extents: Vec3::new(0.26, total_h * 0.46, 0.26),
-                },
-                WorldExtendedEntity,
-            ));
-            // 3 ranting patah kering menjulur dramatis
-            for (side, z_off, pitch, h_frac, len) in [
-                (-1.0_f32, 0.15_f32, 0.72_f32, 0.62_f32, 2.4_f32),
-                (1.0_f32, -0.20_f32, -0.64_f32, 0.74_f32, 2.1_f32),
-                (-0.4_f32, -0.35_f32, 0.42_f32, 0.86_f32, 1.7_f32),
-            ] {
-                let off = rot_y * Vec3::new(side * 0.72, trunk_height * h_frac, z_off);
-                commands.spawn((
-                    Mesh3d(palette.branch_unit.clone()),
-                    MeshMaterial3d(mats.tree_bark.clone()),
-                    Transform::from_xyz(tx + off.x, min_ground_y + off.y, tz + off.z)
-                        .with_rotation(rot_y * Quat::from_rotation_z(pitch))
-                        .with_scale(Vec3::new(0.75, len, 0.75)),
-                    WorldExtendedEntity,
-                ));
-            }
-        }
-    }
-}
-
 /// Sistem animasi halus ayunan engsel pintu rumah kayu desa World 3 + toggle collider otomatis saat terbuka/tertutup.
 fn animate_village_doors(
     time: Res<Time>,
@@ -522,6 +312,30 @@ fn spawn_world_extended(
         Transform::from_xyz(-18.0, 32.0, -14.0).looking_at(Vec3::ZERO, Vec3::Y),
         WorldExtendedEntity,
     ));
+
+    // Gambar horizon siluet hutan di 4 ujung map (sama seperti World 1 & 2) untuk World terbuka (World 3, 4, 6)
+    if matches!(
+        world,
+        ActiveWorld::World3DukuhSela
+            | ActiveWorld::World4MenaraApi
+            | ActiveWorld::World6PuncakSura
+    ) {
+        let h_mesh = mesh_cache.add(&mut meshes, Rectangle::new(136.0, 34.0));
+        for (pos, rot) in [
+            (Vec3::new(0.0, 14.5, -58.0), Quat::IDENTITY),
+            (Vec3::new(0.0, 14.5, 62.0), Quat::from_rotation_y(std::f32::consts::PI)),
+            (Vec3::new(-60.0, 14.5, 2.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+            (Vec3::new(60.0, 14.5, 2.0), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)),
+        ] {
+            commands.spawn((
+                Mesh3d(h_mesh.clone()),
+                MeshMaterial3d(mats.horizon_ch2.clone()),
+                NotShadowCaster,
+                Transform::from_translation(pos).with_rotation(rot),
+                WorldExtendedEntity,
+            ));
+        }
+    }
 
     // Gerbang kembali ke Base (Pos Sektor IV) di selatan setiap World (mengikuti heightmap)
     let return_pos = Vec3::new(0.0, extended_world_walkable_height(0.0, -34.0, world), -34.0);
@@ -976,7 +790,7 @@ fn update_extended_world_interactions(
                         &mut commands,
                         &game_assets,
                         "door_creak",
-                        PlaybackSettings::DESPAWN,
+                        AudioPlaybackOptions::once(),
                         None,
                     );
                 }
@@ -1187,7 +1001,7 @@ fn update_extended_world_interactions(
                         &mut commands,
                         &game_assets,
                         "jumpscare_stinger",
-                        PlaybackSettings::DESPAWN,
+                        AudioPlaybackOptions::once(),
                         None,
                     );
                     ext.status_hint =

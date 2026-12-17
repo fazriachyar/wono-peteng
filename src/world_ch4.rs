@@ -6,8 +6,8 @@ use crate::meshes::{
 };
 use crate::textures::GameMaterials;
 use crate::world_extended::{
-    grounded_tree_y, spawn_ext_box, spawn_grounded_tree_variant, ExtendedInteractable,
-    ExtendedInteractableKind, SharedTreeMeshes, TreeVariant, WorldExtendedMeshCache,
+    spawn_ext_box, ExtendedInteractable,
+    ExtendedInteractableKind, WorldExtendedMeshCache,
 };
 use crate::WorldExtendedEntity;
 
@@ -292,39 +292,5 @@ pub fn spawn_world_ch4(
         WorldExtendedEntity,
     ));
 
-    // 6. Pohon pegunungan 4 variasi (dominan Pinus Gunung & Pohon Mati) tertanam 0.85m (anti melayang!)
-    let tree_palette = SharedTreeMeshes::new(meshes, mesh_cache);
-    let variants = [
-        TreeVariant::PinusGunung,
-        TreeVariant::PinusGunung,
-        TreeVariant::JatiRimba,
-        TreeVariant::PohonMati,
-        TreeVariant::BeringinTua,
-    ];
-    let mut t_idx = 0usize;
-    for side in [-1.0_f32, 1.0_f32] {
-        for i in 0..13 {
-            let tz = -30.0 + i as f32 * 6.0;
-            // Hindari badan sungai ngarai langsung
-            if (-5.0..=7.0).contains(&tz) {
-                continue;
-            }
-            let tx = side * (12.5 + ((i * 7) % 4) as f32 * 2.6);
-            let ty = grounded_tree_y(tx, tz, terrain_height);
-            let h = 5.6 + ((i * 5) % 4) as f32 * 0.9;
-            let variant = variants[t_idx % variants.len()];
-            spawn_grounded_tree_variant(
-                commands,
-                &tree_palette,
-                mats,
-                variant,
-                tx,
-                ty,
-                tz,
-                h,
-                t_idx as f32 * 0.95,
-            );
-            t_idx += 1;
-        }
-    }
+    // Pohon sekeliling menggunakan hutan bevy_flora (Pine/Oak/Spruce) yang sama persis dengan World 1 & 2.
 }

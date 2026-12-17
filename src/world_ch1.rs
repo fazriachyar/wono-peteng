@@ -1,5 +1,5 @@
 use crate::assets::GameAssets;
-use crate::audio::{resolve_failed_audio_players, spawn_audio};
+use crate::audio::{AudioPlaybackOptions, linear_to_volume, resolve_failed_audio_players, spawn_audio, update_indoor_audio_muffling};
 use crate::meshes::{
     build_detailed_genset_mesh, build_door_handle_mesh, build_limasan_roof_mesh,
     build_organic_rock_mesh, build_paneled_door_leaf_mesh, build_terrain_mesh,
@@ -10,7 +10,7 @@ use crate::player::{CarriedCable, HorrorCameraFocus, PlayerCamera, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::{DayNightCycle, GamePhase, GraphicsSettings, MissionState};
 use bevy::asset::LoadState;
-use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, Volume};
+use bevy_seedling::prelude::{EffectsQuery, SampleEffects, VolumeNode};
 use bevy::light::{
     CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster,
 };
@@ -249,7 +249,8 @@ impl Plugin for WorldCh1Plugin {
                     enforce_world_lighting_and_fog.run_if(is_ch1_active),
                     keep_nearest_point_shadows.run_if(is_ch1_active),
                     sync_optional_model_visibility.run_if(is_ch1_active),
-                    update_spatial_audio_volumes.run_if(is_ch1_active),
+                    update_spatial_audio_volumes,
+                    update_indoor_audio_muffling,
                     resolve_failed_audio_players,
                     update_dynamic_music_and_night_call,
                 ),
@@ -709,7 +710,9 @@ fn spawn_world_ch1(
         &mut commands,
         &game_assets,
         "rain_ambience",
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.24)),
+        AudioPlaybackOptions::looping()
+            .with_volume(0.24)
+            .with_indoor_muffle(true),
         None,
     ) {
         commands
@@ -720,7 +723,7 @@ fn spawn_world_ch1(
         &mut commands,
         &game_assets,
         "music_main_menu",
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.36)),
+        AudioPlaybackOptions::looping().with_volume(0.36),
         None,
     ) {
         commands
@@ -2172,9 +2175,9 @@ fn spawn_spatial_loop(
         commands,
         assets,
         cue,
-        PlaybackSettings::LOOP
+        AudioPlaybackOptions::looping()
             .with_spatial(true)
-            .with_volume(Volume::Linear(volume)),
+            .with_volume(volume),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert((
@@ -2195,13 +2198,14 @@ fn spawn_spatial_one_shot(
     volume: f32,
     reference_distance: f32,
 ) {
+    // Gunakan binaural HRTF 3D untuk efek horor (ketukan, ranting patah, langkah misterius)
     if let Some(entity) = spawn_audio(
         commands,
         assets,
         cue,
-        PlaybackSettings::DESPAWN
-            .with_spatial(true)
-            .with_volume(Volume::Linear(volume)),
+        AudioPlaybackOptions::once()
+            .with_hrtf(true)
+            .with_volume(volume),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert(SpatialAudioEmitter {
@@ -2213,17 +2217,20 @@ fn spawn_spatial_one_shot(
 
 fn update_spatial_audio_volumes(
     player_q: Query<&GlobalTransform, With<PlayerCamera>>,
-    mut emitters: Query<(&mut SpatialAudioSink, &GlobalTransform, &SpatialAudioEmitter)>,
+    emitters: Query<(&SampleEffects, &GlobalTransform, &SpatialAudioEmitter)>,
+    mut volume_nodes: Query<&mut VolumeNode>,
 ) {
     let Ok(listener) = player_q.single() else {
         return;
     };
 
-    for (mut sink, source, emitter) in &mut emitters {
+    for (effects, source, emitter) in &emitters {
         let distance = listener.translation().distance(source.translation());
-        sink.set_volume(Volume::Linear(
-            emitter.base_volume * spatial_attenuation(distance, emitter.reference_distance),
-        ));
+        if let Ok(mut vol) = volume_nodes.get_effect_mut(effects) {
+            vol.volume = linear_to_volume(
+                emitter.base_volume * spatial_attenuation(distance, emitter.reference_distance),
+            );
+        }
     }
 }
 
@@ -2538,14 +2545,14 @@ fn update_horror_appearance(
             &mut commands,
             &assets,
             "jumpscare_stinger",
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.95)),
+            AudioPlaybackOptions::once().with_volume(0.95),
             None,
         );
         let _ = spawn_audio(
             &mut commands,
             &assets,
             "music_jumpscare",
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.82)),
+            AudioPlaybackOptions::once().with_volume(0.82),
             None,
         );
         return;
@@ -2580,14 +2587,14 @@ fn update_horror_appearance(
             &mut commands,
             &assets,
             "jumpscare_stinger",
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.85)),
+            AudioPlaybackOptions::once().with_volume(0.85),
             None,
         );
         let _ = spawn_audio(
             &mut commands,
             &assets,
             "music_jumpscare",
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.75)),
+            AudioPlaybackOptions::once().with_volume(0.75),
             None,
         );
     }
@@ -4513,7 +4520,8 @@ fn update_dynamic_music_and_night_call(
     cycle: Option<Res<DayNightCycle>>,
     mut mission: ResMut<MissionState>,
     player_q: Query<&Transform, With<PlayerRoot>>,
-    mut intro_music_q: Query<(Entity, &mut IntroFadeMusic, &mut AudioSink), Without<ForbiddenForestMusic>>,
+    mut intro_music_q: Query<(Entity, &mut IntroFadeMusic, &SampleEffects), Without<ForbiddenForestMusic>>,
+    mut volume_nodes: Query<&mut VolumeNode>,
     ch2_music_q: Query<(Entity, &ForbiddenForestMusic)>,
     mut state: Local<DynamicStoryAudioState>,
 ) {
@@ -4525,7 +4533,7 @@ fn update_dynamic_music_and_night_call(
             &mut commands,
             &game_assets,
             "music_intro_fade",
-            PlaybackSettings::LOOP.with_volume(Volume::Linear(0.38)),
+            AudioPlaybackOptions::looping().with_volume(0.38),
             None,
         ) {
             commands.entity(ent).insert(IntroFadeMusic {
@@ -4539,10 +4547,12 @@ fn update_dynamic_music_and_night_call(
             commands.entity(ent).despawn();
         }
     }
-    for (ent, mut intro, mut sink) in &mut intro_music_q {
+    for (ent, mut intro, effects) in &mut intro_music_q {
         intro.elapsed += dt;
         let t = (intro.elapsed / intro.duration).clamp(0.0, 1.0);
-        sink.set_volume(Volume::Linear(0.38 * (1.0 - t)));
+        if let Ok(mut vol) = volume_nodes.get_effect_mut(effects) {
+            vol.volume = linear_to_volume(0.38 * (1.0 - t));
+        }
         if t >= 1.0 {
             commands.entity(ent).despawn();
         }
@@ -4570,7 +4580,7 @@ fn update_dynamic_music_and_night_call(
             &mut commands,
             &game_assets,
             track_key,
-            PlaybackSettings::LOOP.with_volume(Volume::Linear(0.34)),
+            AudioPlaybackOptions::looping().with_volume(0.34),
             None,
         ) {
             commands.entity(ent).insert(ForbiddenForestMusic(*active_world));
@@ -4597,14 +4607,14 @@ fn update_dynamic_music_and_night_call(
                 &mut commands,
                 &game_assets,
                 "breath_heavy",
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.75)),
+                AudioPlaybackOptions::once().with_volume(0.75),
                 None,
             );
             let _ = spawn_audio(
                 &mut commands,
                 &game_assets,
                 "jumpscare_stinger",
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.55)),
+                AudioPlaybackOptions::once().with_volume(0.55),
                 None,
             );
             mission.status_hint =
@@ -4626,14 +4636,14 @@ fn update_dynamic_music_and_night_call(
                 &mut commands,
                 &game_assets,
                 "distant_night_bird",
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.50)),
+                AudioPlaybackOptions::once().with_volume(0.50),
                 None,
             );
             let _ = spawn_audio(
                 &mut commands,
                 &game_assets,
                 "branch_snap",
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.65)),
+                AudioPlaybackOptions::once().with_volume(0.65),
                 None,
             );
             mission.status_hint =

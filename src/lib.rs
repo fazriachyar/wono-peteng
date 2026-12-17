@@ -1,6 +1,6 @@
 use bevy::app::AppExit;
 use bevy::asset::{AssetPlugin, AssetServer};
-use bevy::audio::SpatialListener;
+use bevy_seedling::prelude::{SeedlingPlugins, SpatialListener3D};
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
@@ -21,6 +21,8 @@ use bevy_flora::TreePool;
 mod assets;
 mod audio;
 mod meshes;
+mod noise_util;
+mod vfx;
 mod phone_system;
 mod player;
 mod textures;
@@ -32,6 +34,7 @@ use phone_system::PhonePlugin;
 use player::{IntroJourney, PlayerPlugin};
 use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
 use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
+use vfx::VfxPlugin;
 mod world_ch2;
 mod world_ch3;
 mod world_ch4;
@@ -227,8 +230,16 @@ fn sync_gameplay_vegetation_state(
     active_world: Option<Res<ActiveWorld>>,
     mut next_state: ResMut<NextState<GameplayVegetationState>>,
 ) {
-    let uses_flora = active_world
-        .is_none_or(|w| matches!(*w, ActiveWorld::Chapter1 | ActiveWorld::Chapter2));
+    let uses_flora = active_world.is_none_or(|w| {
+        matches!(
+            *w,
+            ActiveWorld::Chapter1
+                | ActiveWorld::Chapter2
+                | ActiveWorld::World3DukuhSela
+                | ActiveWorld::World4MenaraApi
+                | ActiveWorld::World6PuncakSura
+        )
+    });
     let desired = if phase.is_pregame() || !uses_flora {
         GameplayVegetationState::MainMenu
     } else {
@@ -1723,6 +1734,8 @@ pub fn main() {
             WorldCh1Plugin,
             WorldCh2Plugin,
             WorldExtendedPlugin,
+            SeedlingPlugins,
+            VfxPlugin,
             PlayerPlugin,
             PhonePlugin,
             VegetationAtmospherePlugin,
@@ -1972,6 +1985,9 @@ fn update_loading_screen(
                 });
             } else if target == PendingStartTarget::NewGame {
                 commands.insert_resource(CheckpointSpawnOverride::default());
+                commands.insert_resource(ActiveWorld::Chapter1);
+                commands.insert_resource(Ch2MissionState::default());
+                commands.insert_resource(ExtendedStoryState::default());
             }
             *phase = match target {
                 PendingStartTarget::NewGame => GamePhase::IntroSmsCutscene,
@@ -2086,7 +2102,7 @@ fn spawn_main_menu_ui_and_camera(
             directional_light_exponent: 10.0,
             falloff: FogFalloff::Exponential { density: 0.014 },
         },
-        SpatialListener::new(0.22),
+        SpatialListener3D,
         Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
         MainMenuCamera,
     ));

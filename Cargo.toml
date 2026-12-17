@@ -7,9 +7,6 @@ edition = "2024"
 bevy = { version = "0.20", default-features = false, features = [
     "3d",
     "ui",
-    "audio",
-    "wav",
-    "vorbis",
     "gltf_animation",
     "mesh_picking",
     "sprite_picking",
@@ -31,6 +28,9 @@ bevy = { version = "0.20", default-features = false, features = [
     "android-native-activity",
 ] }
 bevy_flora = { git = "https://github.com/bevy-coven/bevy_flora" }
+bevy_hanabi = "0.20.0"
+bevy_seedling = { version = "0.9.0", features = ["hrtf"] }
+noiz = "0.6.0"
 rand = "0.8"
 
 [target.'cfg(target_os = "android")'.dependencies]

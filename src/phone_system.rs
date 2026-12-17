@@ -1,5 +1,5 @@
 use crate::assets::GameAssets;
-use crate::audio::spawn_audio;
+use crate::audio::{AudioPlaybackOptions, spawn_audio};
 use crate::player::{
     ContextualTarget, IntroJourney, PlayerControls, PlayerInputSet, PlayerRoot, StaminaState,
 };
@@ -2318,7 +2318,7 @@ fn spawn_focus_bracket(
 }
 
 fn play_phone_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static str) {
-    if let Some(entity) = spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None) {
+    if let Some(entity) = spawn_audio(commands, assets, cue, AudioPlaybackOptions::once(), None) {
         commands.entity(entity).insert(crate::TransientGameplayAudio);
     }
 }

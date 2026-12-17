@@ -86,6 +86,9 @@ pub struct ForestVegetationEntity;
 pub struct ForestFloraEntity;
 
 #[derive(Component)]
+struct FloraSpawnedWorld(ActiveWorld);
+
+#[derive(Component)]
 pub struct VegetationChunk {
     pub center: Vec2,
     pub is_grass: bool,
@@ -217,6 +220,9 @@ impl Plugin for VegetationAtmospherePlugin {
             (
                 prepare_vegetation_assets,
                 sync_tree_shadow_budget,
+                respawn_flora_on_world_switch.run_if(in_state(GameplayVegetationState::ActiveGameplay)),
+                spawn_forest_vegetation.run_if(in_state(GameplayVegetationState::ActiveGameplay)),
+                spawn_forest_flora_on_enter.run_if(in_state(GameplayVegetationState::ActiveGameplay)),
                 update_vegetation_chunk_lod,
                 sync_flora_wind,
                 animate_clouds,
@@ -1264,11 +1270,14 @@ fn spawn_forest_vegetation(
         return;
     }
 
-    let is_ch2 = active_world
+    let cur_world = active_world
         .as_deref()
         .copied()
-        .unwrap_or(ActiveWorld::Chapter1)
-        == ActiveWorld::Chapter2;
+        .unwrap_or(ActiveWorld::Chapter1);
+    if !matches!(cur_world, ActiveWorld::Chapter1 | ActiveWorld::Chapter2) {
+        return;
+    }
+    let is_ch2 = cur_world == ActiveWorld::Chapter2;
 
     if is_ch2 {
         if preload.ch2_prepared_grass.is_empty() {
@@ -1329,6 +1338,91 @@ fn spawn_forest_vegetation(
     }
 }
 
+fn world_flora_height(x: f32, z: f32, world: ActiveWorld) -> f32 {
+    match world {
+        ActiveWorld::Chapter1 => terrain_height_at(x, z),
+        ActiveWorld::Chapter2 => ch2_terrain_height_at(x, z),
+        ActiveWorld::World3DukuhSela => crate::world_ch3::terrain_height(x, z),
+        ActiveWorld::World4MenaraApi => crate::world_ch4::terrain_height(x, z),
+        ActiveWorld::World6PuncakSura => crate::world_ch6::terrain_height(x, z),
+        ActiveWorld::World5PetilasanGua => crate::world_ch5::terrain_height(x, z),
+    }
+}
+
+fn world_flora_excluded(x: f32, z: f32, world: ActiveWorld) -> bool {
+    match world {
+        ActiveWorld::Chapter1 => sdf_exclusion_distance(x, z) < 0.6,
+        ActiveWorld::Chapter2 => {
+            ch2_sdf_exclusion_distance(x, z) < 0.6 || (z >= 37.0 && x.abs() <= 14.0)
+        }
+        ActiveWorld::World3DukuhSela => {
+            if x.abs() > 56.0 || z < -48.0 || z > 52.0 {
+                return true;
+            }
+            if x.abs() < 5.0 && (-38.0..=42.0).contains(&z) {
+                return true;
+            }
+            let clears: [(f32, f32, f32); 6] = [
+                (-10.5, -18.0, 6.4),
+                (10.5, -12.0, 6.4),
+                (-11.0, 2.0, 6.4),
+                (11.0, 8.0, 6.4),
+                (5.5, -2.0, 3.6),
+                (0.0, 22.0, 8.2),
+            ];
+            clears.iter().any(|&(cx, cz, r)| Vec2::new(x - cx, z - cz).length() < r)
+        }
+        ActiveWorld::World4MenaraApi => {
+            if x.abs() > 56.0 || z < -46.0 || z > 54.0 {
+                return true;
+            }
+            if x.abs() < 5.0 && (-38.0..=48.0).contains(&z) {
+                return true;
+            }
+            if (-8.0..=10.0).contains(&z) {
+                return true;
+            }
+            Vec2::new(x, z - 31.0).length() < 8.5
+        }
+        ActiveWorld::World6PuncakSura => {
+            if x.abs() > 56.0 || z < -46.0 || z > 56.0 {
+                return true;
+            }
+            if Vec2::new(x, z - 22.0).length() < 16.5 {
+                return true;
+            }
+            if x.abs() < 5.0 && (-38.0..=22.0).contains(&z) {
+                return true;
+            }
+            Vec2::new(x, z - 36.0).length() < 6.0
+        }
+        ActiveWorld::World5PetilasanGua => true,
+    }
+}
+
+fn respawn_flora_on_world_switch(
+    mut commands: Commands,
+    active_world: Option<Res<ActiveWorld>>,
+    tag_q: Query<&FloraSpawnedWorld>,
+    existing_flora: Query<Entity, With<ForestFloraEntity>>,
+    existing_veg: Query<Entity, With<ForestVegetationEntity>>,
+) {
+    let cur = active_world
+        .as_deref()
+        .copied()
+        .unwrap_or(ActiveWorld::Chapter1);
+    if let Some(spawned) = tag_q.iter().next() {
+        if spawned.0 != cur {
+            for entity in &existing_flora {
+                commands.entity(entity).despawn();
+            }
+            for entity in &existing_veg {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
+}
+
 pub fn despawn_forest_flora_on_exit(
     mut commands: Commands,
     existing_flora: Query<Entity, With<ForestFloraEntity>>,
@@ -1350,11 +1444,21 @@ pub fn spawn_forest_flora_on_enter(
     if !existing_flora.is_empty() {
         return;
     }
-    let is_ch2 = active_world
+    let cur_world = active_world
         .as_deref()
         .copied()
-        .unwrap_or(ActiveWorld::Chapter1)
-        == ActiveWorld::Chapter2;
+        .unwrap_or(ActiveWorld::Chapter1);
+    if cur_world == ActiveWorld::World5PetilasanGua {
+        return;
+    }
+    commands.spawn((FloraSpawnedWorld(cur_world), ForestFloraEntity));
+    let is_ch2 = cur_world == ActiveWorld::Chapter2;
+    let is_ext_world = matches!(
+        cur_world,
+        ActiveWorld::World3DukuhSela
+            | ActiveWorld::World4MenaraApi
+            | ActiveWorld::World6PuncakSura
+    );
 
     let tall_lod = tall_tree_lod_settings();
 
@@ -1396,14 +1500,16 @@ pub fn spawn_forest_flora_on_enter(
 
     // 1. Dense tall canopy forest via Bridson's Poisson Disk Sampling + GPU-instanced TreePool (3 variants each)
     // Chapter 2 (Hutan Larangan) is noticeably denser & taller than Chapter 1 around the ranger post.
-    let tree_spacing = if is_ch2 {
+    let tree_spacing = if is_ext_world {
+        if cfg!(target_os = "android") { 5.2_f32 } else { 4.2_f32 }
+    } else if is_ch2 {
         if cfg!(target_os = "android") { 2.75_f32 } else { 2.35_f32 }
     } else if cfg!(target_os = "android") {
         3.6_f32
     } else {
         3.0_f32
     };
-    let max_tree_samples = if is_ch2 { 6_800 } else { 5_500 };
+    let max_tree_samples = if is_ext_world { 1_800 } else if is_ch2 { 6_800 } else { 5_500 };
     let tree_candidates =
         bridson_poisson_region(FOREST_RADIUS_METERS, tree_spacing, 2026_0911, max_tree_samples);
     let mut tree_rng = FastRng::from_seed(2026_0912);
@@ -1414,16 +1520,10 @@ pub fn spawn_forest_flora_on_enter(
         if pos.x.abs() > FOREST_RADIUS_METERS || pos.y.abs() > FOREST_RADIUS_METERS {
             continue;
         }
-        let excl = if is_ch2 {
-            ch2_sdf_exclusion_distance(pos.x, pos.y)
-        } else {
-            sdf_exclusion_distance(pos.x, pos.y)
-        };
-        if excl < 0.6 {
+        if world_flora_excluded(pos.x, pos.y, cur_world) {
             continue;
         }
-        // Across the asphalt highway (Z in [84.5, 93.0]): keep vegetation lighter/sparser
-        if !is_ch2 && pos.y > 84.5 && pos.y < 93.0 && !tree_rng.gen_bool(0.35) {
+        if cur_world == ActiveWorld::Chapter1 && pos.y > 84.5 && pos.y < 93.0 && !tree_rng.gen_bool(0.35) {
             continue;
         }
         placed_trees.push(pos);
@@ -1434,17 +1534,7 @@ pub fn spawn_forest_flora_on_enter(
             _ => (spruce_pool.clone(), 0),
         };
 
-        // Hindari menanam pohon menembus/melayang di atas mulut & lorong gua organik World 2
-        if is_ch2 && pos.y >= 37.0 && pos.x.abs() <= 13.5 {
-            continue;
-        }
-        let sample_h = |sx: f32, sz: f32| {
-            if is_ch2 {
-                ch2_terrain_height_at(sx, sz)
-            } else {
-                terrain_height_at(sx, sz)
-            }
-        };
+        let sample_h = |sx: f32, sz: f32| world_flora_height(sx, sz, cur_world);
         let y = sample_h(pos.x, pos.y)
             .min(sample_h(pos.x - 0.60, pos.y))
             .min(sample_h(pos.x + 0.60, pos.y))
@@ -1515,12 +1605,7 @@ pub fn spawn_forest_flora_on_enter(
             let dist = tree_rng.range_f32(0.95, 3.10);
             let bx = tree_pos.x + angle.cos() * dist;
             let bz = tree_pos.y + angle.sin() * dist;
-            let b_excl = if is_ch2 {
-                ch2_sdf_exclusion_distance(bx, bz)
-            } else {
-                sdf_exclusion_distance(bx, bz)
-            };
-            if b_excl < 0.05 {
+            if world_flora_excluded(bx, bz, cur_world) {
                 continue;
             }
             if bx.abs() > FOREST_RADIUS_METERS || bz.abs() > FOREST_RADIUS_METERS {
@@ -1533,20 +1618,10 @@ pub fn spawn_forest_flora_on_enter(
             } else {
                 (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            if is_ch2 && bz >= 37.5 && bx.abs() <= 13.0 {
-                continue;
-            }
-            let by = if is_ch2 {
-                ch2_terrain_height_at(bx, bz)
-                    .min(ch2_terrain_height_at(bx - 0.35, bz))
-                    .min(ch2_terrain_height_at(bx + 0.35, bz))
-                    - 0.16
-            } else {
-                terrain_height_at(bx, bz)
-                    .min(terrain_height_at(bx - 0.35, bz))
-                    .min(terrain_height_at(bx + 0.35, bz))
-                    - 0.16
-            };
+            let by = world_flora_height(bx, bz, cur_world)
+                .min(world_flora_height(bx - 0.35, bz, cur_world))
+                .min(world_flora_height(bx + 0.35, bz, cur_world))
+                - 0.16;
             let s_xz = if is_fern {
                 tree_rng.range_f32(0.90, 1.45)
             } else {
@@ -1657,7 +1732,7 @@ pub fn spawn_forest_flora_on_enter(
     }
 
     // 3b. Dense tall perimeter trees sealing the outer map edges (leaving asphalt road ends clear)
-    if !is_ch2 {
+    if cur_world == ActiveWorld::Chapter1 {
         let perim_step = 2.8_f32;
         let mut p_idx = 0_u32;
         for side in [-1.0_f32, 1.0_f32] {

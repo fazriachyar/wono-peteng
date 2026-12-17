@@ -16,11 +16,23 @@ pub fn terrain_height_at(x: f32, z: f32) -> f32 {
 
     let path_factor = if x.abs() < 2.2 { 0.45 } else { 1.0 };
 
-    let rolling_hills = (x * 0.075).sin() * (z * 0.068).cos() * 2.15
-        + (x * 0.16 + 1.2).cos() * (z * 0.14 - 0.5).sin() * 0.78
-        + ((x + z) * 0.045).sin() * 1.45;
+    let organic_fbm = crate::noise_util::fbm_2d(
+        Vec2::new(x * 0.032, z * 0.032),
+        Vec2::new(11.4, -7.2),
+        3,
+        2.05,
+        0.5,
+    );
+    let rolling_hills = organic_fbm * 3.45
+        + (x * 0.075).sin() * (z * 0.068).cos() * 0.85;
 
-    let micro_undulation = (x * 0.45).sin() * (z * 0.42).cos() * 0.12;
+    let micro_undulation = crate::noise_util::fbm_2d(
+        Vec2::new(x * 0.19, z * 0.19),
+        Vec2::new(-3.7, 19.1),
+        2,
+        2.1,
+        0.48,
+    ) * 0.18;
 
     flat_blend * highway_blend * (rolling_hills * path_factor + micro_undulation)
 }
@@ -39,8 +51,14 @@ pub fn ch2_terrain_height_at(x: f32, z: f32) -> f32 {
     let camp_flat = 1.0 - smoothstep(2.5, 6.0, camp_dist);
 
     let path_factor = if x.abs() < 2.2 { 0.32 } else { 1.0 };
-    let valley_hills = ((x * 0.09).sin() * (z * 0.08).cos() * 1.45
-        + (x * 0.19 - 0.8).cos() * (z * 0.15 + 0.4).sin() * 0.55)
+    let ch2_fbm = crate::noise_util::fbm_2d(
+        Vec2::new(x * 0.042, z * 0.042),
+        Vec2::new(43.2, 18.6),
+        3,
+        2.0,
+        0.5,
+    );
+    let valley_hills = (ch2_fbm * 2.25 + (x * 0.09).sin() * (z * 0.08).cos() * 0.45)
         * path_factor
         * (1.0 - camp_flat * 0.75)
         * (1.0 - cave_blend * 0.9);
@@ -52,7 +70,7 @@ pub fn ch2_terrain_height_at(x: f32, z: f32) -> f32 {
     // Tebing penutup di belakang awal jalur (z < -42)
     let back_cliff = smoothstep(-42.0, -54.0, z) * 8.0;
 
-    let cliff_noise = ((x * 0.28).sin() * (z * 0.24).cos()).abs() * 0.65;
+    let cliff_noise = crate::noise_util::ridge_2d(Vec2::new(x * 0.085, z * 0.085), Vec2::new(71.5, -29.3)) * 1.15;
     let cliff_total = (side_cliff.max(cave_mountain).max(back_cliff)) * (1.0 - cave_blend);
 
     valley_hills + cliff_total + (if cliff_total > 0.5 { cliff_noise } else { 0.0 })
@@ -1417,7 +1435,7 @@ pub fn build_organic_cave_tunnel_mesh(
     let eval_arch = |t_z: f32, t_a: f32, outer: bool| -> Vec3 {
         let z = z_start + t_z * length;
         // Sudut arch dari kanan bawah (-0.12 rad) melengkung ke atas (PI/2) hingga kiri bawah (PI + 0.12 rad)
-        let angle = -0.14 + t_a * (std::f32::consts::PI + 0.28);
+        let angle = -0.34 + t_a * (std::f32::consts::PI + 0.68);
         let wobble_w = 1.0 + (t_z * 9.0 + seed as f32 * 0.2).sin() * 0.10;
         let wobble_h = 1.0 + (t_z * 6.5 - seed as f32 * 0.3).cos() * 0.08;
         // Mulut gua melebar alami & sedikit mengecil ke dalam
@@ -1465,7 +1483,7 @@ pub fn build_organic_cave_tunnel_mesh(
             let ta = ia as f32 / arch_segs as f32;
             let p = eval_arch(tz, ta, false);
             positions.push([p.x, p.y, p.z]);
-            uvs.push([ta * 5.5, tz * (length * 0.28)]);
+            uvs.push([ta * 7.5, tz * (length * 0.42)]);
         }
     }
     for iz in 0..z_segs {
@@ -1487,7 +1505,7 @@ pub fn build_organic_cave_tunnel_mesh(
             let ta = ia as f32 / arch_segs as f32;
             let p = eval_arch(tz, ta, true);
             positions.push([p.x, p.y, p.z]);
-            uvs.push([ta * 6.5, tz * (length * 0.28)]);
+            uvs.push([ta * 8.5, tz * (length * 0.42)]);
         }
     }
     for iz in 0..z_segs {

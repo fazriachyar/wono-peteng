@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use crate::meshes::{build_ch2_terrain_mesh, build_organic_boulder_mesh, build_organic_cave_tunnel_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
+use crate::meshes::{build_ch2_terrain_mesh, build_organic_boulder_mesh, build_organic_cave_tunnel_mesh, build_pitched_roof_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
 use crate::player::{ContextualTarget, PlayerControls, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
@@ -288,31 +288,54 @@ fn spawn_world_ch2(
         Ch2ExitGateInteractable,
         WorldCh2Entity,
     ));
-    // Penutup batas belakang gerbang keluar
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        rock_mat.clone(),
-        Vec3::new(0.0, exit_y + 2.5, exit_z - 3.5),
-        Vec3::new(44.0, 6.0, 2.5),
-        true,
-        None,
-    );
+    // Penutup batas belakang gerbang keluar berupa deretan bukit batu organik (bukan tembok kotak!)
+    let back_cliff_mesh = meshes.add(build_organic_boulder_mesh(Vec3::new(4.2, 4.4, 2.6), 277, 8, 12));
+    for i in -3..=3 {
+        let bx = i as f32 * 6.5;
+        let bz = exit_z - 3.8 - (i.abs() as f32 * 0.35);
+        let by = ch2_terrain_height_at(bx, bz);
+        commands.spawn((
+            Mesh3d(back_cliff_mesh.clone()),
+            MeshMaterial3d(rock_mat.clone()),
+            Transform::from_xyz(bx, by + 1.8, bz)
+                .with_rotation(Quat::from_rotation_y(i as f32 * 0.55)),
+            WallCollider {
+                half_extents: Vec3::new(3.6, 4.0, 2.2),
+            },
+            WorldCh2Entity,
+        ));
+    }
 
     // 5. Kamp Pembalak Terbengkalai (x = -7.5, z = -4.0) -> Opsi A
     let camp_x = -7.5_f32;
     let camp_z = -4.0_f32;
     let camp_y = ch2_terrain_height_at(camp_x, camp_z);
-    // Tenda robek & tumpukan balok kayu
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        camp_tarp_mat,
-        Vec3::new(camp_x - 1.4, camp_y + 0.85, camp_z - 0.8),
-        Vec3::new(2.8, 1.6, 2.4),
-        true,
-        Some(48.0),
-    );
+    // Tenda terpal pembalak berbentuk atap miring + 4 tiang kayu (bukan kubus biru kotak!)
+    let tent_cx = camp_x - 1.4;
+    let tent_cz = camp_z - 0.8;
+    let tent_roof = meshes.add(build_pitched_roof_mesh(3.1, 1.35, 2.7));
+    commands.spawn((
+        Mesh3d(tent_roof),
+        MeshMaterial3d(camp_tarp_mat),
+        Transform::from_xyz(tent_cx, camp_y + 0.72, tent_cz),
+        WallCollider {
+            half_extents: Vec3::new(1.4, 0.9, 1.2),
+        },
+        WorldCh2Entity,
+    ));
+    for ox in [-1.35_f32, 1.35_f32] {
+        for oz in [-1.15_f32, 1.15_f32] {
+            spawn_ch2_box(
+                &mut commands,
+                &mut meshes,
+                mats.dark_timber.clone(),
+                Vec3::new(tent_cx + ox, camp_y + 0.42, tent_cz + oz),
+                Vec3::new(0.10, 1.25, 0.10),
+                false,
+                Some(48.0),
+            );
+        }
+    }
     spawn_ch2_box(
         &mut commands,
         &mut meshes,

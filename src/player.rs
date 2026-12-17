@@ -1,5 +1,5 @@
 use crate::assets::GameAssets;
-use crate::audio::spawn_audio;
+use crate::audio::{AudioPlaybackOptions, spawn_audio};
 use crate::meshes::{
     build_bima_hand_mesh, build_bima_sleeve_mesh, build_flashlight_body_mesh, ch2_terrain_height_at, terrain_height_at,
 };
@@ -17,7 +17,7 @@ use crate::world_ch1::{
     remote_hut_walkable_height, KITCHEN_DOOR_CENTER_Z, KITCHEN_PARTITION_X, SIDE_DOOR_CENTER_Z,
 };
 use crate::{ActiveWorld, ChapterObjective, DayNightCycle, GamePaused, GamePhase, GraphicsSettings, InvItemKind, InventoryState, MissionState};
-use bevy::audio::{SpatialListener, Volume};
+use bevy_seedling::prelude::SpatialListener3D;
 use bevy::ecs::system::SystemParam;
 #[cfg(not(target_os = "android"))]
 use bevy::input::mouse::MouseMotion;
@@ -912,11 +912,11 @@ fn spawn_bima_player(
         return;
     }
 
+    // New Game (ckpt_override.pos == None) SELALU spawn di pinggir Jalan Aspal (INTRO_START_Z).
+    // Hanya Continue Save / Load Checkpoint yang memakai ckpt_override.pos (kamar tidur / posisi tersimpan).
+    let _ = &mission;
     let (start_x, start_y, start_z) = if let Some(pos) = ckpt_override.as_mut().and_then(|c| c.pos.take()) {
         let safe = crate::sanitize_ch1_spawn(pos);
-        (safe.x, safe.y, safe.z)
-    } else if mission.as_deref().is_some_and(|m| m.arrived_at_post) {
-        let safe = crate::BEDROOM_SAFE_SPAWN;
         (safe.x, safe.y, safe.z)
     } else {
         let sx = 0.0;
@@ -1065,7 +1065,7 @@ fn spawn_bima_player(
                     Exposure {
                         ev100: settings.brightness.ev100(),
                     },
-                    SpatialListener::new(0.18),
+                    SpatialListener3D,
                     Transform::from_xyz(0.0, 1.66, 0.0),
                     DistanceFog {
                         color: Color::srgb(0.04, 0.06, 0.11),
@@ -1598,36 +1598,39 @@ fn player_look_and_move(
     let velocity_ratio = (player.movement_velocity.length() / 3.8).clamp(0.0, 1.0);
     let is_moving = velocity_ratio > 0.02;
     if is_moving {
+        // Ritme langkah natural (~1.8 langkah/detik jalan, ~2.65 langkah/detik lari)
         let step_rate = if intro_walk_active {
-            // ~1.8 langkah per detik (1 siklus penuh = 2 langkah kiri+kanan)
-            5.65 * (velocity_ratio / 0.68).clamp(0.35, 1.15)
+            5.4 * (velocity_ratio / 0.68).clamp(0.35, 1.12)
         } else if sprinting {
-            14.0
+            8.35
         } else {
-            9.0
+            5.85
         };
-        player.walk_bob_timer += dt * step_rate;
+        player.walk_bob_timer = (player.walk_bob_timer + dt * step_rate).rem_euclid(TAU * 8.0);
     }
 
-    let bob_amplitude = if sprinting { 0.034 } else { 0.023 } * velocity_ratio;
+    // Figure-8 head-bob halus tanpa patahan tajam `.abs()`
+    let bob_y_amp = if sprinting { 0.026 } else { 0.016 } * velocity_ratio;
+    let bob_x_amp = if sprinting { 0.015 } else { 0.009 } * velocity_ratio;
     let target_bob = if is_moving {
         Vec2::new(
-            player.walk_bob_timer.sin() * bob_amplitude * 0.38,
-            player.walk_bob_timer.mul_add(2.0, 0.0).sin().abs() * bob_amplitude,
+            player.walk_bob_timer.sin() * bob_x_amp,
+            -(player.walk_bob_timer * 2.0).cos() * bob_y_amp,
         )
     } else {
         Vec2::ZERO
     };
-    let camera_blend = (1.0 - (-12.0 * dt).exp()).clamp(0.0, 1.0);
+    let camera_blend = (1.0 - (-10.5 * dt).exp()).clamp(0.0, 1.0);
     player.camera_bob = player.camera_bob.lerp(target_bob, camera_blend);
 
-    let step_sway_roll = if intro_walk_active && is_moving {
-        player.walk_bob_timer.sin() * 0.009 * velocity_ratio
+    let step_sway_roll = if is_moving {
+        let roll_amp = if sprinting { 0.0085 } else if intro_walk_active { 0.006 } else { 0.0035 };
+        -player.walk_bob_timer.sin() * roll_amp * velocity_ratio
     } else {
         0.0
     };
     let target_roll =
-        ((-player.movement_velocity.x / 3.8 * 0.035) + step_sway_roll).clamp(-0.038, 0.038);
+        ((-player.movement_velocity.x / 3.8 * 0.024) + step_sway_roll).clamp(-0.028, 0.028);
     player.camera_roll += (target_roll - player.camera_roll) * camera_blend;
     cam_tf.translation = Vec3::new(player.camera_bob.x, 1.66 + player.camera_bob.y, 0.0);
     cam_tf.rotation =
@@ -1674,23 +1677,31 @@ fn player_look_and_move(
         }
     }
 
-    // SprintCameraShake: hentakan langkah ~11.5 Hz, ayunan lateral & roll ritmis saat berlari
+    // SprintCameraShake (powered by `noiz` 0.6.0): ayunan handheld organik rendah-frekuensi
+    // (menggantikan getaran kaku 11.5 Hz yang terasa aneh saat Bima berlari).
     if let Some(ref mut shake) = effects.sprint_shake {
         let target_intensity = if sprinting && is_moving {
             velocity_ratio
         } else {
             0.0
         };
-        let shake_blend = (1.0 - (-10.0 * dt).exp()).clamp(0.0, 1.0);
+        let shake_blend = (1.0 - (-7.5 * dt).exp()).clamp(0.0, 1.0);
         shake.intensity += (target_intensity - shake.intensity) * shake_blend;
-        if sprinting && is_moving {
-            shake.timer = (shake.timer + dt * 11.5 * TAU).rem_euclid(TAU * 4.0);
-        }
         if shake.intensity > 0.002 {
-            cam_tf.translation.y += shake.timer.sin().abs() * 0.022 * shake.intensity;
-            cam_tf.translation.x += (shake.timer * 0.5).sin() * 0.014 * shake.intensity;
+            shake.timer += dt * 2.15;
+            let nx = crate::noise_util::camera_noise_1d(shake.timer, 1.0);
+            let ny = crate::noise_util::camera_noise_1d(shake.timer * 1.18, 2.0);
+            let n_pitch = crate::noise_util::camera_noise_1d(shake.timer * 0.92, 3.0);
+            let n_roll = crate::noise_util::camera_noise_1d(shake.timer * 0.85, 4.0);
+            cam_tf.translation.x += nx * 0.0065 * shake.intensity;
+            cam_tf.translation.y += ny * 0.0075 * shake.intensity;
             cam_tf.rotation = cam_tf.rotation
-                * Quat::from_rotation_z((shake.timer * 0.5).cos() * 0.018 * shake.intensity);
+                * Quat::from_euler(
+                    EulerRot::XYZ,
+                    n_pitch * 0.0085 * shake.intensity,
+                    0.0,
+                    n_roll * 0.0095 * shake.intensity,
+                );
         }
     }
 
@@ -1718,7 +1729,7 @@ fn player_look_and_move(
                         &mut effects.commands,
                         assets_res,
                         "breath_heavy",
-                        PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.65)),
+                        AudioPlaybackOptions::once().with_volume(0.65),
                         None,
                     );
                 }
@@ -1746,23 +1757,28 @@ fn player_look_and_move(
     cam_tf.translation.y += exhaust_sway;
     horror_focus.trauma = (horror_focus.trauma - dt * 1.35).max(0.0);
     if horror_focus.trauma > 0.001 {
-        let t_shake = time.elapsed_secs() * 52.0;
-        let shake_amp = horror_focus.trauma * horror_focus.trauma * 0.055;
-        cam_tf.translation.x += t_shake.sin() * shake_amp;
-        cam_tf.translation.y += (t_shake * 1.31).cos() * shake_amp;
+        let t_noise = time.elapsed_secs() * 14.5;
+        let shake_amp = horror_focus.trauma * horror_focus.trauma * 0.048;
+        let nx = crate::noise_util::camera_noise_1d(t_noise, 11.0);
+        let ny = crate::noise_util::camera_noise_1d(t_noise * 1.13, 12.0);
+        let rx = crate::noise_util::camera_noise_1d(t_noise * 1.27, 13.0);
+        let ry = crate::noise_util::camera_noise_1d(t_noise * 0.94, 14.0);
+        let rz = crate::noise_util::camera_noise_1d(t_noise * 1.41, 15.0);
+        cam_tf.translation.x += nx * shake_amp;
+        cam_tf.translation.y += ny * shake_amp;
         cam_tf.rotation = cam_tf.rotation
             * Quat::from_euler(
                 EulerRot::XYZ,
-                (t_shake * 1.7).sin() * shake_amp * 0.8,
-                (t_shake * 1.2).cos() * shake_amp * 0.8,
-                (t_shake * 2.1).sin() * shake_amp * 1.4,
+                rx * shake_amp * 0.75,
+                ry * shake_amp * 0.75,
+                rz * shake_amp * 1.25,
             );
     }
 
-    let fov_blend = (1.0 - (-8.0 * dt).exp()).clamp(0.0, 1.0);
+    let fov_blend = (1.0 - (-6.5 * dt).exp()).clamp(0.0, 1.0);
     camera.sprint_fov_alpha += ((if sprinting { 1.0 } else { 0.0 }) - camera.sprint_fov_alpha) * fov_blend;
     let dynamic_base_fov = 70.0_f32.to_radians()
-        + (82.0_f32.to_radians() - 70.0_f32.to_radians()) * camera.sprint_fov_alpha
+        + (75.5_f32.to_radians() - 70.0_f32.to_radians()) * camera.sprint_fov_alpha
         + exhaust_fov_offset;
 
     let breath_pulse = stamina.breath_phase.sin() * (0.0015 + fatigue * 0.0045);
@@ -2180,7 +2196,7 @@ fn animate_bima_body_and_hands(
 }
 
 fn play_sfx(commands: &mut Commands, assets: &GameAssets, cue: &'static str) {
-    if let Some(entity) = spawn_audio(commands, assets, cue, PlaybackSettings::DESPAWN, None) {
+    if let Some(entity) = spawn_audio(commands, assets, cue, AudioPlaybackOptions::once(), None) {
         commands.entity(entity).insert(crate::TransientGameplayAudio);
     }
 }
@@ -2190,9 +2206,9 @@ fn play_loop(commands: &mut Commands, assets: &GameAssets, cue: &'static str, po
         commands,
         assets,
         cue,
-        PlaybackSettings::LOOP
+        AudioPlaybackOptions::looping()
             .with_spatial(true)
-            .with_volume(Volume::Linear(0.76)),
+            .with_volume(0.76),
         Some(Transform::from_translation(position)),
     ) {
         commands.entity(entity).insert((
