@@ -835,6 +835,76 @@ fn build_grass_chunk_mesh(
                 ]);
             }
         }
+        // ~9% of clumps also sprout a low-poly 4-frond tropical forest fern (zero extra draw calls)
+        if rng.next_f32() < 0.09 {
+            let fx = lx_c;
+            let fz = lz_c;
+            let wx = center_x + fx;
+            let wz = center_z + fz;
+            let ground_y = if is_ch2 {
+                ch2_terrain_height_at(wx, wz)
+            } else {
+                terrain_height_at(wx, wz)
+            };
+            let base_yaw = rng.range_f32(0.0, TAU);
+            let fern_root = [0.032, 0.078, 0.024, 1.0];
+            let fern_mid = [0.065, 0.195, 0.052, 1.0];
+            let fern_tip = [0.125, 0.285, 0.075, 1.0];
+
+            for f_i in 0..4 {
+                let fyaw = base_yaw + (f_i as f32) * (TAU * 0.25) + rng.range_f32(-0.22, 0.22);
+                let (dir_z, dir_x) = fyaw.sin_cos();
+                let right_x = -dir_z;
+                let right_z = dir_x;
+                let fh = rng.range_f32(0.32, 0.56);
+                let fw = rng.range_f32(0.14, 0.22);
+                let fbend = rng.range_f32(0.34, 0.52);
+
+                let b_idx = positions.len() as u32;
+                let n_up = Vec3::new(dir_x * 0.25, 0.96, dir_z * 0.25).normalize().to_array();
+                let seg_t = [0.0_f32, 0.52];
+                let seg_w = [0.45_f32, 1.0];
+                let seg_c = [fern_root, fern_mid];
+                for s in 0..2 {
+                    let t = seg_t[s];
+                    let hw = fw * 0.5 * seg_w[s];
+                    let fwd = fbend * t;
+                    let cx = fx + dir_x * fwd;
+                    let cy = ground_y + fh * (t * 1.15 - 0.15 * t * t);
+                    let cz = fz + dir_z * fwd;
+                    let p_l = [cx - right_x * hw, cy, cz - right_z * hw];
+                    let p_r = [cx + right_x * hw, cy, cz + right_z * hw];
+                    min_pt = min_pt.min(Vec3A::from(p_l)).min(Vec3A::from(p_r));
+                    max_pt = max_pt.max(Vec3A::from(p_l)).max(Vec3A::from(p_r));
+                    positions.push(p_l);
+                    positions.push(p_r);
+                    normals.push(n_up);
+                    normals.push(n_up);
+                    uvs.push([0.0, t]);
+                    uvs.push([1.0, t]);
+                    colors.push(seg_c[s]);
+                    colors.push(seg_c[s]);
+                }
+                let p_tip = [fx + dir_x * fbend * 1.12, ground_y + fh * 0.82, fz + dir_z * fbend * 1.12];
+                min_pt = min_pt.min(Vec3A::from(p_tip));
+                max_pt = max_pt.max(Vec3A::from(p_tip));
+                positions.push(p_tip);
+                normals.push(n_up);
+                uvs.push([0.5, 1.0]);
+                colors.push(fern_tip);
+                indices.extend_from_slice(&[
+                    b_idx,
+                    b_idx + 1,
+                    b_idx + 2,
+                    b_idx + 1,
+                    b_idx + 3,
+                    b_idx + 2,
+                    b_idx + 2,
+                    b_idx + 3,
+                    b_idx + 4,
+                ]);
+            }
+        }
     }
 
     // Pad slightly for vertex-shader wind sway bounds
@@ -1119,76 +1189,6 @@ fn build_static_shrub_mesh(variant: usize) -> Mesh {
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
 
-        // ~9% of clumps also sprout a low-poly 4-frond tropical forest fern (zero extra draw calls)
-        if rng.next_f32() < 0.09 {
-            let fx = lx_c;
-            let fz = lz_c;
-            let wx = center_x + fx;
-            let wz = center_z + fz;
-            let ground_y = if is_ch2 {
-                ch2_terrain_height_at(wx, wz)
-            } else {
-                terrain_height_at(wx, wz)
-            };
-            let base_yaw = rng.range_f32(0.0, TAU);
-            let fern_root = [0.032, 0.078, 0.024, 1.0];
-            let fern_mid = [0.065, 0.195, 0.052, 1.0];
-            let fern_tip = [0.125, 0.285, 0.075, 1.0];
-
-            for f_i in 0..4 {
-                let fyaw = base_yaw + (f_i as f32) * (TAU * 0.25) + rng.range_f32(-0.22, 0.22);
-                let (dir_z, dir_x) = fyaw.sin_cos();
-                let right_x = -dir_z;
-                let right_z = dir_x;
-                let fh = rng.range_f32(0.32, 0.56);
-                let fw = rng.range_f32(0.14, 0.22);
-                let fbend = rng.range_f32(0.34, 0.52);
-
-                let b_idx = positions.len() as u32;
-                let n_up = Vec3::new(dir_x * 0.25, 0.96, dir_z * 0.25).normalize().to_array();
-                let seg_t = [0.0_f32, 0.52];
-                let seg_w = [0.45_f32, 1.0];
-                let seg_c = [fern_root, fern_mid];
-                for s in 0..2 {
-                    let t = seg_t[s];
-                    let hw = fw * 0.5 * seg_w[s];
-                    let fwd = fbend * t;
-                    let cx = fx + dir_x * fwd;
-                    let cy = ground_y + fh * (t * 1.15 - 0.15 * t * t);
-                    let cz = fz + dir_z * fwd;
-                    let p_l = [cx - right_x * hw, cy, cz - right_z * hw];
-                    let p_r = [cx + right_x * hw, cy, cz + right_z * hw];
-                    min_pt = min_pt.min(Vec3A::from(p_l)).min(Vec3A::from(p_r));
-                    max_pt = max_pt.max(Vec3A::from(p_l)).max(Vec3A::from(p_r));
-                    positions.push(p_l);
-                    positions.push(p_r);
-                    normals.push(n_up);
-                    normals.push(n_up);
-                    uvs.push([0.0, t]);
-                    uvs.push([1.0, t]);
-                    colors.push(seg_c[s]);
-                    colors.push(seg_c[s]);
-                }
-                let p_tip = [fx + dir_x * fbend * 1.12, ground_y + fh * 0.82, fz + dir_z * fbend * 1.12];
-                min_pt = min_pt.min(Vec3A::from(p_tip));
-                max_pt = max_pt.max(Vec3A::from(p_tip));
-                positions.push(p_tip);
-                normals.push(n_up);
-                uvs.push([0.5, 1.0]);
-                colors.push(fern_tip);
-                indices.extend_from_slice(&[
-                    b_idx,
-                    b_idx + 1,
-                    b_idx + 2,
-                    b_idx + 1,
-                    b_idx + 3,
-                    b_idx + 2,
-                    b_idx + 2,
-                    b_idx + 3,
-                    b_idx + 4,
-                ]);
-            }
-        }
     }
 
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
