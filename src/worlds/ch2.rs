@@ -808,7 +808,7 @@ fn update_ch2_contextual_and_interactions(
                         ch2_mission.status_hint = "Catatan pembalak: mereka kabur melihat petugas pos masuk ke arah gua! HP menangkap sinyal SOS lemah.".to_string();
                         doc_overlay.open_document(
                             "CATATAN PEMBALAK LIAR",
-                            "Kamp Liar • Hutan Larangan",
+                            "Kamp Liar - Hutan Larangan",
                             "\"Kami tinggalkan gergaji dan kayu di Patok 3. Malam tadi petugas pos tua itu jalan lurus masuk ke arah gua sambil membawa senter yang berkedip. Tidak ada suara langkahnya. Jangan ada yang kembali ke sektor ini!\"",
                             false,
                         );
@@ -818,7 +818,7 @@ fn update_ch2_contextual_and_interactions(
                         ch2_mission.status_hint = "Lencana Pak Darma (petugas lama) ditemukan! Sinyal terkuat berasal dari dalam Gua Hutan Larangan.".to_string();
                         doc_overlay.open_document(
                             "LENCANA & SENTER PAK DARMA",
-                            "Jalur Tebing • Sinyal SOS Menguat",
+                            "Jalur Tebing - Sinyal SOS Menguat",
                             "Lencana dinas Polisi Hutan bernomor register DARMA-04 tergeletak di samping senter yang kacanya retak.
 
 Di balik lencana tergores pesan singkat: \"GUA = BATAS. JANGAN MENYAHUT.\"",

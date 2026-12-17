@@ -571,7 +571,7 @@ fn update_base_hub_supply_and_expedition(
                     ext.road_supply_available = true;
                     doc_overlay.open_document(
                         "URUTAN SEGEL PATOK INDUK WONO PETENG",
-                        "Hasil Pencocokan Arsip Pak Darma • Pos Sektor IV",
+                        "Hasil Pencocokan Arsip Pak Darma - Pos Sektor IV",
                         "Foto ukiran dari Gua Petilasan cocok dengan buku catatan lama tahun 1984:\n\nUrutan pemasangan fragmen batu: TIMUR (Akar) -> BARAT (Sungai) -> UTARA (Puncak).\n\nKembali ke Gua Petilasan (World 5) untuk memulihkan Patok Induk sebelum malam Purnama Sura!",
                         false,
                     );
@@ -817,7 +817,7 @@ fn update_extended_world_interactions(
                 ext.w3_houses_searched = (ext.w3_houses_searched + 1).min(4);
                 doc_overlay.open_document(
                     "CATATAN SESEPUH DUKUH SELA",
-                    &format!("Rumah Panggung #{} • Desa Kosong", idx + 1),
+                    &format!("Rumah Panggung #{} - Desa Kosong", idx + 1),
                     "\"Tahun 1984 warga Dukuh Sela sepakat pindah setelah tugu batas di utara retak. Sebelum pergi, sesepuh menitipkan peta batas dan kunci jalur menara pada petugas hutan pertama.\"",
                     false,
                 );
@@ -849,7 +849,7 @@ fn update_extended_world_interactions(
                     ext.road_supply_available = true;
                     doc_overlay.open_document(
                         "SIARAN DARURAT RADIO AM DUKUH SELA",
-                        "Frekuensi 1040 kHz • Sinyal Terkunci",
+                        "Frekuensi 1040 kHz - Sinyal Terkunci",
                         "[Statis tebal... suara HT Pak Darma terputus-putus]\n\n\"...kalau ada yang dengar di Dukuh Sela, saya naik ke Menara Pantau Api! Gerbang tebing digembok—kembali ke Pos Sektor IV, ambil pemotong gembok dan papan jembatan dari peti supply di jalan aspal!\"",
                         true,
                     );
@@ -931,7 +931,7 @@ fn update_extended_world_interactions(
                 ext.road_supply_available = true;
                 doc_overlay.open_document(
                     "KASET REKAMAN KE-2 PAK DARMA",
-                    "▶ MEMUTAR REKAMAN • KABIN MENARA PANTAU API",
+                    "> MEMUTAR REKAMAN - KABIN MENARA PANTAU API",
                     "[Deru angin kencang di kabin kaca...]\n\n\"Para pembalak bukan cuma menebang pohon—mereka memecah Patok Induk di Gua Petilasan dan mengangkut tiga potong batunya. Saya turun ke sungai bawah tanah. Bawa lampu kerja portabel dari supply Pos Sektor IV, lalu susul saya ke Gua Petilasan!\"",
                     true,
                 );
@@ -996,7 +996,7 @@ fn update_extended_world_interactions(
                     ext.w5_patok_inspected = true;
                     doc_overlay.open_document(
                         "UKIRAN PATOK INDUK TERBELAH",
-                        "Gua Petilasan Batu • Sungai Bawah Tanah",
+                        "Gua Petilasan Batu - Sungai Bawah Tanah",
                         "Tiga rongga fragmen batu memiliki ukiran aksara Jawa kuno yang tidak boleh dipasang terbalik.\n\nFoto ukiran tersimpan di HP! Kembali ke Pos Sektor IV (Base Hub) dan cocokkan di Papan Arsip Ekspedisi untuk mengetahui urutan pemasangan yang benar.",
                         false,
                     );
@@ -1075,7 +1075,7 @@ fn update_extended_world_interactions(
                 ext.w6_darma_found = true;
                 doc_overlay.open_document(
                     "PERTEMUAN DI PUNDEN PURNAMA SURA",
-                    "World 6 • Pak Darma Ditemukan",
+                    "World 6 - Pak Darma Ditemukan",
                     "\"Bima... kamu benar-benar datang sampai ke puncak dan memulihkan Patok Induk,\" ucap Pak Darma sambil menahan luka di bahunya.\n\n\"Fajar sebentar lagi terbit. Jangan pernah menoleh bila ada yang memanggil nama kita dari belakang—mari menuju Gerbang Fajar di utara punden!\"",
                     false,
                 );
@@ -1098,7 +1098,7 @@ fn update_extended_world_interactions(
                     (
                         1u8,
                         "ENDING 1: SELAMAT & TERJAGA (GOOD ENDING)",
-                        "Malam Purnama Sura Berakhir • Fajar di Jalan Aspal",
+                        "Malam Purnama Sura Berakhir - Fajar di Jalan Aspal",
                         "Patok Induk Wono Peteng kembali utuh dan Anda mematuhi seluruh pantangan shift malam tanpa sekali pun menyahuti panggilan gelap.\n\nSaat sinar matahari pertama menembus kabut, Anda dan Pak Darma berhasil keluar bersama menuju Jalan Aspal Pos Sektor IV. Hutan kembali tenang di balik garis batasnya.",
                     )
                 } else if mission.night_calls_answered <= 2 && ext.w5_patok_restored {

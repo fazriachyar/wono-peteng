@@ -4591,7 +4591,7 @@ fn sync_hud_overlay(
                         PhoneTab::Gallery => {
                             let _ = write!(
                                 body_txt.0,
-                                "GALERI FOTO BUKTI & ARSIP POLHUT\n----------------------------------------\n[FOTO BUKTI LAPANGAN]\n• Foto Genset Pos: {}\n• Foto Pembalakan Patok 3: {}\n• Foto Anomali Malam: {}\n\n[ARSIP & DOKUMEN TERKUMPUL]\n• Buku Log Pos Sektor IV: {}\n• Transkrip Kaset Pak Darma: {}\n• Catatan Larangan 00:00 WIB: {}\n• Catatan Pembalak (Hutan Larangan): {}\n• Lencana & Senter Pak Darma: {}\n• Buku Log Gua Hutan Larangan: {}\n\n[CATATAN KEAMANAN SHIFT]\n• Pintu Belakang: {}\n• Suara Malam Disahuti: {} kali{}",
+                                "GALERI FOTO BUKTI & ARSIP POLHUT\n----------------------------------------\n[FOTO BUKTI LAPANGAN]\n- Foto Genset Pos: {}\n- Foto Pembalakan Patok 3: {}\n- Foto Anomali Malam: {}\n\n[ARSIP & DOKUMEN TERKUMPUL]\n- Buku Log Pos Sektor IV: {}\n- Transkrip Kaset Pak Darma: {}\n- Catatan Larangan 00:00 WIB: {}\n- Catatan Pembalak (Hutan Larangan): {}\n- Lencana & Senter Pak Darma: {}\n- Buku Log Gua Hutan Larangan: {}\n\n[CATATAN KEAMANAN SHIFT]\n- Pintu Belakang: {}\n- Suara Malam Disahuti: {} kali{}",
                                 if mission.generator_photographed { "TERSIMPAN (Dilaporkan)" } else { "Belum difoto" },
                                 if mission.logging_evidence_found { "TERSIMPAN (Patok 3)" } else { "Belum difoto" },
                                 if mission.night_anomaly_photographed { "TERSIMPAN (Sosok Hutan)" } else { "Belum tertangkap" },
@@ -4611,12 +4611,12 @@ fn sync_hud_overlay(
                                     "
 
 [LOGISTIK BASE & EKSPEDISI 6 WORLD]
-• Supply Jalan Aspal diantar: {} peti ({})
-• W2: Tebas {}/3 | Pita {}/3 | Repeater: {}
-• W3 Dukuh Sela: Rumah {}/4 | Radio AM: {}/3
-• W4 Menara Api: Jembatan {}/3 | Kabel {}/2 | Kalibrasi {}/3
-• W5 Gua Petilasan: Lampu {}/3 | Fragmen {}/3 | Segel: {}
-• W6 Puncak Sura: Lentera {}/3 | Ending: {}",
+- Supply Jalan Aspal diantar: {} peti ({})
+- W2: Tebas {}/3 | Pita {}/3 | Repeater: {}
+- W3 Dukuh Sela: Rumah {}/4 | Radio AM: {}/3
+- W4 Menara Api: Jembatan {}/3 | Kabel {}/2 | Kalibrasi {}/3
+- W5 Gua Petilasan: Lampu {}/3 | Fragmen {}/3 | Segel: {}
+- W6 Puncak Sura: Lentera {}/3 | Ending: {}",
                                     ext.supply_crates_delivered,
                                     if ext.carrying_supply_crate { "Sedang mengangkut peti!" } else if ext.road_supply_available { "Ada peti baru di Jalan Aspal" } else { "Stok Base aman" },
                                     ext.ch2_path_clears,

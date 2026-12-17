@@ -2743,7 +2743,7 @@ fn handle_world_interactions(
                             .to_string();
                     doc_overlay.open_document(
                         "BUKU LOG PAK DARMA",
-                        "Ruang Arsip • Pos Sektor IV",
+                        "Ruang Arsip - Pos Sektor IV",
                         "\"Catatan Pengawasan Sektor IV:\nPos ini dibangun tepat di atas garis batas antara wilayah manusia dan Hutan Larangan (Wono Peteng).\n\nTiga minggu terakhir, patok batas barat sering bergeser sendiri dan pembalak mulai masuk ke Patok 3. Bila listrik padam selepas tengah malam, kunci Pintu Belakang ([L]) dan jangan pernah membuka jendela.\"",
                         false,
                     );
@@ -2765,7 +2765,7 @@ fn handle_world_interactions(
                             .to_string();
                     doc_overlay.open_document(
                         "KASET REKAMAN PAK DARMA",
-                        "▶ MEMUTAR REKAMAN • TAPE-04 (00:17 WIB)",
+                        "> MEMUTAR REKAMAN - TAPE-04 (00:17 WIB)",
                         "[Suara statis pita kaset... napas tergesa...]\n\n\"...Bim—atau siapa pun yang menggantikan saya... kalau kamu dengar ini, jam 12 malam jangan pernah buka pintu belakang. Ada yang berdiri di luar, menirukan suara orang yang kita kenal...\"\n\n[Terdengar tiga ketukan pelan di kaca, lalu pita berhenti.]",
                         true,
                     );

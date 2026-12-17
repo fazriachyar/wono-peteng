@@ -194,10 +194,26 @@ pub fn build_terrain_mesh(
                 (1.0 - smoothstep(1.95, 2.8, x.abs())) * (1.0 - smoothstep(5.5, 8.5, z.abs()));
             let path_amount = front_path.max(rear_track);
             // Organic moss patches & damp dark soil outside dirt trails (zero extra draw calls)
-            let moss_noise = crate::noise_util::fbm_2d(x * 0.14 + 7.3, z * 0.14 - 4.1);
-            let damp_noise = crate::noise_util::fbm_2d(x * 0.08 - 11.2, z * 0.08 + 9.4);
-            let moss_mask = smoothstep(0.42, 0.72, moss_noise) * (1.0 - path_amount);
-            let damp_mask = smoothstep(0.48, 0.78, damp_noise) * (1.0 - path_amount * 0.65);
+            let moss_noise = 0.5
+                + 0.5
+                    * crate::noise_util::fbm_2d(
+                        Vec2::new(x * 0.14, z * 0.14),
+                        Vec2::new(7.3, -4.1),
+                        3,
+                        2.0,
+                        0.5,
+                    );
+            let damp_noise = 0.5
+                + 0.5
+                    * crate::noise_util::fbm_2d(
+                        Vec2::new(x * 0.08, z * 0.08),
+                        Vec2::new(-11.2, 9.4),
+                        2,
+                        2.0,
+                        0.5,
+                    );
+            let moss_mask = smoothstep(0.44, 0.70, moss_noise) * (1.0 - path_amount);
+            let damp_mask = smoothstep(0.50, 0.76, damp_noise) * (1.0 - path_amount * 0.65);
 
             let base_tint = Vec3::new(0.62, 0.66, 0.54);
             let moss_tint = Vec3::new(0.28, 0.54, 0.25);
