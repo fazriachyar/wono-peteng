@@ -1657,11 +1657,11 @@ pub fn spawn_forest_flora_on_enter(
 
     // 2. Dense understory shrubs & forest ferns distributed evenly across the entire forest
     let understory_limit = if is_ch2 {
-        if cfg!(target_os = "android") { 980_usize } else { 1_750_usize }
+        if cfg!(target_os = "android") { 1_380_usize } else { 2_200_usize }
     } else if cfg!(target_os = "android") {
-        720_usize
+        1_120_usize
     } else {
-        1_300_usize
+        1_850_usize
     };
     let mut understory_count = 0_usize;
     let tree_stride = (placed_trees.len() / understory_limit.max(1)).max(1);
@@ -1669,7 +1669,7 @@ pub fn spawn_forest_flora_on_enter(
         if understory_count >= understory_limit {
             break;
         }
-        let bushes_here = if cfg!(target_os = "android") { 2 } else { 3 };
+        let bushes_here = if cfg!(target_os = "android") { 3 } else { 4 };
         for b_idx in 0..bushes_here {
             if understory_count >= understory_limit {
                 break;
@@ -1699,14 +1699,14 @@ pub fn spawn_forest_flora_on_enter(
                 .min(world_flora_height(bx + 0.35, bz, cur_world))
                 - 0.16;
             let s_xz = if is_fern {
-                tree_rng.range_f32(0.90, 1.45)
+                tree_rng.range_f32(1.08, 1.72)
             } else {
-                tree_rng.range_f32(0.75, 1.25)
+                tree_rng.range_f32(0.95, 1.55)
             };
             let s_y = if is_fern {
-                tree_rng.range_f32(0.85, 1.35)
+                tree_rng.range_f32(0.95, 1.55)
             } else {
-                tree_rng.range_f32(0.65, 1.05)
+                tree_rng.range_f32(0.82, 1.32)
             };
 
             commands.spawn((
@@ -1730,8 +1730,8 @@ pub fn spawn_forest_flora_on_enter(
 
     // 3. Lush static ferns & shrubs flanking front & rear dirt trails (Chapter 1)
     if !is_ch2 {
-    for step in 0..32 {
-        let z = -76.0 + step as f32 * 2.05 + tree_rng.range_f32(-0.4, 0.4);
+    for step in 0..48 {
+        let z = -76.0 + step as f32 * 1.52 + tree_rng.range_f32(-0.35, 0.35);
         for side in [-1.0_f32, 1.0_f32] {
             if tree_rng.gen_bool(0.28) {
                 continue;

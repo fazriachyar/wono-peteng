@@ -1075,26 +1075,26 @@ fn spawn_bima_player(
                     },
                     ColorGrading {
                         global: ColorGradingGlobal {
-                            exposure: 0.0,
-                            temperature: -0.02,
-                            tint: 0.005,
-                            post_saturation: 0.96,
+                            exposure: -0.14,
+                            temperature: -0.055,
+                            tint: 0.012,
+                            post_saturation: 0.74,
                             ..default()
                         },
                         shadows: ColorGradingSection {
-                            saturation: 0.96,
-                            contrast: 1.00,
-                            gamma: 1.04,
+                            saturation: 0.82,
+                            contrast: 1.08,
+                            gamma: 0.95,
                             ..default()
                         },
                         midtones: ColorGradingSection {
-                            saturation: 0.98,
-                            contrast: 1.02,
+                            saturation: 0.84,
+                            contrast: 1.06,
                             ..default()
                         },
                         highlights: ColorGradingSection {
-                            saturation: 0.92,
-                            gain: 0.98,
+                            saturation: 0.78,
+                            gain: 0.92,
                             ..default()
                         },
                     },

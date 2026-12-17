@@ -1275,7 +1275,7 @@ fn setup_phone_hud(
             ))
             .with_children(|pill| {
                 pill.spawn((
-                    Text::new("DAY 1  •  08:00"),
+                    Text::new("DAY 1  |  08:00"),
                     TextFont {
                         font_size: FontSize::Px(13.0),
                         ..default()
@@ -1530,7 +1530,7 @@ fn setup_phone_hud(
                                         PhoneHomeClockText,
                                     ));
                                     clock_box.spawn((
-                                        Text::new("HARI 1  •  SIANG  •  POS SEKTOR IV"),
+                                        Text::new("HARI 1  |  SIANG  |  POS SEKTOR IV"),
                                         TextFont {
                                             font_size: FontSize::Px(12.0),
                                             ..default()
@@ -1562,7 +1562,7 @@ fn setup_phone_hud(
                                 ))
                                 .with_children(|card| {
                                     card.spawn((
-                                        Text::new("Pos Sektor IV • Sentuh ikon aplikasi"),
+                                        Text::new("Pos Sektor IV - Sentuh ikon aplikasi"),
                                         TextFont {
                                             font_size: FontSize::Px(12.0),
                                             ..default()
@@ -1730,7 +1730,7 @@ fn setup_phone_hud(
                                         });
 
                                         hdr.spawn((
-                                            Text::new("Pesan • Pak Hendra"),
+                                            Text::new("Pesan - Pak Hendra"),
                                             TextFont {
                                                 font_size: FontSize::Px(14.5),
                                                 ..default()
@@ -2715,9 +2715,9 @@ fn update_quest_info_banner(
                 *last_clock_key = Some(clock_key);
                 c_txt.0.clear();
                 if wib {
-                    let _ = write!(c_txt.0, "DAY {day_num}  •  {hour:02}:{minute:02} WIB");
+                    let _ = write!(c_txt.0, "DAY {day_num}  |  {hour:02}:{minute:02} WIB");
                 } else {
-                    let _ = write!(c_txt.0, "DAY {day_num}  •  {hour:02}:{minute:02}");
+                    let _ = write!(c_txt.0, "DAY {day_num}  |  {hour:02}:{minute:02}");
                 }
             }
         }
@@ -4417,7 +4417,7 @@ fn sync_hud_overlay(
                 status_txt.0.clear();
                 let _ = write!(
                     status_txt.0,
-                    "HARI {day_num}  •  {phase_time_str}  •  POS SEKTOR IV"
+                    "HARI {day_num}  |  {phase_time_str}  |  POS SEKTOR IV"
                 );
             }
         }
@@ -4980,7 +4980,7 @@ fn sync_android_phone_ui(
         } else if phone.typing_active {
             "Pak Hendra sedang mengetik...".to_owned()
         } else {
-            "Sinyal Hutan Lemah • Sentuh ikon aplikasi".to_owned()
+            "Sinyal Hutan Lemah - Sentuh ikon aplikasi".to_owned()
         };
         if t.0 != desired {
             t.0 = desired;
@@ -4989,14 +4989,14 @@ fn sync_android_phone_ui(
 
     if let Ok(mut t) = q.app_title_q.single_mut() {
         let desired = if *phase == GamePhase::IntroSmsCutscene {
-            "Pesan • Serah Terima Pos"
+            "Pesan - Serah Terima Pos"
         } else if *phase == GamePhase::ChapterComplete {
-            "Pesan • Shift Selesai"
+            "Pesan - Shift Selesai"
         } else {
             match phone.active_tab {
-                PhoneTab::Objective => "Catatan Tugas • Polhut",
-                PhoneTab::Gallery => "Galeri & Arsip • Polhut",
-                _ => "Pesan • Pak Hendra",
+                PhoneTab::Objective => "Catatan Tugas - Polhut",
+                PhoneTab::Gallery => "Galeri & Arsip - Polhut",
+                _ => "Pesan - Pak Hendra",
             }
         };
         if t.0 != desired {

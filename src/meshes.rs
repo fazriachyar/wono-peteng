@@ -193,13 +193,23 @@ pub fn build_terrain_mesh(
             let rear_track =
                 (1.0 - smoothstep(1.95, 2.8, x.abs())) * (1.0 - smoothstep(5.5, 8.5, z.abs()));
             let path_amount = front_path.max(rear_track);
-            let base_tint = Vec3::new(0.72, 0.82, 0.70);
-            let muddy_tint = Vec3::new(0.96, 0.82, 0.62);
+            // Organic moss patches & damp dark soil outside dirt trails (zero extra draw calls)
+            let moss_noise = crate::noise_util::fbm_2d(x * 0.14 + 7.3, z * 0.14 - 4.1);
+            let damp_noise = crate::noise_util::fbm_2d(x * 0.08 - 11.2, z * 0.08 + 9.4);
+            let moss_mask = smoothstep(0.42, 0.72, moss_noise) * (1.0 - path_amount);
+            let damp_mask = smoothstep(0.48, 0.78, damp_noise) * (1.0 - path_amount * 0.65);
+
+            let base_tint = Vec3::new(0.62, 0.66, 0.54);
+            let moss_tint = Vec3::new(0.28, 0.54, 0.25);
+            let damp_tint = Vec3::new(0.36, 0.34, 0.28);
+            let muddy_tint = Vec3::new(0.76, 0.64, 0.48);
             let rut_distance = (x.abs() - 1.18).abs();
             let rut_amount = (1.0 - smoothstep(0.18, 0.48, rut_distance)) * front_path;
             let tint = base_tint
+                .lerp(moss_tint, moss_mask * 0.82)
+                .lerp(damp_tint, damp_mask * 0.45)
                 .lerp(muddy_tint, path_amount)
-                .lerp(Vec3::new(0.68, 0.54, 0.40), rut_amount);
+                .lerp(Vec3::new(0.48, 0.38, 0.28), rut_amount);
 
             positions.push([x, y, z]);
             normals.push(n.to_array());

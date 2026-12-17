@@ -489,9 +489,6 @@ enum MenuPage {
 pub(crate) struct MainMenuRoot;
 
 #[derive(Component)]
-struct MainMenuBackdropSlot;
-
-#[derive(Component)]
 struct MainMenuAppIconSlot;
 
 #[derive(Component)]
@@ -1836,7 +1833,7 @@ pub(crate) fn spawn_loading_screen_ui(commands: &mut Commands) {
                 TextColor(Color::srgb(0.97, 0.93, 0.86)),
             ));
             root.spawn((
-                Text::new("Pos Pengawasan Hutan • Sektor IV"),
+                Text::new("Pos Pengawasan Hutan - Sektor IV"),
                 TextFont {
                     font_size: FontSize::Px(15.5),
                     ..default()
@@ -2114,13 +2111,13 @@ fn spawn_main_menu_ui_and_camera(
             ev100: settings.brightness.ev100(),
         },
         DistanceFog {
-            color: Color::srgb(0.26, 0.34, 0.44),
-            directional_light_color: Color::srgba(0.65, 0.72, 0.88, 0.45),
+            color: Color::srgb(0.065, 0.082, 0.095),
+            directional_light_color: Color::srgba(0.32, 0.38, 0.48, 0.30),
             directional_light_exponent: 10.0,
-            falloff: FogFalloff::Exponential { density: 0.014 },
+            falloff: FogFalloff::Exponential { density: 0.032 },
         },
         SpatialListener3D,
-        Transform::from_xyz(6.4, 2.2, 13.8).looking_at(Vec3::new(0.0, 2.1, 3.2), Vec3::Y),
+        Transform::from_xyz(7.8, 1.55, 19.2).looking_at(Vec3::new(-0.4, 2.45, 2.4), Vec3::Y),
         MainMenuCamera,
     ));
     if !is_low {
@@ -2161,21 +2158,6 @@ fn spawn_main_menu_ui_and_camera(
             MainMenuRoot,
         ))
         .with_children(|root| {
-            // Fullscreen cinematic key-art backdrop (populated by attach_main_menu_artwork)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    right: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.03, 0.025, 0.022)),
-                Pickable::IGNORE,
-                MainMenuBackdropSlot,
-            ));
-
             // Left frosted obsidian scrim keeping the haunted outpost key-art open on the right
             root.spawn((
                 Node {
@@ -2241,7 +2223,7 @@ fn spawn_main_menu_ui_and_camera(
                                 TextColor(Color::srgb(0.97, 0.94, 0.87)),
                             ));
                             t.spawn((
-                                Text::new("Pos Pengawasan Hutan • Sektor IV"),
+                                Text::new("Pos Pengawasan Hutan - Sektor IV"),
                                 TextFont {
                                     font_size: FontSize::Px(14.5),
                                     ..default()
@@ -2438,17 +2420,11 @@ fn spawn_main_menu_ui_and_camera(
 fn attach_main_menu_artwork(
     mut commands: Commands,
     assets: Option<Res<crate::assets::GameAssets>>,
-    backdrop_q: Query<Entity, (With<MainMenuBackdropSlot>, Without<ImageNode>)>,
     icon_q: Query<Entity, (With<MainMenuAppIconSlot>, Without<ImageNode>)>,
 ) {
     let Some(assets) = assets else {
         return;
     };
-    if let Some(bg) = assets.ui_main_menu_bg.as_ref() {
-        for entity in &backdrop_q {
-            commands.entity(entity).insert(ImageNode::new(bg.clone()));
-        }
-    }
     if let Some(icon) = assets.ui_app_icon.as_ref() {
         for entity in &icon_q {
             commands.entity(entity).insert(ImageNode::new(icon.clone()));
@@ -2755,16 +2731,24 @@ fn animate_main_menu_camera(
         return;
     }
     let t = time.elapsed_secs();
-    let orbit_angle = (t * 0.085).sin() * 0.32 + 0.36;
-    let radius = 11.4 + (t * 0.055).sin() * 1.4;
-    let target = Vec3::new(0.0, 2.05, 3.3);
+    // Cinematic low-angle horror creep through misty pines framing Pos Sektor IV on the right
+    let sway = (t * 0.11).sin();
+    let drift = (t * 0.065).cos();
     let cam_pos = Vec3::new(
-        orbit_angle.sin() * radius,
-        2.15 + (t * 0.13).sin() * 0.24,
-        3.3 + orbit_angle.cos() * radius,
+        7.6 + sway * 1.65,
+        1.48 + (t * 0.19).sin() * 0.14,
+        18.8 + drift * 1.9,
     );
+    let target = Vec3::new(
+        -0.6 + sway * 0.25,
+        2.45 + (t * 0.09).cos() * 0.10,
+        2.2,
+    );
+    let dutch_roll = Quat::from_rotation_z(0.028 + (t * 0.08).sin() * 0.012);
     for mut tf in &mut cam_q {
-        *tf = Transform::from_translation(cam_pos).looking_at(target, Vec3::Y);
+        let mut next = Transform::from_translation(cam_pos).looking_at(target, Vec3::Y);
+        next.rotation *= dutch_roll;
+        *tf = next;
     }
 }
 
@@ -4064,7 +4048,7 @@ fn animate_horror_atmosphere(
         .as_ref()
         .map_or(21.0, |c| c.hour_of_day.rem_euclid(24.0));
     let night_progress = if in_main_menu {
-        0.55
+        0.88
     } else {
         cycle.as_ref().map_or(1.0, |c| c.night_factor())
     };
@@ -4104,50 +4088,48 @@ fn animate_horror_atmosphere(
 
     if in_main_menu {
         if let Some(ref mut cc) = clear_color {
-            cc.0 = Color::srgb(0.20, 0.26, 0.34);
+            cc.0 = Color::srgb(0.055, 0.068, 0.082);
         }
         if let Some(ref mut amb) = ambient {
-            amb.color = Color::srgb(0.58, 0.66, 0.78);
-            amb.brightness = 280.0;
+            amb.color = Color::srgb(0.38, 0.46, 0.56);
+            amb.brightness = 64.0;
         }
     } else {
-        // Natural tropical highland sky: crisp pale azure at midday, warm peach-gold at dawn/dusk
-        let sky_r = 0.010 + day * 0.510 + twilight * 0.24;
-        let sky_g = 0.014 + day * 0.666 + twilight * 0.11;
-        let sky_b = 0.024 + day * 0.836 - twilight * 0.08;
+        // Eerie overcast misty mountain forest sky even in daylight (moody slate-grey, never bright cartoon blue)
+        let sky_r = 0.010 + day * 0.220 + twilight * 0.12;
+        let sky_g = 0.014 + day * 0.258 + twilight * 0.05;
+        let sky_b = 0.022 + day * 0.268 - twilight * 0.04;
         if let Some(ref mut cc) = clear_color {
             cc.0 = Color::srgb(sky_r.clamp(0.0, 1.0), sky_g.clamp(0.0, 1.0), sky_b.clamp(0.0, 1.0));
         }
         if let Some(ref mut amb) = ambient {
-            // Cool sky-blue shadow fill during daytime so shadows retain depth & contrast
-            // instead of being washed out by flat white ambient.
+            // Damp cold overcast shadow fill so daytime forest still feels tense and haunted
             amb.color = Color::srgb(
-                (0.30 + day * 0.26 + twilight * 0.18).clamp(0.0, 1.0),
-                (0.36 + day * 0.34 + twilight * 0.06).clamp(0.0, 1.0),
-                (0.50 + day * 0.40 - twilight * 0.14).clamp(0.0, 1.0),
+                (0.28 + day * 0.20 + twilight * 0.12).clamp(0.0, 1.0),
+                (0.34 + day * 0.25 + twilight * 0.04).clamp(0.0, 1.0),
+                (0.40 + day * 0.24 - twilight * 0.08).clamp(0.0, 1.0),
             );
             let night_amb = (settings.brightness.ambient_brightness() * 0.75).clamp(10.0, 24.0);
             let day_amb = if settings.quality == GraphicsQuality::Low {
-                420.0
+                185.0
             } else {
-                240.0
+                122.0
             };
             amb.brightness = night_amb + day * (day_amb - night_amb);
         }
     }
 
     for mut env in &mut env_map_q {
-        // Hemispherical sky-to-forest-floor IBL provides realistic directional fill in daylight
-        env.intensity = 45.0 + day * 480.0;
+        env.intensity = 32.0 + day * 195.0;
     }
 
     if let Ok(mut fog) = fog_q.single_mut() {
         if in_main_menu {
-            fog.color = Color::srgb(0.20, 0.26, 0.34);
-            fog.directional_light_color = Color::srgba(0.45, 0.52, 0.65, 0.30);
+            fog.color = Color::srgb(0.065, 0.082, 0.095);
+            fog.directional_light_color = Color::srgba(0.28, 0.34, 0.44, 0.26);
             fog.directional_light_exponent = 10.0;
             fog.falloff = FogFalloff::Exponential {
-                density: 0.014 + (t * 0.28).sin() * 0.0004,
+                density: 0.032 + (t * 0.28).sin() * 0.0010,
             };
         } else if inside_house {
             fog.color = Color::srgb(
@@ -4172,13 +4154,13 @@ fn animate_horror_atmosphere(
             } else {
                 settings.quality.fog_density() * 1.12 + (mission.horror_tension - 0.18).max(0.0) * 0.0025
             };
-            // Humid highland forest aerial perspective in daytime (gives depth & softens distant trees)
-            let day_density = 0.0052;
+            // Dense eerie mountain mist even during daytime so distant trees vanish into cold fog
+            let day_density = 0.028;
             let transitioned_density = day_density + (night_density - day_density) * night_progress;
             fog.color = Color::srgb(
-                (0.012 + day * 0.568 + twilight * 0.24).clamp(0.0, 1.0),
-                (0.016 + day * 0.674 + twilight * 0.11).clamp(0.0, 1.0),
-                (0.026 + day * 0.754 - twilight * 0.08).clamp(0.0, 1.0),
+                (0.012 + day * 0.208 + twilight * 0.12).clamp(0.0, 1.0),
+                (0.016 + day * 0.246 + twilight * 0.05).clamp(0.0, 1.0),
+                (0.024 + day * 0.252 - twilight * 0.04).clamp(0.0, 1.0),
             );
             // Warm sunlit Mie inscattering toward the sun in daylight
             fog.directional_light_color = Color::srgba(
@@ -4197,8 +4179,8 @@ fn animate_horror_atmosphere(
     for mut light in &mut directional_q {
         light.shadow_maps_enabled = settings.quality.shadows_enabled();
         if in_main_menu {
-            light.illuminance = 1_600.0;
-            light.color = Color::srgb(0.76, 0.80, 0.88);
+            light.illuminance = 340.0;
+            light.color = Color::srgb(0.56, 0.64, 0.76);
         } else if is_sun_up {
             // Physically-balanced tropical daylight curve: warm golden hour near horizon,
             // crisp sunlit key at midday contrasting against cool hemispherical sky shadows.
