@@ -72,6 +72,10 @@ pub struct GameMaterials {
     pub forage_toxic_mushroom: Handle<StandardMaterial>,
     pub forage_safe_berry: Handle<StandardMaterial>,
     pub forage_toxic_berry: Handle<StandardMaterial>,
+    pub forage_herb: Handle<StandardMaterial>,
+    pub forage_honey: Handle<StandardMaterial>,
+    pub forage_bamboo: Handle<StandardMaterial>,
+    pub forage_resin: Handle<StandardMaterial>,
     pub supply_medkit: Handle<StandardMaterial>,
     pub supply_fuel: Handle<StandardMaterial>,
     pub boundary_red: Handle<StandardMaterial>,
@@ -585,6 +589,28 @@ impl FromWorld for GameMaterials {
             forage_toxic_berry: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.26, 0.10, 0.34),
                 perceptual_roughness: 0.32,
+                ..default()
+            }),
+            forage_herb: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.16, 0.52, 0.22),
+                perceptual_roughness: 0.42,
+                ..default()
+            }),
+            forage_honey: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.90, 0.62, 0.12),
+                emissive: LinearRgba::new(0.18, 0.10, 0.01, 1.0),
+                perceptual_roughness: 0.25,
+                ..default()
+            }),
+            forage_bamboo: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.32, 0.58, 0.24),
+                perceptual_roughness: 0.48,
+                ..default()
+            }),
+            forage_resin: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.50, 0.10),
+                emissive: LinearRgba::new(0.42, 0.20, 0.02, 1.0),
+                perceptual_roughness: 0.22,
                 ..default()
             }),
             supply_medkit: materials.add(StandardMaterial {

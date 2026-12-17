@@ -1722,28 +1722,10 @@ fn spawn_world_ch1(
     let bamboo_mesh = meshes.add(Cylinder::new(0.055, 0.30));
     let resin_mesh = meshes.add(Cuboid::new(0.12, 0.09, 0.11));
 
-    let herb_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.16, 0.52, 0.22),
-        perceptual_roughness: 0.42,
-        ..default()
-    });
-    let honey_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.62, 0.12),
-        emissive: LinearRgba::new(0.18, 0.10, 0.01, 1.0),
-        perceptual_roughness: 0.25,
-        ..default()
-    });
-    let bamboo_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.58, 0.24),
-        perceptual_roughness: 0.48,
-        ..default()
-    });
-    let resin_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.88, 0.50, 0.10),
-        emissive: LinearRgba::new(0.42, 0.20, 0.02, 1.0),
-        perceptual_roughness: 0.22,
-        ..default()
-    });
+    let herb_mat = mats.forage_herb.clone();
+    let honey_mat = mats.forage_honey.clone();
+    let bamboo_mat = mats.forage_bamboo.clone();
+    let resin_mat = mats.forage_resin.clone();
 
     // (x, z, item_kind, is_berry_visual, label)
     let forest_items: &[(f32, f32, InvItemKind, bool, &'static str)] = &[
