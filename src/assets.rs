@@ -82,6 +82,11 @@ pub struct GameAssets {
     pub phone_icon_notes: Option<Handle<Image>>,
     pub phone_icon_camera: Option<Handle<Image>>,
     pub phone_icon_gallery: Option<Handle<Image>>,
+    pub river_water: Option<Handle<Image>>,
+    pub cave_limestone: Option<Handle<Image>>,
+    pub village_wood_aged: Option<Handle<Image>>,
+    pub village_house_wall: Option<Handle<Image>>,
+    pub village_door_wood: Option<Handle<Image>>,
     pub grass_wind_shader: Option<Handle<Shader>>,
     pub audio: HashMap<&'static str, AudioAsset>,
 }
@@ -110,6 +115,11 @@ impl GameAssets {
             phone_icon_notes: None,
             phone_icon_camera: None,
             phone_icon_gallery: None,
+            river_water: None,
+            cave_limestone: None,
+            village_wood_aged: None,
+            village_house_wall: None,
+            village_door_wood: None,
             grass_wind_shader: None,
             audio: HashMap::new(),
         }
@@ -132,6 +142,11 @@ impl GameAssets {
             self.phone_icon_notes.as_ref(),
             self.phone_icon_camera.as_ref(),
             self.phone_icon_gallery.as_ref(),
+            self.river_water.as_ref(),
+            self.cave_limestone.as_ref(),
+            self.village_wood_aged.as_ref(),
+            self.village_house_wall.as_ref(),
+            self.village_door_wood.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -314,6 +329,11 @@ impl FromWorld for GameAssets {
         let phone_icon_notes = load_optional(asset_server, "textures/phone_icon_notes.png");
         let phone_icon_camera = load_optional(asset_server, "textures/phone_icon_camera.png");
         let phone_icon_gallery = load_optional(asset_server, "textures/phone_icon_gallery.png");
+        let river_water = load_optional(asset_server, "textures/river_water.png");
+        let cave_limestone = load_optional(asset_server, "textures/cave_limestone.png");
+        let village_wood_aged = load_optional(asset_server, "textures/village_wood_aged.png");
+        let village_house_wall = load_optional(asset_server, "textures/village_house_wall.png");
+        let village_door_wood = load_optional(asset_server, "textures/village_door_wood.png");
         let grass_wind_shader = load_optional(asset_server, "shaders/grass_wind.wesl");
 
         let mut audio_assets = world.resource_mut::<Assets<AudioSource>>();
@@ -357,6 +377,11 @@ impl FromWorld for GameAssets {
             phone_icon_notes,
             phone_icon_camera,
             phone_icon_gallery,
+            river_water,
+            cave_limestone,
+            village_wood_aged,
+            village_house_wall,
+            village_door_wood,
             grass_wind_shader,
             audio,
         }

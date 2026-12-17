@@ -904,15 +904,25 @@ fn spawn_bima_player(
     game_assets: Res<GameAssets>,
     settings: Res<GraphicsSettings>,
     phase: Res<GamePhase>,
+    mission: Option<Res<MissionState>>,
+    mut ckpt_override: Option<ResMut<crate::CheckpointSpawnOverride>>,
     existing_player: Query<(), With<PlayerRoot>>,
 ) {
     if phase.is_pregame() || !existing_player.is_empty() {
         return;
     }
 
-    let start_x = 0.0;
-    let start_z = INTRO_START_Z;
-    let start_y = terrain_height_at(start_x, start_z);
+    let (start_x, start_y, start_z) = if let Some(pos) = ckpt_override.as_mut().and_then(|c| c.pos.take()) {
+        let safe = crate::sanitize_ch1_spawn(pos);
+        (safe.x, safe.y, safe.z)
+    } else if mission.as_deref().is_some_and(|m| m.arrived_at_post) {
+        let safe = crate::BEDROOM_SAFE_SPAWN;
+        (safe.x, safe.y, safe.z)
+    } else {
+        let sx = 0.0;
+        let sz = INTRO_START_Z;
+        (sx, terrain_height_at(sx, sz), sz)
+    };
 
     let pm = mesh_cache.get_or_init(&mut meshes);
 
@@ -2362,6 +2372,7 @@ fn handle_world_interactions(
     mats: Res<GameMaterials>,
     mut mission: ResMut<MissionState>,
     mut doc_overlay: ResMut<crate::DocumentOverlayState>,
+    mut ckpt_override: ResMut<crate::CheckpointSpawnOverride>,
     mut inv: ResMut<InventoryState>,
     mut stamina: ResMut<StaminaState>,
     mut cycle: Option<ResMut<DayNightCycle>>,
@@ -2442,12 +2453,10 @@ fn handle_world_interactions(
         let to_save = save_tf.translation - eye;
         if to_save.length() < 1.95 && to_save.normalize_or_zero().dot(look_dir) > 0.80 {
             mission.save_count = mission.save_count.saturating_add(1);
-            let default_cycle = DayNightCycle::default();
-            let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
-            crate::save_game_state(&mission, active_cycle);
+            ckpt_override.manual_save_requested = true;
             play_sfx(&mut commands, &game_assets, "door_creak");
             mission.status_hint = format!(
-                "Checkpoint tersimpan (#{}) di Buku Catatan Pos Sektor IV.",
+                "Checkpoint tersimpan (#{}) di kamar Pos Sektor IV.",
                 mission.save_count
             );
             return;
@@ -2613,6 +2622,9 @@ fn handle_world_interactions(
                             .to_string();
                 }
             } else if logbook.is_some() {
+                if mission.powered_hut_count() >= 3 {
+                    mission.returned_to_post = true;
+                }
                 if !mission.returned_to_post {
                     mission.status_hint =
                         "Selesaikan patroli dan sambungkan listrik tiga gubuk sebelum memeriksa arsip."
@@ -2657,6 +2669,9 @@ fn handle_world_interactions(
                     );
                 }
             } else if note.is_some() {
+                if mission.powered_hut_count() >= 3 {
+                    mission.returned_to_post = true;
+                }
                 if !mission.returned_to_post
                     || !mission.inspected_logbook
                     || !mission.archive_tape_played
@@ -2664,12 +2679,16 @@ fn handle_world_interactions(
                     mission.status_hint =
                         "Periksa Buku Log dan putar Kaset Rekaman sebelum membaca catatan larangan."
                             .to_string();
-                } else if !mission.is_after_midnight() {
-                    mission.status_hint =
-                        "Catatan itu menyebut larangan berlaku setelah pukul 00:00 WIB."
-                            .to_string();
                 } else if !mission.warning_note_read {
                     mission.warning_note_read = true;
+                    if !mission.is_after_midnight() {
+                        mission.chapter_time_minutes = 2;
+                        if let Some(ref mut day_cycle) = cycle {
+                            if !day_cycle.is_daytime() && day_cycle.hour_of_day >= 18.0 {
+                                day_cycle.hour_of_day = 0.04;
+                            }
+                        }
+                    }
                     mission.kitchen_knocks_started = true;
                     mission.kitchen_knock_count = 0;
                     mission.kitchen_knock_timer = 0.0;

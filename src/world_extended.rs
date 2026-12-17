@@ -1,5 +1,4 @@
 use bevy::ecs::system::SystemParam;
-use bevy::light::NotShadowCaster;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
@@ -22,17 +21,33 @@ pub struct WorldExtendedPlugin;
 
 impl Plugin for WorldExtendedPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<WorldExtendedMeshCache>().add_systems(
             Update,
             (
                 despawn_world_extended_on_switch,
                 spawn_world_extended.run_if(is_extended_world_active),
                 update_base_hub_supply_and_expedition.run_if(is_ch1_base_active),
                 update_extended_world_interactions.run_if(is_extended_world_active),
+                animate_village_doors.run_if(is_extended_world_active),
                 update_extended_atmosphere.run_if(is_extended_world_active),
+                debug_world_travel_shortcuts,
             )
                 .run_if(crate::game_has_started),
         );
+    }
+}
+
+/// Cache handle mesh per World 3–6 agar seluruh mesh dibersihkan dari Assets<Mesh> saat pindah world (zero memory leak).
+#[derive(Resource, Default)]
+pub struct WorldExtendedMeshCache {
+    pub handles: Vec<Handle<Mesh>>,
+}
+
+impl WorldExtendedMeshCache {
+    pub fn add(&mut self, meshes: &mut Assets<Mesh>, mesh: impl Into<Mesh>) -> Handle<Mesh> {
+        let handle = meshes.add(mesh);
+        self.handles.push(handle.clone());
+        handle
     }
 }
 
@@ -52,63 +67,13 @@ fn is_extended_world_active(world: Option<Res<ActiveWorld>>) -> bool {
     })
 }
 
-/// Ketinggian permukaan jalan/jembatan/dek menara untuk World 3, 4, 5, dan 6.
+/// Ketinggian permukaan jalan/jembatan/dek menara untuk World 1–6 (didelegasikan ke modul masing-masing world).
 pub fn extended_world_walkable_height(x: f32, z: f32, world: ActiveWorld) -> f32 {
     match world {
-        ActiveWorld::World3DukuhSela => {
-            // Lembah desa landai dengan jalan setapak datar di tengah
-            let valley = ((x * 0.045).sin() * 0.65 + (z * 0.035).cos() * 0.55)
-                * ((x.abs() - 4.0).max(0.0) / 14.0).clamp(0.0, 1.0);
-            // Teras balai desa sedikit lebih tinggi
-            if x.abs() < 4.6 && (z - 22.0).abs() < 4.2 {
-                return 0.45;
-            }
-            valley
-        }
-        ActiveWorld::World4MenaraApi => {
-            // Jembatan gantung kayu di z = -8.0..=10.0, x = -1.6..=1.6
-            if x.abs() <= 1.75 && (-8.5..=10.5).contains(&z) {
-                let arch = (((z + 8.5) / 19.0) * std::f32::consts::PI).sin() * 0.35;
-                return 1.25 + arch;
-            }
-            // Menara Pantau Api 3 tingkat di sekitar (0.0, 32.0)
-            // Ramp naik bertahap sepanjang sisi menara agar pemain bisa memanjat tanpa tangga khusus
-            if x.abs() <= 4.2 && (24.0..=38.0).contains(&z) {
-                if x >= 1.8 && (24.0..=32.0).contains(&z) {
-                    // Ramp lantai 1 -> dek 1 (y: 1.8 -> 4.8)
-                    let t = ((z - 24.0) / 8.0).clamp(0.0, 1.0);
-                    return 1.8 + t * 3.0;
-                }
-                if x <= -1.8 && (26.0..=34.0).contains(&z) {
-                    // Ramp dek 1 -> dek 2 (y: 4.8 -> 8.2)
-                    let t = ((34.0 - z) / 8.0).clamp(0.0, 1.0);
-                    return 4.8 + t * 3.4;
-                }
-                if x.abs() <= 3.2 && (30.5..=35.5).contains(&z) {
-                    // Dek puncak kabin pemancar
-                    return 8.2;
-                }
-                if x.abs() <= 3.2 && (26.0..=30.5).contains(&z) {
-                    return 4.8;
-                }
-            }
-            // Lereng bukit menanjak lembut dari selatan ke utara
-            let slope = ((z + 32.0) * 0.032).clamp(0.0, 2.2);
-            let ridge = (x * 0.07).sin() * 0.35;
-            slope + ridge
-        }
-        ActiveWorld::World5PetilasanGua => {
-            // Gua kapur dengan aliran sungai dangkal di tengah koridor
-            let river_bed = if x.abs() < 3.6 { -0.18 } else { 0.22 };
-            let undulation = (z * 0.06).sin() * 0.12;
-            river_bed + undulation
-        }
-        ActiveWorld::World6PuncakSura => {
-            // Bukit punden batu melingkar naik lembut ke pusat punden (0, 22)
-            let d = Vec2::new(x, z - 22.0).length();
-            let mound = (1.0 - (d / 32.0).clamp(0.0, 1.0)) * 2.4;
-            mound + (x * 0.05).cos() * 0.18
-        }
+        ActiveWorld::World3DukuhSela => crate::world_ch3::walkable_height(x, z),
+        ActiveWorld::World4MenaraApi => crate::world_ch4::walkable_height(x, z),
+        ActiveWorld::World5PetilasanGua => crate::world_ch5::walkable_height(x, z),
+        ActiveWorld::World6PuncakSura => crate::world_ch6::walkable_height(x, z),
         ActiveWorld::Chapter2 => ch2_terrain_height_at(x, z),
         ActiveWorld::Chapter1 => terrain_height_at(x, z),
     }
@@ -118,9 +83,10 @@ pub fn extended_world_walkable_height(x: f32, z: f32, world: ActiveWorld) -> f32
 struct ExtendedSpawnedWorld(ActiveWorld);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum ExtendedInteractableKind {
+pub(crate) enum ExtendedInteractableKind {
     // World 3 — Desa Kosong Dukuh Sela
     W3HouseNote(u8),
+    W3HouseDoor(u8),
     W3HallLantern,
     W3AmRadio,
     W3CliffGateToWorld4,
@@ -144,19 +110,33 @@ enum ExtendedInteractableKind {
 }
 
 #[derive(Component)]
-struct ExtendedInteractable {
-    kind: ExtendedInteractableKind,
-    done: bool,
+pub(crate) struct ExtendedInteractable {
+    pub(crate) kind: ExtendedInteractableKind,
+    pub(crate) done: bool,
+}
+
+/// Pintu kayu rumah desa World 3 yang dapat dibuka-tutup secara halus pada engselnya.
+#[derive(Component)]
+pub(crate) struct VillageDoor {
+    pub(crate) is_open: bool,
+    pub(crate) current_angle: f32,
+    pub(crate) base_yaw: f32,
+    pub(crate) open_sign: f32,
+    pub(crate) hinge_pos: Vec3,
+    pub(crate) door_width: f32,
+    pub(crate) closed_half_extents: Vec3,
 }
 
 fn despawn_world_extended_on_switch(
     mut commands: Commands,
     active_world: Option<Res<ActiveWorld>>,
     phase: Res<GamePhase>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut mesh_cache: ResMut<WorldExtendedMeshCache>,
     ext_q: Query<Entity, With<WorldExtendedEntity>>,
     tag_q: Query<&ExtendedSpawnedWorld>,
 ) {
-    if ext_q.is_empty() {
+    if ext_q.is_empty() && mesh_cache.handles.is_empty() {
         return;
     }
     let cur = active_world.as_deref().copied().unwrap_or(ActiveWorld::Chapter1);
@@ -173,19 +153,29 @@ fn despawn_world_extended_on_switch(
         for entity in &ext_q {
             commands.entity(entity).despawn();
         }
+        if let Some(ref mut mesh_assets) = meshes {
+            for handle in mesh_cache.handles.drain(..) {
+                mesh_assets.remove(&handle);
+            }
+        } else {
+            mesh_cache.handles.clear();
+        }
     }
 }
 
-fn spawn_ext_box(
+/// Spawn box ber-UV dunia (tiling presisi tanpa tekstur melar) dan terdaftar di mesh cache.
+pub(crate) fn spawn_ext_box(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
+    mesh_cache: &mut WorldExtendedMeshCache,
     mat: Handle<StandardMaterial>,
     pos: Vec3,
     size: Vec3,
     collider: bool,
 ) -> Entity {
+    let mesh = mesh_cache.add(meshes, build_world_uv_box_mesh(size, 1.4));
     let mut ec = commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
+        Mesh3d(mesh),
         MeshMaterial3d(mat),
         Transform::from_translation(pos),
         WorldExtendedEntity,
@@ -198,16 +188,261 @@ fn spawn_ext_box(
     ec.id()
 }
 
+/// 4 variasi spesies pohon hutan Indonesia (dibangun dari shared mesh palette agar performa super lancar).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TreeVariant {
+    /// Pohon Jati / Rimba tropis tinggi dengan cabang & 3 gugus kanopi lebar.
+    JatiRimba,
+    /// Pohon Pinus / Cemara gunung bertingkat kerucut (khas lereng pegunungan Jawa).
+    PinusGunung,
+    /// Pohon Beringin tua berbatang tebal dengan akar banir menancap kuat & tajuk rimbun.
+    BeringinTua,
+    /// Pohon kering/mati meranggas dengan ranting patah (menambah atmosfer horor realistis).
+    PohonMati,
+}
+
+/// Palette mesh pohon yang dibuat SEKALI per World lalu di-share ke puluhan pohon (hemat VRAM & GPU instancing-friendly).
+pub(crate) struct SharedTreeMeshes {
+    pub(crate) trunk_unit: Handle<Mesh>,
+    pub(crate) branch_unit: Handle<Mesh>,
+    pub(crate) pine_cone: Handle<Mesh>,
+    pub(crate) canopy_lobe: Handle<Mesh>,
+    pub(crate) root_buttress: Handle<Mesh>,
+}
+
+impl SharedTreeMeshes {
+    pub(crate) fn new(meshes: &mut Assets<Mesh>, mesh_cache: &mut WorldExtendedMeshCache) -> Self {
+        Self {
+            trunk_unit: mesh_cache.add(meshes, Cylinder::new(0.24, 1.0)),
+            branch_unit: mesh_cache.add(meshes, Cylinder::new(0.11, 1.0)),
+            pine_cone: mesh_cache.add(meshes, Cone::new(1.0, 1.0)),
+            canopy_lobe: mesh_cache.add(meshes, Sphere::new(1.0)),
+            root_buttress: mesh_cache.add(meshes, Cone::new(0.45, 1.4)),
+        }
+    }
+}
+
+/// Mengambil ketinggian tanah minimum dari 5 titik di sekitar pangkal pohon agar tidak pernah melayang di lereng miring.
+pub(crate) fn grounded_tree_y(x: f32, z: f32, height_fn: impl Fn(f32, f32) -> f32) -> f32 {
+    let r = 0.65_f32;
+    height_fn(x, z)
+        .min(height_fn(x - r, z))
+        .min(height_fn(x + r, z))
+        .min(height_fn(x, z - r))
+        .min(height_fn(x, z + r))
+}
+
+/// Spawn satu pohon grounded sesuai variasi spesies dengan pangkal batang ditanam 0.85 m ke bawah tanah.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_grounded_tree_variant(
+    commands: &mut Commands,
+    palette: &SharedTreeMeshes,
+    mats: &GameMaterials,
+    variant: TreeVariant,
+    tx: f32,
+    min_ground_y: f32,
+    tz: f32,
+    trunk_height: f32,
+    yaw: f32,
+) {
+    let embed = 0.85_f32;
+    let total_h = trunk_height + embed;
+    let rot_y = Quat::from_rotation_y(yaw);
+
+    match variant {
+        TreeVariant::JatiRimba => {
+            // Batang utama tegak sedikit miring alami
+            let lean = Quat::from_euler(EulerRot::YXZ, yaw, 0.03, -0.02);
+            commands.spawn((
+                Mesh3d(palette.trunk_unit.clone()),
+                MeshMaterial3d(mats.tree_bark.clone()),
+                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
+                    .with_rotation(lean)
+                    .with_scale(Vec3::new(1.05, total_h, 1.05)),
+                WallCollider {
+                    half_extents: Vec3::new(0.28, total_h * 0.5, 0.28),
+                },
+                WorldExtendedEntity,
+            ));
+            // 2 dahan samping
+            for (side, pitch, h_frac) in [(-1.0_f32, 0.58_f32, 0.72_f32), (1.0_f32, -0.52_f32, 0.80_f32)] {
+                let off = rot_y * Vec3::new(side * 0.65, trunk_height * h_frac, 0.15);
+                commands.spawn((
+                    Mesh3d(palette.branch_unit.clone()),
+                    MeshMaterial3d(mats.tree_bark.clone()),
+                    Transform::from_xyz(tx + off.x, min_ground_y + off.y, tz + off.z)
+                        .with_rotation(rot_y * Quat::from_rotation_z(pitch))
+                        .with_scale(Vec3::new(0.85, 2.2, 0.85)),
+                    WorldExtendedEntity,
+                ));
+            }
+            // 3 gugus kanopi daun asimetris lebar
+            let r = (trunk_height * 0.34).clamp(1.7, 2.9);
+            for (local_off, sc) in [
+                (Vec3::new(0.0, trunk_height + r * 0.18, 0.0), Vec3::new(r * 1.18, r * 0.68, r * 1.12)),
+                (Vec3::new(r * 0.48, trunk_height + r * 0.02, -r * 0.28), Vec3::new(r * 0.82, r * 0.56, r * 0.82)),
+                (Vec3::new(-r * 0.36, trunk_height + r * 0.58, r * 0.22), Vec3::new(r * 0.76, r * 0.60, r * 0.76)),
+            ] {
+                let w_off = rot_y * local_off;
+                commands.spawn((
+                    Mesh3d(palette.canopy_lobe.clone()),
+                    MeshMaterial3d(mats.forest_leaf.clone()),
+                    Transform::from_xyz(tx + w_off.x, min_ground_y + w_off.y, tz + w_off.z)
+                        .with_scale(sc),
+                    WorldExtendedEntity,
+                ));
+            }
+        }
+        TreeVariant::PinusGunung => {
+            // Batang cemara/pinus lurus
+            commands.spawn((
+                Mesh3d(palette.trunk_unit.clone()),
+                MeshMaterial3d(mats.tree_bark.clone()),
+                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
+                    .with_scale(Vec3::new(0.88, total_h, 0.88)),
+                WallCollider {
+                    half_extents: Vec3::new(0.24, total_h * 0.5, 0.24),
+                },
+                WorldExtendedEntity,
+            ));
+            // 4 tingkat kerucut daun cemara bertingkat makin tirus ke puncak
+            let tiers: [(f32, f32, f32); 4] = [
+                (0.46, 2.35, 2.55),
+                (0.66, 1.90, 2.35),
+                (0.84, 1.42, 2.15),
+                (1.00, 0.92, 1.85),
+            ];
+            for (h_frac, rad, cone_h) in tiers {
+                commands.spawn((
+                    Mesh3d(palette.pine_cone.clone()),
+                    MeshMaterial3d(mats.forest_leaf.clone()),
+                    Transform::from_xyz(tx, min_ground_y + trunk_height * h_frac + cone_h * 0.35, tz)
+                        .with_rotation(rot_y)
+                        .with_scale(Vec3::new(rad, cone_h, rad)),
+                    WorldExtendedEntity,
+                ));
+            }
+        }
+        TreeVariant::BeringinTua => {
+            // Batang tebal beringin tua
+            commands.spawn((
+                Mesh3d(palette.trunk_unit.clone()),
+                MeshMaterial3d(mats.tree_bark.clone()),
+                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
+                    .with_scale(Vec3::new(1.75, total_h, 1.75)),
+                WallCollider {
+                    half_extents: Vec3::new(0.46, total_h * 0.5, 0.46),
+                },
+                WorldExtendedEntity,
+            ));
+            // 3 akar banir besar menancap kuat ke tanah di sekeliling pangkal
+            for k in 0..3 {
+                let ang = yaw + (k as f32) * (std::f32::consts::TAU / 3.0);
+                let rx = tx + ang.cos() * 0.52;
+                let rz = tz + ang.sin() * 0.52;
+                commands.spawn((
+                    Mesh3d(palette.root_buttress.clone()),
+                    MeshMaterial3d(mats.tree_bark.clone()),
+                    Transform::from_xyz(rx, min_ground_y + 0.25, rz)
+                        .with_rotation(Quat::from_rotation_y(-ang) * Quat::from_rotation_z(0.28)),
+                    WorldExtendedEntity,
+                ));
+            }
+            // Tajuk rimbun sangat lebar (3 gugus besar)
+            let r = (trunk_height * 0.42).clamp(2.2, 3.6);
+            for (local_off, sc) in [
+                (Vec3::new(0.0, trunk_height + r * 0.12, 0.0), Vec3::new(r * 1.35, r * 0.62, r * 1.30)),
+                (Vec3::new(r * 0.55, trunk_height - r * 0.05, r * 0.30), Vec3::new(r * 0.90, r * 0.55, r * 0.88)),
+                (Vec3::new(-r * 0.52, trunk_height - r * 0.02, -r * 0.32), Vec3::new(r * 0.88, r * 0.52, r * 0.92)),
+            ] {
+                let w_off = rot_y * local_off;
+                commands.spawn((
+                    Mesh3d(palette.canopy_lobe.clone()),
+                    MeshMaterial3d(mats.forest_leaf.clone()),
+                    Transform::from_xyz(tx + w_off.x, min_ground_y + w_off.y, tz + w_off.z)
+                        .with_scale(sc),
+                    WorldExtendedEntity,
+                ));
+            }
+        }
+        TreeVariant::PohonMati => {
+            // Batang tua miring kering tanpa daun
+            let lean = Quat::from_euler(EulerRot::YXZ, yaw, 0.09, -0.07);
+            commands.spawn((
+                Mesh3d(palette.trunk_unit.clone()),
+                MeshMaterial3d(mats.tree_bark.clone()),
+                Transform::from_xyz(tx, min_ground_y + total_h * 0.5 - embed, tz)
+                    .with_rotation(lean)
+                    .with_scale(Vec3::new(0.95, total_h * 0.92, 0.95)),
+                WallCollider {
+                    half_extents: Vec3::new(0.26, total_h * 0.46, 0.26),
+                },
+                WorldExtendedEntity,
+            ));
+            // 3 ranting patah kering menjulur dramatis
+            for (side, z_off, pitch, h_frac, len) in [
+                (-1.0_f32, 0.15_f32, 0.72_f32, 0.62_f32, 2.4_f32),
+                (1.0_f32, -0.20_f32, -0.64_f32, 0.74_f32, 2.1_f32),
+                (-0.4_f32, -0.35_f32, 0.42_f32, 0.86_f32, 1.7_f32),
+            ] {
+                let off = rot_y * Vec3::new(side * 0.72, trunk_height * h_frac, z_off);
+                commands.spawn((
+                    Mesh3d(palette.branch_unit.clone()),
+                    MeshMaterial3d(mats.tree_bark.clone()),
+                    Transform::from_xyz(tx + off.x, min_ground_y + off.y, tz + off.z)
+                        .with_rotation(rot_y * Quat::from_rotation_z(pitch))
+                        .with_scale(Vec3::new(0.75, len, 0.75)),
+                    WorldExtendedEntity,
+                ));
+            }
+        }
+    }
+}
+
+/// Sistem animasi halus ayunan engsel pintu rumah kayu desa World 3 + toggle collider otomatis saat terbuka/tertutup.
+fn animate_village_doors(
+    time: Res<Time>,
+    mut door_q: Query<(&mut VillageDoor, &mut Transform, &mut WallCollider)>,
+) {
+    let dt = time.delta_secs().clamp(0.0, 0.05);
+    for (mut door, mut tf, mut collider) in &mut door_q {
+        let target = if door.is_open {
+            door.open_sign * 1.48
+        } else {
+            0.0
+        };
+        let diff = target - door.current_angle;
+        if diff.abs() > 0.002 {
+            door.current_angle += diff * (dt * 7.5).min(1.0);
+        } else {
+            door.current_angle = target;
+        }
+        let total_yaw = door.base_yaw + door.current_angle;
+        let rot = Quat::from_rotation_y(total_yaw);
+        let center_offset = rot * Vec3::new(door.door_width * 0.5, 0.0, 0.0);
+        tf.translation = door.hinge_pos + center_offset;
+        tf.rotation = rot;
+        // Nonaktifkan collider ketika pintu terbuka lebar agar pemain bebas keluar-masuk
+        if door.current_angle.abs() > 0.75 {
+            collider.half_extents = Vec3::ZERO;
+        } else {
+            collider.half_extents = door.closed_half_extents;
+        }
+    }
+}
+
 fn spawn_return_gate(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
+    mesh_cache: &mut WorldExtendedMeshCache,
     mats: &GameMaterials,
     pos: Vec3,
 ) {
     spawn_ext_box(
         commands,
         meshes,
-        mats.aged_wood.clone(),
+        mesh_cache,
+        mats.village_wood_aged.clone(),
         pos + Vec3::new(-1.5, 1.3, 0.0),
         Vec3::new(0.24, 2.6, 0.24),
         true,
@@ -215,7 +450,8 @@ fn spawn_return_gate(
     spawn_ext_box(
         commands,
         meshes,
-        mats.aged_wood.clone(),
+        mesh_cache,
+        mats.village_wood_aged.clone(),
         pos + Vec3::new(1.5, 1.3, 0.0),
         Vec3::new(0.24, 2.6, 0.24),
         true,
@@ -223,13 +459,15 @@ fn spawn_return_gate(
     spawn_ext_box(
         commands,
         meshes,
-        mats.aged_wood.clone(),
+        mesh_cache,
+        mats.village_wood_aged.clone(),
         pos + Vec3::new(0.0, 2.55, 0.0),
         Vec3::new(3.4, 0.28, 0.22),
         false,
     );
+    let sign_mesh = mesh_cache.add(meshes, build_world_uv_box_mesh(Vec3::new(1.3, 0.44, 0.14), 1.0));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.3, 0.44, 0.14))),
+        Mesh3d(sign_mesh),
         MeshMaterial3d(mats.paper_logbook.clone()),
         Transform::from_translation(pos + Vec3::new(0.0, 1.5, 0.15)),
         ExtendedInteractable {
@@ -255,6 +493,7 @@ fn spawn_world_extended(
     mut commands: Commands,
     active_world: Res<ActiveWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut mesh_cache: ResMut<WorldExtendedMeshCache>,
     mats: Res<GameMaterials>,
     existing: Query<(), With<WorldExtendedEntity>>,
 ) {
@@ -264,20 +503,6 @@ fn spawn_world_extended(
 
     let world = *active_world;
     commands.spawn((ExtendedSpawnedWorld(world), WorldExtendedEntity));
-
-    // Lantai dasar dunia 120x120m (ringan untuk Android)
-    let ground_mat = match world {
-        ActiveWorld::World5PetilasanGua => mats.ch2_rock.clone(),
-        ActiveWorld::World6PuncakSura => mats.rock_moss.clone(),
-        _ => mats.forest_soil.clone(),
-    };
-    commands.spawn((
-        Mesh3d(meshes.add(build_world_uv_box_mesh(Vec3::new(120.0, 0.2, 120.0), 4.0))),
-        MeshMaterial3d(ground_mat),
-        NotShadowCaster,
-        Transform::from_xyz(0.0, -0.15, 16.0),
-        WorldExtendedEntity,
-    ));
 
     // Cahaya bulan/lingkungan khas masing-masing World
     let (sun_color, sun_lux) = match world {
@@ -298,473 +523,25 @@ fn spawn_world_extended(
         WorldExtendedEntity,
     ));
 
-    // Gerbang kembali ke Base (Pos Sektor IV) di selatan setiap World
+    // Gerbang kembali ke Base (Pos Sektor IV) di selatan setiap World (mengikuti heightmap)
     let return_pos = Vec3::new(0.0, extended_world_walkable_height(0.0, -34.0, world), -34.0);
-    spawn_return_gate(&mut commands, &mut meshes, &mats, return_pos);
+    spawn_return_gate(&mut commands, &mut meshes, &mut mesh_cache, &mats, return_pos);
 
     match world {
-        ActiveWorld::World3DukuhSela => spawn_world3_dukuh_sela(&mut commands, &mut meshes, &mats),
-        ActiveWorld::World4MenaraApi => spawn_world4_menara_api(&mut commands, &mut meshes, &mats),
-        ActiveWorld::World5PetilasanGua => {
-            spawn_world5_petilasan_gua(&mut commands, &mut meshes, &mats);
+        ActiveWorld::World3DukuhSela => {
+            crate::world_ch3::spawn_world_ch3(&mut commands, &mut meshes, &mut mesh_cache, &mats);
         }
-        ActiveWorld::World6PuncakSura => spawn_world6_puncak_sura(&mut commands, &mut meshes, &mats),
+        ActiveWorld::World4MenaraApi => {
+            crate::world_ch4::spawn_world_ch4(&mut commands, &mut meshes, &mut mesh_cache, &mats);
+        }
+        ActiveWorld::World5PetilasanGua => {
+            crate::world_ch5::spawn_world_ch5(&mut commands, &mut meshes, &mut mesh_cache, &mats);
+        }
+        ActiveWorld::World6PuncakSura => {
+            crate::world_ch6::spawn_world_ch6(&mut commands, &mut meshes, &mut mesh_cache, &mats);
+        }
         _ => {}
     }
-}
-
-fn spawn_world3_dukuh_sela(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    mats: &GameMaterials,
-) {
-    // Jalan setapak desa
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.dirt_trail.clone(),
-        Vec3::new(0.0, 0.02, 4.0),
-        Vec3::new(4.2, 0.08, 76.0),
-        false,
-    );
-
-    // 4 Rumah Panggung Kayu Jati Tua (masing-masing menyimpan catatan sesepuh/peta desa)
-    let houses = [
-        (0u8, Vec3::new(-11.5, 0.0, -14.0)),
-        (1u8, Vec3::new(11.5, 0.0, -6.0)),
-        (2u8, Vec3::new(-12.0, 0.0, 6.0)),
-        (3u8, Vec3::new(11.5, 0.0, 14.0)),
-    ];
-    for (idx, base) in houses {
-        let y = extended_world_walkable_height(base.x, base.z, ActiveWorld::World3DukuhSela);
-        // Tiang panggung & badan rumah kayu
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.dark_timber.clone(),
-            Vec3::new(base.x, y + 0.45, base.z),
-            Vec3::new(5.6, 0.9, 4.8),
-            true,
-        );
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.aged_wood.clone(),
-            Vec3::new(base.x, y + 2.25, base.z),
-            Vec3::new(5.2, 2.7, 4.4),
-            true,
-        );
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.roof_tiles.clone(),
-            Vec3::new(base.x, y + 4.05, base.z),
-            Vec3::new(6.2, 0.9, 5.4),
-            false,
-        );
-        // Titik catatan di teras depan rumah (menghadap jalan tengah)
-        let porch_x = if base.x < 0.0 { base.x + 3.2 } else { base.x - 3.2 };
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.55, 0.14, 0.42))),
-            MeshMaterial3d(mats.ch2_clue_glow.clone()),
-            Transform::from_xyz(porch_x, y + 1.05, base.z),
-            ExtendedInteractable {
-                kind: ExtendedInteractableKind::W3HouseNote(idx),
-                done: false,
-            },
-            WorldExtendedEntity,
-        ));
-    }
-
-    // Sumur Tua bertutup papan di tengah desa
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.porch_stone.clone(),
-        Vec3::new(-4.8, 0.55, -2.0),
-        Vec3::new(1.8, 1.1, 1.8),
-        true,
-    );
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.aged_wood.clone(),
-        Vec3::new(-4.8, 1.15, -2.0),
-        Vec3::new(2.0, 0.12, 1.9),
-        false,
-    );
-
-    // Balai Desa Dukuh Sela di utara (z = 22.0) + Lentera Darurat + Radio AM Tabung
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.porch_stone.clone(),
-        Vec3::new(0.0, 0.22, 22.0),
-        Vec3::new(9.2, 0.45, 8.2),
-        false,
-    );
-    for (px, pz) in [(-4.2, 18.2), (4.2, 18.2), (-4.2, 25.8), (4.2, 25.8)] {
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.dark_timber.clone(),
-            Vec3::new(px, 2.2, pz),
-            Vec3::new(0.35, 3.8, 0.35),
-            true,
-        );
-    }
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.roof_tiles.clone(),
-        Vec3::new(0.0, 4.35, 22.0),
-        Vec3::new(10.6, 0.85, 9.4),
-        false,
-    );
-    // Lentera / Genset kecil Balai Desa
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.65, 0.72, 0.55))),
-        MeshMaterial3d(mats.genset_body.clone()),
-        Transform::from_xyz(-2.6, 0.82, 21.5),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W3HallLantern,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-    // Meja & Radio AM Tabung Tua
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.aged_wood.clone(),
-        Vec3::new(1.8, 0.85, 22.4),
-        Vec3::new(1.6, 0.8, 0.9),
-        true,
-    );
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.62, 0.42, 0.36))),
-        MeshMaterial3d(mats.brass_metal.clone()),
-        Transform::from_xyz(1.8, 1.46, 22.4),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W3AmRadio,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-
-    // Gerbang Tebing Menuju World 4 (Menara Pantau Api)
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.dark_iron.clone(),
-        Vec3::new(0.0, 1.4, 38.0),
-        Vec3::new(3.8, 2.8, 0.26),
-        false,
-    );
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.1, 0.45, 0.25))),
-        MeshMaterial3d(mats.boundary_red.clone()),
-        Transform::from_xyz(0.0, 1.45, 37.6),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W3CliffGateToWorld4,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-}
-
-fn spawn_world4_menara_api(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    mats: &GameMaterials,
-) {
-    // Jembatan Gantung Kayu di atas Lembah Kabut (z = -8..10)
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.aged_wood.clone(),
-        Vec3::new(0.0, 1.15, 1.0),
-        Vec3::new(3.1, 0.16, 18.8),
-        false,
-    );
-    for (idx, pz) in [(0u8, -4.0_f32), (1u8, 1.0_f32), (2u8, 6.0_f32)] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(2.6, 0.18, 0.9))),
-            MeshMaterial3d(mats.boundary_red.clone()),
-            Transform::from_xyz(0.0, 1.35, pz),
-            ExtendedInteractable {
-                kind: ExtendedInteractableKind::W4BridgePlank(idx),
-                done: false,
-            },
-            WorldExtendedEntity,
-        ));
-    }
-
-    // Menara Pantau Api 3 Tingkat di z = 32.0
-    for (px, pz) in [(-3.2, 28.8), (3.2, 28.8), (-3.2, 35.2), (3.2, 35.2)] {
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.dark_iron.clone(),
-            Vec3::new(px, 5.2, pz),
-            Vec3::new(0.32, 10.4, 0.32),
-            true,
-        );
-    }
-    // Dek 1 (y = 4.8) & Dek Puncak (y = 8.2) + Ramp naik
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.dark_timber.clone(),
-        Vec3::new(0.0, 4.7, 29.0),
-        Vec3::new(6.8, 0.22, 6.4),
-        false,
-    );
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.dark_timber.clone(),
-        Vec3::new(0.0, 8.1, 33.0),
-        Vec3::new(6.6, 0.24, 5.4),
-        false,
-    );
-    // Kabin kaca puncak menara
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.roof_tiles.clone(),
-        Vec3::new(0.0, 10.8, 33.0),
-        Vec3::new(7.4, 0.4, 6.2),
-        false,
-    );
-
-    // 2 Kotak Kabel Antena (Dek 1 & Dek Puncak)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.55, 0.65, 0.35))),
-        MeshMaterial3d(mats.genset_body.clone()),
-        Transform::from_xyz(-2.2, 5.4, 28.2),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W4TowerCable(0),
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.55, 0.65, 0.35))),
-        MeshMaterial3d(mats.genset_body.clone()),
-        Transform::from_xyz(2.2, 8.8, 31.6),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W4TowerCable(1),
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-
-    // Pemancar / Piringan Antena SOS di kabin puncak
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.95, 0.85, 0.72))),
-        MeshMaterial3d(mats.brass_metal.clone()),
-        Transform::from_xyz(0.0, 8.9, 34.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W4AntennaDish,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-
-    // Kaset Rekaman Ke-2 Pak Darma di kabin puncak
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.42, 0.14, 0.28))),
-        MeshMaterial3d(mats.ch2_clue_glow.clone()),
-        Transform::from_xyz(-1.6, 8.75, 34.2),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W4DarmaTape2,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-
-    // Jalur Turun Lembah Menuju World 5 (Petilasan Batu & Sungai Bawah Tanah)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.2, 0.48, 0.22))),
-        MeshMaterial3d(mats.ch2_clue_glow.clone()),
-        Transform::from_xyz(0.0, 3.2, 46.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W4TrailToWorld5,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-}
-
-fn spawn_world5_petilasan_gua(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    mats: &GameMaterials,
-) {
-    // Dinding & Atap Gua Kapur (menciptakan lorong bawah tanah panjang)
-    for sx in [-12.0_f32, 12.0_f32] {
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.ch2_rock.clone(),
-            Vec3::new(sx, 4.5, 16.0),
-            Vec3::new(4.0, 9.5, 108.0),
-            true,
-        );
-    }
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.ch2_rock.clone(),
-        Vec3::new(0.0, 9.2, 16.0),
-        Vec3::new(26.0, 1.2, 108.0),
-        false,
-    );
-
-    // Sungai Dangkal Bawah Tanah (jalur reflektif di tengah)
-    spawn_ext_box(
-        commands,
-        meshes,
-        mats.glass_window.clone(),
-        Vec3::new(0.0, -0.14, 14.0),
-        Vec3::new(6.8, 0.06, 94.0),
-        false,
-    );
-
-    // 3 Titik Lampu Kerja Portabel di percabangan gua
-    for (idx, pos) in [
-        (0u8, Vec3::new(-4.8, 0.6, -16.0)),
-        (1u8, Vec3::new(5.2, 0.6, 6.0)),
-        (2u8, Vec3::new(-4.8, 0.6, 28.0)),
-    ] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.5, 0.8, 0.5))),
-            MeshMaterial3d(mats.hut_lamp_bulb.clone()),
-            Transform::from_translation(pos),
-            ExtendedInteractable {
-                kind: ExtendedInteractableKind::W5CaveLamp(idx),
-                done: false,
-            },
-            WorldExtendedEntity,
-        ));
-    }
-
-    // 3 Fragmen Batu Patok di area penampungan kayu pembalak
-    for (idx, pos) in [
-        (0u8, Vec3::new(6.8, 0.45, -8.0)),
-        (1u8, Vec3::new(-6.8, 0.45, 14.0)),
-        (2u8, Vec3::new(6.5, 0.45, 34.0)),
-    ] {
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.65, 0.55, 0.65))),
-            MeshMaterial3d(mats.ch2_clue_glow.clone()),
-            Transform::from_translation(pos),
-            ExtendedInteractable {
-                kind: ExtendedInteractableKind::W5PatokFragment(idx),
-                done: false,
-            },
-            WorldExtendedEntity,
-        ));
-    }
-
-    // Patok Induk Kuno (Tugu Batu Terbelah) di utara gua (z = 48.0)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.4, 2.9, 1.4))),
-        MeshMaterial3d(mats.porch_stone.clone()),
-        Transform::from_xyz(0.0, 1.35, 48.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W5PatokInduk,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-    commands.spawn((
-        PointLight {
-            color: Color::srgb(0.42, 0.72, 0.96),
-            intensity: 3_600.0,
-            range: 14.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 3.2, 48.0),
-        WorldExtendedEntity,
-    ));
-
-    // Tangga Batu Menuju World 6 (Puncak Wono Peteng)
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.5, 0.6, 0.3))),
-        MeshMaterial3d(mats.firefly_glow.clone()),
-        Transform::from_xyz(0.0, 1.6, 56.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W5AscentToWorld6,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-}
-
-fn spawn_world6_puncak_sura(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    mats: &GameMaterials,
-) {
-    // Punden Batu Melingkar di Puncak Bukit (0, 22)
-    for i in 0..8 {
-        let angle = (i as f32 / 8.0) * std::f32::consts::TAU;
-        let px = angle.cos() * 9.5;
-        let pz = 22.0 + angle.sin() * 9.5;
-        let py = extended_world_walkable_height(px, pz, ActiveWorld::World6PuncakSura);
-        spawn_ext_box(
-            commands,
-            meshes,
-            mats.porch_stone.clone(),
-            Vec3::new(px, py + 1.3, pz),
-            Vec3::new(1.3, 2.6, 0.9),
-            true,
-        );
-    }
-
-    // 3 Tiang Lentera Batas Purnama
-    for (idx, (lx, lz)) in [(0u8, (-6.2, 16.0)), (1u8, (6.2, 16.0)), (2u8, (0.0, 29.0))] {
-        let ly = extended_world_walkable_height(lx, lz, ActiveWorld::World6PuncakSura);
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.55, 1.6, 0.55))),
-            MeshMaterial3d(mats.hut_lamp_bulb.clone()),
-            Transform::from_xyz(lx, ly + 0.8, lz),
-            ExtendedInteractable {
-                kind: ExtendedInteractableKind::W6BoundaryLantern(idx),
-                done: false,
-            },
-            WorldExtendedEntity,
-        ));
-    }
-
-    // Sosok Pak Darma di Pusat Punden (0, 22)
-    let center_y = extended_world_walkable_height(0.0, 22.0, ActiveWorld::World6PuncakSura);
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(0.75, 1.75, 0.48))),
-        MeshMaterial3d(mats.bima_uniform.clone()),
-        Transform::from_xyz(0.0, center_y + 0.9, 22.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W6PakDarmaPunden,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
-
-    // Altar Kentongan / Gerbang Fajar Penentuan Ending (0, 35)
-    let end_y = extended_world_walkable_height(0.0, 35.0, ActiveWorld::World6PuncakSura);
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(1.4, 2.2, 0.5))),
-        MeshMaterial3d(mats.firefly_glow.clone()),
-        Transform::from_xyz(0.0, end_y + 1.1, 35.0),
-        ExtendedInteractable {
-            kind: ExtendedInteractableKind::W6FinalizeEnding,
-            done: false,
-        },
-        WorldExtendedEntity,
-    ));
 }
 
 fn update_extended_atmosphere(
@@ -1028,7 +805,12 @@ fn update_base_hub_supply_and_expedition(
 #[derive(SystemParam)]
 struct ExtendedInteractionQueries<'w, 's> {
     player_q: Query<'w, 's, (&'static mut Transform, &'static PlayerRoot)>,
-    inter_q: Query<'w, 's, (&'static Transform, &'static mut ExtendedInteractable), Without<PlayerRoot>>,
+    inter_q: Query<
+        'w,
+        's,
+        (&'static Transform, &'static mut ExtendedInteractable, Option<&'static mut VillageDoor>),
+        Without<PlayerRoot>,
+    >,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1065,7 +847,7 @@ fn update_extended_world_interactions(
     ext.active_world_signal_distance_m =
         Vec2::new(p_tf.translation.x, p_tf.translation.z).distance(radar_target);
 
-    for (tf, mut item) in &mut q.inter_q {
+    for (tf, mut item, mut maybe_door) in &mut q.inter_q {
         let to_item = tf.translation - eye;
         if to_item.length() > 3.4 || to_item.normalize_or_zero().dot(forward) < 0.78 {
             continue;
@@ -1078,6 +860,13 @@ fn update_extended_world_interactions(
                     continue;
                 }
                 "Periksa Rumah Tua & Ambil Catatan Sesepuh"
+            }
+            ExtendedInteractableKind::W3HouseDoor(_) => {
+                if maybe_door.as_ref().is_some_and(|d| d.is_open) {
+                    "Tutup Pintu Rumah Kayu"
+                } else {
+                    "Buka Pintu Rumah Kayu"
+                }
             }
             ExtendedInteractableKind::W3HallLantern => {
                 if ext.w3_hall_lantern_lit {
@@ -1179,6 +968,18 @@ fn update_extended_world_interactions(
                 pending_start.elapsed = 0.0;
                 *phase = GamePhase::Loading;
                 spawn_loading_screen_ui(&mut commands);
+            }
+            ExtendedInteractableKind::W3HouseDoor(_) => {
+                if let Some(ref mut door) = maybe_door {
+                    door.is_open = !door.is_open;
+                    let _ = spawn_audio(
+                        &mut commands,
+                        &game_assets,
+                        "door_creak",
+                        PlaybackSettings::DESPAWN,
+                        None,
+                    );
+                }
             }
             ExtendedInteractableKind::W3HouseNote(idx) => {
                 item.done = true;
@@ -1489,5 +1290,182 @@ fn update_extended_world_interactions(
                 ext.status_hint = format!("{title} — Terima kasih telah menamatkan Wono Peteng!");
             }
         }
+    }
+}
+
+
+#[derive(Default)]
+struct DebugTravelState {
+    enabled: bool,
+}
+
+#[derive(SystemParam)]
+struct DebugTravelParams<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    phase: ResMut<'w, GamePhase>,
+    active_world: ResMut<'w, ActiveWorld>,
+    pending_start: ResMut<'w, PendingGameStart>,
+    mission: ResMut<'w, MissionState>,
+    ch2: ResMut<'w, Ch2MissionState>,
+    ext: ResMut<'w, ExtendedStoryState>,
+    cycle: Option<ResMut<'w, DayNightCycle>>,
+    player_q: Query<'w, 's, &'static mut Transform, With<PlayerRoot>>,
+}
+
+/// Mode Debugging khusus testing lintas World (aktif di debug maupun release via tombol F9).
+/// F9: Toggle Debug Mode | F10: Unlock semua World & alat ekspedisi | F1-F6: Teleport World 1-6 | F7: Toggle Siang/00:05 WIB
+fn debug_world_travel_shortcuts(
+    mut commands: Commands,
+    mut p: DebugTravelParams,
+    mut dbg: Local<DebugTravelState>,
+) {
+    if *p.phase != GamePhase::Playing {
+        return;
+    }
+
+    if p.keys.just_pressed(KeyCode::F9) {
+        dbg.enabled = !dbg.enabled;
+        let msg = if dbg.enabled {
+            "[DEBUG ON] F10: Unlock Semua World & Alat | F1-F6: Teleport World 1-6 | F7: Siang/00:05 WIB"
+        } else {
+            "[DEBUG OFF] Mode debugging dinonaktifkan."
+        };
+        p.mission.status_hint = msg.to_string();
+        p.ext.status_hint = msg.to_string();
+        return;
+    }
+
+    if !dbg.enabled {
+        return;
+    }
+
+    // F10: Unlock seluruh syarat perjalanan lintas World, alat ekspedisi, & pulihkan HP
+    if p.keys.just_pressed(KeyCode::F10) {
+        p.mission.health = 100.0;
+        p.mission.hunger = 100.0;
+        p.mission.arrived_at_post = true;
+        p.mission.generator_running = true;
+        p.mission.house_lights_on = true;
+        p.mission.returned_to_post = true;
+        p.mission.day3_fuel_refilled = true;
+        p.mission.day3_lines_repaired = 2;
+        p.mission.day3_sos_received = true;
+        if let Some(ref mut c) = p.cycle {
+            if c.day_number < 3 {
+                c.day_number = 3;
+            }
+        }
+        p.ch2.camp_clue_found = true;
+        p.ch2.badge_clue_found = true;
+        p.ch2.log_book_found = true;
+        p.ext.road_supply_available = true;
+        p.ext.has_machete = true;
+        p.ext.has_repeater_battery = true;
+        p.ext.has_bolt_cutter_rope = true;
+        p.ext.has_bridge_planks = true;
+        p.ext.has_portable_lamp = true;
+        p.ext.archive_seal_order_decoded = true;
+        p.ext.ch2_repeater_powered = true;
+        p.ext.w3_radio_tuned_steps = 3;
+        p.ext.w4_tape2_collected = true;
+        p.ext.w5_patok_restored = true;
+        let msg = "[DEBUG] Semua World (1-6), gerbang, alat ekspedisi, & HP 100% telah dibuka! Tekan F1-F6 untuk teleport.";
+        p.mission.status_hint = msg.to_string();
+        p.ext.status_hint = msg.to_string();
+        return;
+    }
+
+    // F7: Toggle Siang (09:00 WIB) <-> Tengah Malam (00:05 WIB)
+    if p.keys.just_pressed(KeyCode::F7) {
+        if let Some(ref mut c) = p.cycle {
+            if c.is_daytime() {
+                c.hour_of_day = 0.08;
+                p.mission.is_daytime = false;
+                p.mission.chapter_time_minutes = 5;
+                p.mission.status_hint = "[DEBUG] Waktu diubah ke 00:05 WIB (Tengah Malam).".to_string();
+            } else {
+                c.hour_of_day = 9.0;
+                p.mission.is_daytime = true;
+                p.mission.chapter_time_minutes = 9 * 60;
+                p.mission.status_hint = "[DEBUG] Waktu diubah ke 09:00 WIB (Pagi Cerah).".to_string();
+            }
+        }
+        return;
+    }
+
+    // F1-F6: Teleport langsung antar World 1-6
+    let dest = if p.keys.just_pressed(KeyCode::F1) {
+        Some((
+            ActiveWorld::Chapter1,
+            PendingStartTarget::Chapter1Return,
+            Vec3::new(0.0, terrain_height_at(0.0, 14.0) + 0.08, 14.0),
+            "[DEBUG] Teleport ke World 1: Pos Sektor IV (Base Hub).",
+        ))
+    } else if p.keys.just_pressed(KeyCode::F2) {
+        Some((
+            ActiveWorld::Chapter2,
+            PendingStartTarget::Chapter2Transition,
+            Vec3::new(0.0, ch2_terrain_height_at(0.0, -36.0) + 0.08, -36.0),
+            "[DEBUG] Teleport ke World 2: Hutan Larangan & Mulut Gua.",
+        ))
+    } else if p.keys.just_pressed(KeyCode::F3) {
+        Some((
+            ActiveWorld::World3DukuhSela,
+            PendingStartTarget::World3Transition,
+            Vec3::new(
+                0.0,
+                extended_world_walkable_height(0.0, -30.0, ActiveWorld::World3DukuhSela) + 0.08,
+                -30.0,
+            ),
+            "[DEBUG] Teleport ke World 3: Desa Kosong Dukuh Sela.",
+        ))
+    } else if p.keys.just_pressed(KeyCode::F4) {
+        Some((
+            ActiveWorld::World4MenaraApi,
+            PendingStartTarget::World4Transition,
+            Vec3::new(
+                0.0,
+                extended_world_walkable_height(0.0, -30.0, ActiveWorld::World4MenaraApi) + 0.08,
+                -30.0,
+            ),
+            "[DEBUG] Teleport ke World 4: Menara Pantau Api & Lembah Kabut.",
+        ))
+    } else if p.keys.just_pressed(KeyCode::F5) {
+        Some((
+            ActiveWorld::World5PetilasanGua,
+            PendingStartTarget::World5Transition,
+            Vec3::new(
+                0.0,
+                extended_world_walkable_height(0.0, -30.0, ActiveWorld::World5PetilasanGua) + 0.08,
+                -30.0,
+            ),
+            "[DEBUG] Teleport ke World 5: Petilasan Batu & Sungai Bawah Tanah.",
+        ))
+    } else if p.keys.just_pressed(KeyCode::F6) {
+        Some((
+            ActiveWorld::World6PuncakSura,
+            PendingStartTarget::World6Transition,
+            Vec3::new(
+                0.0,
+                extended_world_walkable_height(0.0, -30.0, ActiveWorld::World6PuncakSura) + 0.08,
+                -30.0,
+            ),
+            "[DEBUG] Teleport ke World 6: Puncak Wono Peteng (Malam Purnama Sura).",
+        ))
+    } else {
+        None
+    };
+
+    if let Some((target_world, pending_tgt, spawn_pos, hint)) = dest {
+        *p.active_world = target_world;
+        if let Ok(mut tf) = p.player_q.single_mut() {
+            tf.translation = spawn_pos;
+        }
+        p.mission.status_hint = hint.to_string();
+        p.ext.status_hint = hint.to_string();
+        p.pending_start.target = Some(pending_tgt);
+        p.pending_start.elapsed = 0.0;
+        *p.phase = GamePhase::Loading;
+        spawn_loading_screen_ui(&mut commands);
     }
 }

@@ -1434,11 +1434,23 @@ pub fn spawn_forest_flora_on_enter(
             _ => (spruce_pool.clone(), 0),
         };
 
-        let y = if is_ch2 {
-            ch2_terrain_height_at(pos.x, pos.y) - 0.12
-        } else {
-            terrain_height_at(pos.x, pos.y) - 0.12
+        // Hindari menanam pohon menembus/melayang di atas mulut & lorong gua organik World 2
+        if is_ch2 && pos.y >= 37.0 && pos.x.abs() <= 13.5 {
+            continue;
+        }
+        let sample_h = |sx: f32, sz: f32| {
+            if is_ch2 {
+                ch2_terrain_height_at(sx, sz)
+            } else {
+                terrain_height_at(sx, sz)
+            }
         };
+        let y = sample_h(pos.x, pos.y)
+            .min(sample_h(pos.x - 0.60, pos.y))
+            .min(sample_h(pos.x + 0.60, pos.y))
+            .min(sample_h(pos.x, pos.y - 0.60))
+            .min(sample_h(pos.x, pos.y + 0.60))
+            - 0.55;
         let yaw = tree_rng.range_f32(0.0, TAU);
         let tilt_x = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
         let tilt_z = tree_rng.range_f32(-max_tilt_rad, max_tilt_rad);
@@ -1521,7 +1533,20 @@ pub fn spawn_forest_flora_on_enter(
             } else {
                 (shrub_meshes[v_idx].clone(), shrub_mat.clone())
             };
-            let by = if is_ch2 { ch2_terrain_height_at(bx, bz) - 0.05 } else { terrain_height_at(bx, bz) - 0.05 };
+            if is_ch2 && bz >= 37.5 && bx.abs() <= 13.0 {
+                continue;
+            }
+            let by = if is_ch2 {
+                ch2_terrain_height_at(bx, bz)
+                    .min(ch2_terrain_height_at(bx - 0.35, bz))
+                    .min(ch2_terrain_height_at(bx + 0.35, bz))
+                    - 0.16
+            } else {
+                terrain_height_at(bx, bz)
+                    .min(terrain_height_at(bx - 0.35, bz))
+                    .min(terrain_height_at(bx + 0.35, bz))
+                    - 0.16
+            };
             let s_xz = if is_fern {
                 tree_rng.range_f32(0.90, 1.45)
             } else {
@@ -1643,7 +1668,12 @@ pub fn spawn_forest_flora_on_enter(
                     if (pz - 79.5).abs() < 5.5 {
                         continue;
                     }
-                    let y = terrain_height_at(px, pz) - 0.15;
+                    let y = terrain_height_at(px, pz)
+                        .min(terrain_height_at(px - 0.65, pz))
+                        .min(terrain_height_at(px + 0.65, pz))
+                        .min(terrain_height_at(px, pz - 0.65))
+                        .min(terrain_height_at(px, pz + 0.65))
+                        - 0.55;
                     let (pool, look_idx) = match p_idx % 3 {
                         0 => (pine_pool.clone(), (p_idx % 3) as u32),
                         1 => (spruce_pool.clone(), 0),

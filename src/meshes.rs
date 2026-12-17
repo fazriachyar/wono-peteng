@@ -1264,3 +1264,338 @@ pub fn build_limasan_roof_mesh(
 
     finalize_mesh(pos, norm, uv, col, idx)
 }
+/// Membangun mesh heightmap terrain 3D yang cocok persis dengan fungsi `height_fn` untuk World 3-6.
+pub fn build_custom_terrain_mesh(
+    half_extent: f32,
+    z_center: f32,
+    subdivisions: u32,
+    height_fn: impl Fn(f32, f32) -> f32,
+) -> Mesh {
+    let verts_per_side = subdivisions + 1;
+    let total = (verts_per_side * verts_per_side) as usize;
+    let mut positions = Vec::with_capacity(total);
+    let mut normals = Vec::with_capacity(total);
+    let mut uvs = Vec::with_capacity(total);
+
+    let step = (half_extent * 2.0) / subdivisions as f32;
+    let eps = 0.30;
+
+    for iz in 0..verts_per_side {
+        let z = (z_center - half_extent) + iz as f32 * step;
+        for ix in 0..verts_per_side {
+            let x = -half_extent + ix as f32 * step;
+            let y = height_fn(x, z);
+            let hl = height_fn(x - eps, z);
+            let hr = height_fn(x + eps, z);
+            let hd = height_fn(x, z - eps);
+            let hu = height_fn(x, z + eps);
+            let n = Vec3::new(hl - hr, 2.0 * eps, hd - hu).normalize_or_zero();
+            let normal = if n.length_squared() > 0.01 { n } else { Vec3::Y };
+            positions.push([x, y, z]);
+            normals.push([normal.x, normal.y, normal.z]);
+            uvs.push([x * 0.22, z * 0.22]);
+        }
+    }
+
+    let mut indices = Vec::with_capacity((subdivisions * subdivisions * 6) as usize);
+    for iz in 0..subdivisions {
+        for ix in 0..subdivisions {
+            let i0 = iz * verts_per_side + ix;
+            let i1 = i0 + 1;
+            let i2 = i0 + verts_per_side;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+
+/// Hash noise deterministik cepat untuk deformasi permukaan batu & gua organik.
+fn organic_hash3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
+    let s = seed as f32 * 0.137;
+    let a = (x * 1.73 + y * 2.41 + z * 1.19 + s).sin();
+    let b = (x * 3.17 - y * 1.93 + z * 2.83 - s * 1.7).cos();
+    let c = (x * 5.23 + y * 4.11 - z * 3.71 + s * 0.5).sin();
+    a * 0.52 + b * 0.33 + c * 0.15
+}
+
+/// Membangun batu alam / tebing karang organik multi-sisi (bukan kubus kotak!) dengan performa ringan.
+pub fn build_organic_boulder_mesh(
+    radii: Vec3,
+    seed: u32,
+    rings: u32,
+    sectors: u32,
+) -> Mesh {
+    let rings = rings.max(5);
+    let sectors = sectors.max(7);
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for r in 0..=rings {
+        let v = r as f32 / rings as f32;
+        let phi = v * std::f32::consts::PI;
+        let sin_phi = phi.sin();
+        let cos_phi = phi.cos();
+        for s in 0..=sectors {
+            let u = s as f32 / sectors as f32;
+            let theta = u * std::f32::consts::TAU;
+            let nx = sin_phi * theta.cos();
+            let ny = cos_phi;
+            let nz = sin_phi * theta.sin();
+
+            let n1 = organic_hash3(nx * 1.8, ny * 1.8, nz * 1.8, seed);
+            let n2 = organic_hash3(nx * 3.9, ny * 3.9, nz * 3.9, seed.wrapping_add(97));
+            let disp = 1.0 + n1 * 0.20 + n2 * 0.08;
+
+            let mut px = nx * radii.x * disp;
+            let mut py = ny * radii.y * disp;
+            let mut pz = nz * radii.z * disp;
+            // Ratakan sedikit alas bawah agar batu menancap mantap di tanah
+            if py < -radii.y * 0.55 {
+                py = -radii.y * 0.55 + (py + radii.y * 0.55) * 0.25;
+            }
+            // Sedikit asimetri tebing alami
+            px += (ny * 2.1 + seed as f32 * 0.3).sin() * radii.x * 0.07;
+            pz += (ny * 1.7 - seed as f32 * 0.4).cos() * radii.z * 0.07;
+
+            positions.push([px, py, pz]);
+            uvs.push([u * 2.5, v * 2.0]);
+        }
+    }
+
+    let stride = sectors + 1;
+    for r in 0..rings {
+        for s in 0..sectors {
+            let i0 = r * stride + s;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh.compute_smooth_normals();
+    mesh
+}
+
+/// Membangun terowongan gua batu kapur melengkung organik (arch alami, bukan balok kotak!).
+/// Menghasilkan cangkang gua dua lapis (dinding dalam & lereng luar) agar kokoh dilihat dari luar maupun dalam.
+pub fn build_organic_cave_tunnel_mesh(
+    length: f32,
+    half_width: f32,
+    height: f32,
+    z_start: f32,
+    seed: u32,
+    z_segs: u32,
+    arch_segs: u32,
+    close_far_end: bool,
+) -> Mesh {
+    let z_segs = z_segs.max(8);
+    let arch_segs = arch_segs.max(10);
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let eval_arch = |t_z: f32, t_a: f32, outer: bool| -> Vec3 {
+        let z = z_start + t_z * length;
+        // Sudut arch dari kanan bawah (-0.12 rad) melengkung ke atas (PI/2) hingga kiri bawah (PI + 0.12 rad)
+        let angle = -0.14 + t_a * (std::f32::consts::PI + 0.28);
+        let wobble_w = 1.0 + (t_z * 9.0 + seed as f32 * 0.2).sin() * 0.10;
+        let wobble_h = 1.0 + (t_z * 6.5 - seed as f32 * 0.3).cos() * 0.08;
+        // Mulut gua melebar alami & sedikit mengecil ke dalam
+        let mouth_flare = if t_z < 0.18 { 1.0 + (0.18 - t_z) * 0.85 } else { 1.0 };
+        let far_taper = if close_far_end && t_z > 0.82 {
+            1.0 - ((t_z - 0.82) / 0.18) * 0.30
+        } else {
+            1.0
+        };
+
+        let thick = if outer { 2.35 } else { 0.0 };
+        let rx = half_width * wobble_w * mouth_flare * far_taper + thick;
+        let ry = height * wobble_h * far_taper + thick * 1.15;
+
+        let base_x = angle.cos() * rx;
+        let base_y = angle.sin() * ry;
+
+        let n = organic_hash3(base_x * 0.38, base_y * 0.42, z * 0.28, seed);
+        let ridge = organic_hash3(base_x * 0.95, base_y * 0.95, z * 0.65, seed + 31);
+        let disp = n * 0.62 + ridge * 0.24;
+
+        // Di bagian puncak kubah gua bagian dalam, buat sedikit tonjolan stalaktit kapur alami
+        let stalactite = if !outer && angle > 0.9 && angle < 2.25 {
+            -((z * 1.45 + angle * 5.2).sin().max(0.0)).powi(3) * 0.65
+        } else {
+            0.0
+        };
+
+        let dir_x = angle.cos();
+        let dir_y = angle.sin().max(-0.2);
+        Vec3::new(
+            base_x + dir_x * disp,
+            base_y + dir_y * disp + stalactite,
+            z,
+        )
+    };
+
+    let stride = arch_segs + 1;
+
+    // 1. Lapisan dalam gua (inward-facing winding)
+    let inner_base = 0_u32;
+    for iz in 0..=z_segs {
+        let tz = iz as f32 / z_segs as f32;
+        for ia in 0..=arch_segs {
+            let ta = ia as f32 / arch_segs as f32;
+            let p = eval_arch(tz, ta, false);
+            positions.push([p.x, p.y, p.z]);
+            uvs.push([ta * 5.5, tz * (length * 0.28)]);
+        }
+    }
+    for iz in 0..z_segs {
+        for ia in 0..arch_segs {
+            let i0 = inner_base + iz * stride + ia;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            // Winding menghadap ke dalam gua
+            indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
+        }
+    }
+
+    // 2. Lapisan bukit luar gua (outward-facing winding)
+    let outer_base = positions.len() as u32;
+    for iz in 0..=z_segs {
+        let tz = iz as f32 / z_segs as f32;
+        for ia in 0..=arch_segs {
+            let ta = ia as f32 / arch_segs as f32;
+            let p = eval_arch(tz, ta, true);
+            positions.push([p.x, p.y, p.z]);
+            uvs.push([ta * 6.5, tz * (length * 0.28)]);
+        }
+    }
+    for iz in 0..z_segs {
+        for ia in 0..arch_segs {
+            let i0 = outer_base + iz * stride + ia;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            // Winding menghadap ke luar
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+
+    // 3. Bibir mulut gua (menghubungkan inner & outer pada z_start)
+    for ia in 0..arch_segs {
+        let in0 = inner_base + ia;
+        let in1 = in0 + 1;
+        let out0 = outer_base + ia;
+        let out1 = out0 + 1;
+        indices.extend_from_slice(&[out0, in1, in0, out0, out1, in1]);
+    }
+
+    // 4. Penutup dinding batu melengkung di ujung gua (jika close_far_end)
+    if close_far_end {
+        let center_idx = positions.len() as u32;
+        positions.push([0.0, height * 0.38, z_start + length + 0.85]);
+        uvs.push([0.5, 0.5]);
+        let last_row = inner_base + z_segs * stride;
+        for ia in 0..arch_segs {
+            let a = last_row + ia;
+            let b = a + 1;
+            indices.extend_from_slice(&[center_idx, b, a]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh.compute_smooth_normals();
+    mesh
+}
+
+/// Membangun atap pelana miring (gable roof) untuk rumah desa & balai desa agar tidak berbentuk kotak datar.
+pub fn build_pitched_roof_mesh(width: f32, height: f32, depth: f32) -> Mesh {
+    let hw = width * 0.5;
+    let hd = depth * 0.5;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let fl = Vec3::new(-hw, 0.0, -hd);
+    let fr = Vec3::new(hw, 0.0, -hd);
+    let bl = Vec3::new(-hw, 0.0, hd);
+    let br = Vec3::new(hw, 0.0, hd);
+    let rf = Vec3::new(0.0, height, -hd);
+    let rb = Vec3::new(0.0, height, hd);
+    let slope_len = (hw * hw + height * height).sqrt();
+
+    {
+        let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3, u_scale: f32, v_scale: f32| {
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            let base = positions.len() as u32;
+            for (p, uv) in [
+                (a, [0.0, 0.0]),
+                (b, [u_scale, 0.0]),
+                (c, [u_scale, v_scale]),
+                (d, [0.0, v_scale]),
+            ] {
+                positions.push([p.x, p.y, p.z]);
+                normals.push([n.x, n.y, n.z]);
+                uvs.push(uv);
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        };
+        // Bidang miring kiri, kanan, dan plafon bawah atap
+        push_quad(bl, fl, rf, rb, depth * 0.45, slope_len * 0.55);
+        push_quad(fr, br, rb, rf, depth * 0.45, slope_len * 0.55);
+        push_quad(fl, bl, br, fr, width * 0.3, depth * 0.3);
+    }
+
+    {
+        let mut push_tri = |a: Vec3, b: Vec3, c: Vec3| {
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            let base = positions.len() as u32;
+            for (p, uv) in [(a, [0.0, 0.0]), (b, [2.0, 0.0]), (c, [1.0, 1.0])] {
+                positions.push([p.x, p.y, p.z]);
+                normals.push([n.x, n.y, n.z]);
+                uvs.push(uv);
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2]);
+        };
+        // Segitiga gavel depan & belakang
+        push_tri(fl, fr, rf);
+        push_tri(br, bl, rb);
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}

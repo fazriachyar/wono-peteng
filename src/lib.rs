@@ -33,6 +33,10 @@ use player::{IntroJourney, PlayerPlugin};
 use textures::{ProceduralTexturesPlugin, TexturesPreloadState};
 use vegetation::{VegetationAtmospherePlugin, VegetationPreloadState};
 mod world_ch2;
+mod world_ch3;
+mod world_ch4;
+mod world_ch5;
+mod world_ch6;
 mod world_extended;
 use world_ch1::WorldCh1Plugin;
 use world_ch2::WorldCh2Plugin;
@@ -220,9 +224,12 @@ pub(crate) fn game_has_started(phase: Res<GamePhase>) -> bool {
 
 fn sync_gameplay_vegetation_state(
     phase: Res<GamePhase>,
+    active_world: Option<Res<ActiveWorld>>,
     mut next_state: ResMut<NextState<GameplayVegetationState>>,
 ) {
-    let desired = if phase.is_pregame() {
+    let uses_flora = active_world
+        .is_none_or(|w| matches!(*w, ActiveWorld::Chapter1 | ActiveWorld::Chapter2));
+    let desired = if phase.is_pregame() || !uses_flora {
         GameplayVegetationState::MainMenu
     } else {
         GameplayVegetationState::ActiveGameplay
@@ -1119,6 +1126,8 @@ pub fn load_game_state(mission: &mut MissionState, cycle: &mut DayNightCycle) ->
 #[derive(Resource, Default, Debug, Clone)]
 pub struct CheckpointSpawnOverride {
     pub pos: Option<Vec3>,
+    pub manual_save_requested: bool,
+    pub pending_checkpoint_load: bool,
 }
 
 fn active_world_to_code(world: ActiveWorld) -> u8 {
@@ -1145,6 +1154,22 @@ fn code_to_active_world(code: u8) -> ActiveWorld {
 
 /// Fungsi khusus penyimpanan checkpoint cerita penuh (Base Hub, World 1-6, logistik & posisi pemain).
 /// Tinggal dipanggil kapan saja setiap ada progres cerita baru.
+/// Titik berdiri aman di tengah lantai kamar tidur Pos Sektor IV (100% bebas collider kasur & nakas).
+pub const BEDROOM_SAFE_SPAWN: Vec3 = Vec3::new(3.65, 0.25, -3.20);
+
+/// Memastikan posisi spawn/save di Chapter 1 tidak pernah berada di dalam collider Kasur atau Nakas kamar tidur.
+pub fn sanitize_ch1_spawn(pos: Vec3) -> Vec3 {
+    // Kasur: x in [1.71..2.76], z in [-5.39..-3.44] + radius pemain 0.34m
+    let in_bed = (1.36..=3.12).contains(&pos.x) && (-5.72..=-3.08).contains(&pos.z);
+    // Nakas (Save Point): x in [2.80..3.28], z in [-5.39..-4.94] + radius pemain 0.34m
+    let in_nightstand = (2.45..=3.62).contains(&pos.x) && (-5.72..=-4.58).contains(&pos.z);
+    if in_bed || in_nightstand {
+        BEDROOM_SAFE_SPAWN
+    } else {
+        pos
+    }
+}
+
 pub fn save_story_checkpoint(
     mission: &MissionState,
     cycle: &DayNightCycle,
@@ -1153,7 +1178,12 @@ pub fn save_story_checkpoint(
     ext: &ExtendedStoryState,
     player_pos: Option<Vec3>,
 ) -> bool {
-    let pos = player_pos.unwrap_or(Vec3::new(0.0, 0.25, 2.0));
+    let raw_pos = player_pos.unwrap_or(BEDROOM_SAFE_SPAWN);
+    let pos = if active_world == ActiveWorld::Chapter1 {
+        sanitize_ch1_spawn(raw_pos)
+    } else {
+        raw_pos
+    };
     let payload = format!(
         concat!(
             "day_number={}
@@ -1442,7 +1472,15 @@ pub fn load_story_checkpoint(
         }
     }
     if let (Some(x), Some(y), Some(z)) = (cx, cy, cz) {
-        spawn_override.pos = Some(Vec3::new(x, y, z));
+        let loaded = Vec3::new(x, y, z);
+        let safe = if *active_world == ActiveWorld::Chapter1 {
+            sanitize_ch1_spawn(loaded)
+        } else {
+            loaded
+        };
+        spawn_override.pos = Some(safe);
+    } else if *active_world == ActiveWorld::Chapter1 {
+        spawn_override.pos = Some(BEDROOM_SAFE_SPAWN);
     }
     mission.health = mission.health.max(80.0);
     mission.hunger = mission.hunger.max(70.0);
@@ -1455,16 +1493,39 @@ pub fn load_story_checkpoint(
 }
 
 /// Sistem otomatis memanggil `save_story_checkpoint` setiap kali ada progres cerita baru di World 1-6.
+#[allow(clippy::too_many_arguments)]
 fn auto_save_story_checkpoint_system(
     phase: Res<GamePhase>,
-    active_world: Res<ActiveWorld>,
-    mission: Res<MissionState>,
-    ch2: Res<Ch2MissionState>,
-    ext: Res<ExtendedStoryState>,
-    cycle: Option<Res<DayNightCycle>>,
-    player_q: Query<&Transform, With<player::PlayerRoot>>,
+    mut active_world: ResMut<ActiveWorld>,
+    mut mission: ResMut<MissionState>,
+    mut ch2: ResMut<Ch2MissionState>,
+    mut ext: ResMut<ExtendedStoryState>,
+    mut cycle: Option<ResMut<DayNightCycle>>,
+    mut ckpt_override: ResMut<CheckpointSpawnOverride>,
+    mut player_q: Query<&mut Transform, With<player::PlayerRoot>>,
     mut last_fingerprint: Local<Option<u64>>,
 ) {
+    if ckpt_override.pending_checkpoint_load {
+        ckpt_override.pending_checkpoint_load = false;
+        if let Some(ref mut c) = cycle {
+            load_story_checkpoint(
+                &mut mission,
+                c,
+                &mut active_world,
+                &mut ch2,
+                &mut ext,
+                &mut ckpt_override,
+            );
+        }
+        if let (Ok(mut p_tf), Some(pos)) = (player_q.single_mut(), ckpt_override.pos.take()) {
+            p_tf.translation = pos;
+        }
+        *last_fingerprint = None;
+        return;
+    }
+    if let (Ok(mut p_tf), Some(pos)) = (player_q.single_mut(), ckpt_override.pos.take()) {
+        p_tf.translation = pos;
+    }
     if *phase != GamePhase::Playing {
         return;
     }
@@ -1516,15 +1577,17 @@ fn auto_save_story_checkpoint_system(
     ext.w6_ending_reached.hash(&mut h);
     let fp = h.finish();
 
-    if let Some(prev) = *last_fingerprint {
-        if prev != fp {
-            let default_cycle = DayNightCycle::default();
-            let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
-            let p_pos = player_q.single().ok().map(|t| t.translation);
-            save_story_checkpoint(&mission, active_cycle, *active_world, &ch2, &ext, p_pos);
-            *last_fingerprint = Some(fp);
-        }
-    } else {
+    let manual = ckpt_override.manual_save_requested;
+    if manual {
+        ckpt_override.manual_save_requested = false;
+    }
+    if manual || last_fingerprint.is_some_and(|prev| prev != fp) {
+        let default_cycle = DayNightCycle::default();
+        let active_cycle = cycle.as_deref().unwrap_or(&default_cycle);
+        let p_pos = player_q.single().ok().map(|t| t.translation);
+        save_story_checkpoint(&mission, active_cycle, *active_world, &ch2, &ext, p_pos);
+        *last_fingerprint = Some(fp);
+    } else if last_fingerprint.is_none() {
         *last_fingerprint = Some(fp);
     }
 }
@@ -1901,6 +1964,15 @@ fn update_loading_screen(
             }
             pending_start.target = None;
             pending_start.elapsed = 0.0;
+            if target == PendingStartTarget::ContinueSave {
+                commands.insert_resource(CheckpointSpawnOverride {
+                    pos: None,
+                    manual_save_requested: false,
+                    pending_checkpoint_load: true,
+                });
+            } else if target == PendingStartTarget::NewGame {
+                commands.insert_resource(CheckpointSpawnOverride::default());
+            }
             *phase = match target {
                 PendingStartTarget::NewGame => GamePhase::IntroSmsCutscene,
                 PendingStartTarget::ContinueSave

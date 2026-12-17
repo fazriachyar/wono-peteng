@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use crate::meshes::{build_ch2_terrain_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
+use crate::meshes::{build_ch2_terrain_mesh, build_organic_boulder_mesh, build_organic_cave_tunnel_mesh, build_world_uv_box_mesh, ch2_terrain_height_at, terrain_height_at};
 use crate::player::{ContextualTarget, PlayerControls, PlayerRoot};
 use crate::textures::GameMaterials;
 use crate::world_ch1::{
@@ -225,24 +225,35 @@ fn spawn_world_ch2(
     let camp_tarp_mat = mats.ch2_camp_tarp.clone();
     let clue_glow_mat = mats.ch2_clue_glow.clone();
 
-    // 3. Tebing batu pembatas lembah kiri & kanan (solid collider)
+    // 3. Tebing batu organik pembatas lembah kiri & kanan (4 variasi mesh boulder di-share agar hemat performa)
+    let cliff_variants = [
+        meshes.add(build_organic_boulder_mesh(Vec3::new(3.2, 5.2, 3.8), 211, 8, 12)),
+        meshes.add(build_organic_boulder_mesh(Vec3::new(3.6, 6.0, 4.1), 317, 8, 12)),
+        meshes.add(build_organic_boulder_mesh(Vec3::new(2.9, 4.8, 3.5), 423, 8, 12)),
+        meshes.add(build_organic_boulder_mesh(Vec3::new(3.5, 5.6, 4.4), 529, 8, 12)),
+    ];
     let mut rng = StdRng::seed_from_u64(2026_02_02);
     for side in [-1.0_f32, 1.0_f32] {
         for step in 0..15 {
             let z = -38.0 + step as f32 * 5.6;
             let x = side * rng.gen_range(20.5..23.5);
-            let h = rng.gen_range(6.5..11.0);
-            let w = rng.gen_range(4.2..6.2);
-            let y = ch2_terrain_height_at(x, z) + h * 0.35;
-            spawn_ch2_box(
-                &mut commands,
-                &mut meshes,
-                rock_mat.clone(),
-                Vec3::new(x, y, z),
-                Vec3::new(w, h, 6.4),
-                true,
-                Some(62.0),
-            );
+            let sx = rng.gen_range(0.95..1.35);
+            let sy = rng.gen_range(0.95..1.45);
+            let sz = rng.gen_range(0.95..1.25);
+            let y = ch2_terrain_height_at(x, z) + 2.2 * sy - 1.1;
+            let yaw = rng.gen_range(0.0..std::f32::consts::TAU);
+            let mesh_h = cliff_variants[(step as usize + if side > 0.0 { 2 } else { 0 }) % cliff_variants.len()].clone();
+            commands.spawn((
+                Mesh3d(mesh_h),
+                MeshMaterial3d(rock_mat.clone()),
+                Transform::from_xyz(x, y, z)
+                    .with_rotation(Quat::from_rotation_y(yaw))
+                    .with_scale(Vec3::new(sx, sy, sz)),
+                WallCollider {
+                    half_extents: Vec3::new(2.6 * sx, 4.5 * sy, 3.2 * sz),
+                },
+                WorldCh2Entity,
+            ));
         }
     }
 
@@ -338,15 +349,16 @@ fn spawn_world_ch2(
     let badge_x = 5.5_f32;
     let badge_z = 20.0_f32;
     let badge_y = ch2_terrain_height_at(badge_x, badge_z);
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        rock_mat.clone(),
-        Vec3::new(badge_x, badge_y + 0.35, badge_z),
-        Vec3::new(1.1, 0.7, 1.0),
-        true,
-        Some(42.0),
-    );
+    let badge_rock_mesh = meshes.add(build_organic_boulder_mesh(Vec3::new(0.75, 0.55, 0.70), 701, 7, 10));
+    commands.spawn((
+        Mesh3d(badge_rock_mesh),
+        MeshMaterial3d(rock_mat.clone()),
+        Transform::from_xyz(badge_x, badge_y + 0.25, badge_z),
+        WallCollider {
+            half_extents: Vec3::new(0.60, 0.45, 0.55),
+        },
+        WorldCh2Entity,
+    ));
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.28, 0.10, 0.28))),
         MeshMaterial3d(clue_glow_mat.clone()),
@@ -359,64 +371,80 @@ fn spawn_world_ch2(
         WorldCh2Entity,
     ));
 
-    // 7. Gua Hutan Larangan (z = 42.0 .. 74.0, lebar lorong x in [-5.2, 5.2])
+    // 7. Gua Hutan Larangan Organik (kubah batu kapur alami + stalaktit, BUKAN kotak!)
     let cave_base_y = ch2_terrain_height_at(0.0, 44.0);
-    // Dinding kiri & kanan gua
-    for side in [-1.0_f32, 1.0_f32] {
-        spawn_ch2_box(
-            &mut commands,
-            &mut meshes,
-            rock_mat.clone(),
-            Vec3::new(side * 6.0, cave_base_y + 2.4, 58.0),
-            Vec3::new(2.4, 5.4, 34.0),
-            true,
-            None,
-        );
-    }
-    // Atap gua (gelap total di dalam!)
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        rock_mat.clone(),
-        Vec3::new(0.0, cave_base_y + 4.9, 58.0),
-        Vec3::new(14.5, 1.6, 34.0),
-        false,
-        None,
-    );
-    // Dinding ujung gua
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        rock_mat.clone(),
-        Vec3::new(0.0, cave_base_y + 2.4, 74.5),
-        Vec3::new(14.5, 5.4, 2.2),
+    let cave_tunnel_mesh = meshes.add(build_organic_cave_tunnel_mesh(
+        34.5,
+        5.5,
+        5.2,
+        41.0,
+        2026,
+        24,
+        16,
         true,
-        None,
-    );
-    // Sayap gunung di kiri & kanan mulut gua agar tidak bisa memotong lewat atas
+    ));
+    commands.spawn((
+        Mesh3d(cave_tunnel_mesh),
+        MeshMaterial3d(mats.cave_limestone.clone()),
+        Transform::from_xyz(0.0, cave_base_y - 0.55, 0.0),
+        WorldCh2Entity,
+    ));
+    // Collider tak terlihat sepanjang dinding & ujung lorong gua agar pemain tidak tembus batu
     for side in [-1.0_f32, 1.0_f32] {
-        spawn_ch2_box(
-            &mut commands,
-            &mut meshes,
-            rock_mat.clone(),
-            Vec3::new(side * 14.0, cave_base_y + 4.5, 42.0),
-            Vec3::new(14.0, 10.0, 4.0),
-            true,
-            None,
-        );
+        commands.spawn((
+            Transform::from_xyz(side * 5.9, cave_base_y + 2.5, 58.0),
+            WallCollider {
+                half_extents: Vec3::new(1.4, 3.8, 17.5),
+            },
+            WorldCh2Entity,
+        ));
+    }
+    commands.spawn((
+        Transform::from_xyz(0.0, cave_base_y + 2.5, 75.0),
+        WallCollider {
+            half_extents: Vec3::new(7.5, 3.8, 1.2),
+        },
+        WorldCh2Entity,
+    ));
+    // Gugusan bukit batu organik membingkai mulut gua kiri, kanan, dan atas (menutup jalur samping)
+    let mouth_rock_specs: [(f32, f32, f32, Vec3, u32); 8] = [
+        (-8.6, 2.2, 41.2, Vec3::new(4.6, 5.4, 3.8), 801),
+        (8.6, 2.2, 41.2, Vec3::new(4.6, 5.4, 3.8), 802),
+        (-14.5, 3.2, 42.5, Vec3::new(6.2, 7.2, 4.6), 803),
+        (14.5, 3.2, 42.5, Vec3::new(6.2, 7.2, 4.6), 804),
+        (-4.8, 5.6, 41.5, Vec3::new(3.8, 2.8, 3.4), 805),
+        (4.8, 5.6, 41.5, Vec3::new(3.8, 2.8, 3.4), 806),
+        (0.0, 6.4, 42.2, Vec3::new(5.4, 2.5, 3.6), 807),
+        (0.0, 5.2, 49.0, Vec3::new(6.8, 3.0, 5.5), 808),
+    ];
+    for (mx, my_off, mz, rad, seed) in mouth_rock_specs {
+        let bmesh = meshes.add(build_organic_boulder_mesh(rad, seed, 8, 12));
+        let ground_y = ch2_terrain_height_at(mx, mz);
+        let mut ec = commands.spawn((
+            Mesh3d(bmesh),
+            MeshMaterial3d(mats.cave_limestone.clone()),
+            Transform::from_xyz(mx, ground_y + my_off, mz),
+            WorldCh2Entity,
+        ));
+        if my_off < 4.0 {
+            ec.insert(WallCollider {
+                half_extents: Vec3::new(rad.x * 0.82, rad.y * 0.85, rad.z * 0.78),
+            });
+        }
     }
 
-    // Buku Log Terakhir Petugas Hilang di ujung gua (0.0, 69.0)
+    // Buku Log Terakhir Petugas Hilang di atas batu altar alami di ujung gua (0.0, 69.0)
     let log_y = ch2_terrain_height_at(0.0, 69.0);
-    spawn_ch2_box(
-        &mut commands,
-        &mut meshes,
-        rock_mat,
-        Vec3::new(0.0, log_y + 0.42, 69.0),
-        Vec3::new(1.2, 0.85, 0.9),
-        true,
-        Some(34.0),
-    );
+    let altar_rock_mesh = meshes.add(build_organic_boulder_mesh(Vec3::new(0.85, 0.58, 0.72), 909, 7, 10));
+    commands.spawn((
+        Mesh3d(altar_rock_mesh),
+        MeshMaterial3d(rock_mat),
+        Transform::from_xyz(0.0, log_y + 0.30, 69.0),
+        WallCollider {
+            half_extents: Vec3::new(0.65, 0.45, 0.55),
+        },
+        WorldCh2Entity,
+    ));
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(0.36, 0.08, 0.26))),
         MeshMaterial3d(clue_glow_mat),

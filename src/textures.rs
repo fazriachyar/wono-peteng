@@ -88,6 +88,11 @@ pub struct GameMaterials {
     pub ch2_camp_tarp: Handle<StandardMaterial>,
     pub ch2_clue_glow: Handle<StandardMaterial>,
     pub ch2_guardian: Handle<StandardMaterial>,
+    pub river_water: Handle<StandardMaterial>,
+    pub cave_limestone: Handle<StandardMaterial>,
+    pub village_wood_aged: Handle<StandardMaterial>,
+    pub village_house_wall: Handle<StandardMaterial>,
+    pub village_door_wood: Handle<StandardMaterial>,
 }
 
 enum GeneratedTex {
@@ -687,6 +692,38 @@ impl FromWorld for GameMaterials {
                 perceptual_roughness: 0.95,
                 ..default()
             }),
+            river_water: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.42, 0.62, 0.68),
+                emissive: LinearRgba::rgb(0.015, 0.04, 0.055),
+                perceptual_roughness: 0.18,
+                reflectance: 0.68,
+                metallic: 0.05,
+                ..default()
+            }),
+            cave_limestone: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.72, 0.74, 0.70),
+                perceptual_roughness: 0.92,
+                reflectance: 0.08,
+                ..default()
+            }),
+            village_wood_aged: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.80, 0.76, 0.72),
+                perceptual_roughness: 0.88,
+                reflectance: 0.08,
+                ..default()
+            }),
+            village_house_wall: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.84, 0.78),
+                perceptual_roughness: 0.86,
+                reflectance: 0.08,
+                ..default()
+            }),
+            village_door_wood: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.92, 0.88, 0.84),
+                perceptual_roughness: 0.82,
+                reflectance: 0.12,
+                ..default()
+            }),
         }
     }
 }
@@ -783,6 +820,36 @@ fn apply_external_textures(
         assets.forest_horizon.as_ref(),
         &mut materials,
         &[&game_materials.horizon_ch1, &game_materials.horizon_ch2],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.river_water.as_ref(),
+        &mut materials,
+        &[&game_materials.river_water],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.cave_limestone.as_ref(),
+        &mut materials,
+        &[&game_materials.cave_limestone, &game_materials.ch2_rock],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.village_wood_aged.as_ref(),
+        &mut materials,
+        &[&game_materials.village_wood_aged],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.village_house_wall.as_ref(),
+        &mut materials,
+        &[&game_materials.village_house_wall],
+    );
+    apply_base_color_texture(
+        &asset_server,
+        assets.village_door_wood.as_ref(),
+        &mut materials,
+        &[&game_materials.village_door_wood],
     );
 
     if all_settled {

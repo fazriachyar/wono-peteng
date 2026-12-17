@@ -201,7 +201,7 @@ fn despawn_world_ch1_on_switch(
     ch1_q: Query<Entity, With<crate::WorldCh1Entity>>,
 ) {
     if active_world.as_deref().copied().unwrap_or(crate::ActiveWorld::Chapter1)
-        != crate::ActiveWorld::Chapter2
+        == crate::ActiveWorld::Chapter1
     {
         return;
     }
