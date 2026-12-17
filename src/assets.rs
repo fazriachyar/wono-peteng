@@ -92,6 +92,9 @@ pub struct GameAssets {
     pub ui_btn_phone: Option<Handle<Image>>,
     pub ui_btn_pause: Option<Handle<Image>>,
     pub ui_btn_quest: Option<Handle<Image>>,
+    pub ui_app_icon: Option<Handle<Image>>,
+    pub ui_main_menu_bg: Option<Handle<Image>>,
+    pub ui_quest_bg: Option<Handle<Image>>,
     pub item_icon_flashlight: Option<Handle<Image>>,
     pub item_icon_ration: Option<Handle<Image>>,
     pub item_icon_berry: Option<Handle<Image>>,
@@ -140,6 +143,9 @@ impl GameAssets {
             ui_btn_phone: None,
             ui_btn_pause: None,
             ui_btn_quest: None,
+            ui_app_icon: None,
+            ui_main_menu_bg: None,
+            ui_quest_bg: None,
             item_icon_flashlight: None,
             item_icon_ration: None,
             item_icon_berry: None,
@@ -182,6 +188,9 @@ impl GameAssets {
             self.ui_btn_phone.as_ref(),
             self.ui_btn_pause.as_ref(),
             self.ui_btn_quest.as_ref(),
+            self.ui_app_icon.as_ref(),
+            self.ui_main_menu_bg.as_ref(),
+            self.ui_quest_bg.as_ref(),
             self.item_icon_flashlight.as_ref(),
             self.item_icon_ration.as_ref(),
             self.item_icon_berry.as_ref(),
@@ -401,6 +410,9 @@ impl FromWorld for GameAssets {
         let ui_btn_phone = load_optional(asset_server, "textures/ui/btn_phone.png");
         let ui_btn_pause = load_optional(asset_server, "textures/ui/btn_pause.png");
         let ui_btn_quest = load_optional(asset_server, "textures/ui/btn_quest.png");
+        let ui_app_icon = load_optional(asset_server, "textures/ui/app_icon.png");
+        let ui_main_menu_bg = load_optional(asset_server, "textures/ui/main_menu_bg.png");
+        let ui_quest_bg = load_optional(asset_server, "textures/ui/quest_paper_bg.png");
         let item_icon_flashlight = load_optional(asset_server, "textures/items/item_flashlight.png");
         let item_icon_ration = load_optional(asset_server, "textures/items/item_ration.png");
         let item_icon_berry = load_optional(asset_server, "textures/items/item_berry.png");
@@ -463,6 +475,9 @@ impl FromWorld for GameAssets {
             ui_btn_phone,
             ui_btn_pause,
             ui_btn_quest,
+            ui_app_icon,
+            ui_main_menu_bg,
+            ui_quest_bg,
             item_icon_flashlight,
             item_icon_ration,
             item_icon_berry,

@@ -1203,39 +1203,41 @@ fn setup_phone_hud(
             ));
         });
 
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(112.0),
-                right: Val::Px(16.0),
-                width: Val::Px(265.0),
-                max_width: Val::Percent(68.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                flex_direction: FlexDirection::Column,
-                display: Display::None,
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.86)),
-            BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.72)),
-            Visibility::Hidden,
-            Pickable::IGNORE,
-            QuestDropdownPanel,
-        ))
-        .with_children(|panel| {
+    let mut quest_panel_cmd = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(116.0),
+            right: Val::Px(16.0),
+            width: Val::Px(278.0),
+            max_width: Val::Percent(70.0),
+            padding: UiRect::all(Val::Px(14.0)),
+            border: UiRect::all(Val::Px(1.5)),
+            flex_direction: FlexDirection::Column,
+            display: Display::None,
+            border_radius: BorderRadius::all(Val::Px(10.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.14, 0.10, 0.07, 0.96)),
+        BorderColor::all(Color::srgba(0.72, 0.56, 0.34, 0.82)),
+        Visibility::Hidden,
+        Pickable::IGNORE,
+        QuestDropdownPanel,
+    ));
+    if let Some(qbg) = assets.ui_quest_bg.clone() {
+        quest_panel_cmd.insert(ImageNode::new(qbg));
+    }
+    quest_panel_cmd.with_children(|panel| {
             panel.spawn((
                 Node {
                     width: Val::Percent(100.0),
                     ..default()
                 },
-                Text::new("WONO PETENG — CHAPTER 1"),
+                Text::new("WONO PETENG — CATATAN TUGAS"),
                 TextFont {
-                    font_size: FontSize::Px(12.0),
+                    font_size: FontSize::Px(12.5),
                     ..default()
                 },
-                TextColor(Color::srgb(0.86, 0.92, 0.87)),
+                TextColor(Color::srgb(0.97, 0.92, 0.82)),
                 Pickable::IGNORE,
                 HudTopBarText,
             ));
@@ -1267,8 +1269,8 @@ fn setup_phone_hud(
                     border_radius: BorderRadius::all(Val::Px(8.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.02, 0.04, 0.04, 0.62)),
-                BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.55)),
+                BackgroundColor(Color::srgba(0.05, 0.05, 0.06, 0.62)),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.24)),
                 Pickable::IGNORE,
             ))
             .with_children(|pill| {
@@ -1305,8 +1307,8 @@ fn setup_phone_hud(
                 border_radius: BorderRadius::all(Val::Px(10.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.04, 0.08, 0.06, 0.86)),
-            BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.85)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.20)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.52)),
             Pickable::default(),
             HudPhoneBadgeButton,
             PhoneUiAction::OpenPhone,
@@ -1675,21 +1677,24 @@ fn setup_phone_hud(
                                     display: Display::None,
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.05, 0.08, 0.08, 0.95)),
+                                BackgroundColor(Color::srgb(0.067, 0.075, 0.094)),
                                 Visibility::Hidden,
                                 Pickable::IGNORE,
                                 PhoneAppView,
                             ))
                             .with_children(|app_view| {
+                                // Clean smartphone messenger app header bar
                                 app_view
                                     .spawn((
                                         Node {
                                             width: Val::Percent(100.0),
-                                            padding: UiRect::axes(Val::Px(4.0), Val::Px(4.0)),
-                                            column_gap: Val::Px(8.0),
+                                            padding: UiRect::axes(Val::Px(8.0), Val::Px(8.0)),
+                                            column_gap: Val::Px(10.0),
                                             align_items: AlignItems::Center,
+                                            border_radius: BorderRadius::all(Val::Px(14.0)),
                                             ..default()
                                         },
+                                        BackgroundColor(Color::srgb(0.102, 0.114, 0.145)),
                                         Pickable::IGNORE,
                                     ))
                                     .with_children(|hdr| {
@@ -1697,29 +1702,29 @@ fn setup_phone_hud(
                                             Button,
                                             Interaction::None,
                                             Node {
-                                                min_width: Val::Px(44.0),
-                                                min_height: Val::Px(36.0),
-                                                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                                                min_width: Val::Px(38.0),
+                                                min_height: Val::Px(34.0),
+                                                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                                                 align_items: AlignItems::Center,
                                                 justify_content: JustifyContent::Center,
-                                                border_radius: BorderRadius::all(Val::Px(10.0)),
+                                                border_radius: BorderRadius::all(Val::Px(17.0)),
                                                 border: UiRect::all(Val::Px(1.0)),
                                                 ..default()
                                             },
-                                            BackgroundColor(Color::srgba(0.10, 0.17, 0.14, 0.92)),
-                                            BorderColor::all(Color::srgba(0.32, 0.56, 0.44, 0.65)),
+                                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.10)),
+                                            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
                                             Pickable::default(),
                                             PhoneAppBackButton,
                                             PhoneUiAction::OpenHome,
                                         ))
                                         .with_children(|b| {
                                             b.spawn((
-                                                Text::new("< Home"),
+                                                Text::new("<"),
                                                 TextFont {
-                                                    font_size: FontSize::Px(12.0),
+                                                    font_size: FontSize::Px(14.0),
                                                     ..default()
                                                 },
-                                                TextColor(Color::srgb(0.88, 0.97, 0.92)),
+                                                TextColor(Color::WHITE),
                                                 Pickable::IGNORE,
                                             ));
                                         });
@@ -1730,12 +1735,13 @@ fn setup_phone_hud(
                                                 font_size: FontSize::Px(14.5),
                                                 ..default()
                                             },
-                                            TextColor(Color::srgb(0.94, 0.98, 0.95)),
+                                            TextColor(Color::srgb(0.95, 0.96, 0.99)),
                                             Pickable::IGNORE,
                                             PhoneAppTitleText,
                                         ));
                                     });
 
+                                // Clean dark-mode chat & note viewport
                                 app_view
                                     .spawn((
                                         Node {
@@ -1743,27 +1749,27 @@ fn setup_phone_hud(
                                             flex_grow: 1.0,
                                             flex_shrink: 1.0,
                                             min_height: Val::Px(0.0),
-                                            padding: UiRect::all(Val::Px(12.0)),
+                                            padding: UiRect::all(Val::Px(14.0)),
                                             border: UiRect::all(Val::Px(1.0)),
                                             flex_direction: FlexDirection::Column,
                                             overflow: Overflow::scroll_y(),
-                                            border_radius: BorderRadius::all(Val::Px(14.0)),
+                                            border_radius: BorderRadius::all(Val::Px(16.0)),
                                             ..default()
                                         },
                                         ScrollPosition::default(),
                                         PhoneScrollContainer,
-                                        BackgroundColor(Color::srgba(0.08, 0.12, 0.11, 0.95)),
-                                        BorderColor::all(Color::srgba(0.24, 0.42, 0.34, 0.55)),
+                                        BackgroundColor(Color::srgb(0.051, 0.059, 0.075)),
+                                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.09)),
                                         Pickable::IGNORE,
                                     ))
                                     .with_children(|body| {
                                         body.spawn((
                                             Text::new(""),
                                             TextFont {
-                                                font_size: FontSize::Px(13.0),
+                                                font_size: FontSize::Px(13.5),
                                                 ..default()
                                             },
-                                            TextColor(Color::srgb(0.90, 0.97, 0.92)),
+                                            TextColor(Color::srgb(0.92, 0.94, 0.97)),
                                             Pickable::IGNORE,
                                             PhoneBodyText,
                                         ));
@@ -1804,10 +1810,10 @@ fn setup_phone_hud(
                                                         ..default()
                                                     },
                                                     BackgroundColor(Color::srgba(
-                                                        0.09, 0.15, 0.12, 0.92,
+                                                        1.0, 1.0, 1.0, 0.10,
                                                     )),
                                                     BorderColor::all(Color::srgba(
-                                                        0.28, 0.50, 0.38, 0.65,
+                                                        1.0, 1.0, 1.0, 0.22,
                                                     )),
                                                     Pickable::default(),
                                                     act,
@@ -1841,8 +1847,8 @@ fn setup_phone_hud(
                                             border_radius: BorderRadius::all(Val::Px(12.0)),
                                             ..default()
                                         },
-                                        BackgroundColor(Color::srgba(0.12, 0.48, 0.28, 0.96)),
-                                        BorderColor::all(Color::srgba(0.45, 0.92, 0.62, 0.88)),
+                                        BackgroundColor(Color::srgb(0.18, 0.46, 0.86)),
+                                        BorderColor::all(Color::srgba(0.48, 0.74, 1.0, 0.78)),
                                         Visibility::Hidden,
                                         Pickable::default(),
                                         PhoneActionButton,
@@ -4230,13 +4236,13 @@ fn sync_hud_overlay(
         }
         let (desired_bg, desired_border) = if phone.unread_messages > 0 {
             (
-                Color::srgba(0.14, 0.42, 0.24, 0.94),
-                BorderColor::all(Color::srgba(0.45, 0.96, 0.62, 0.95)),
+                Color::srgba(0.72, 0.44, 0.14, 0.92),
+                BorderColor::all(Color::srgba(0.98, 0.80, 0.46, 0.95)),
             )
         } else {
             (
-                Color::srgba(0.04, 0.08, 0.06, 0.84),
-                BorderColor::all(Color::srgba(0.32, 0.68, 0.45, 0.80)),
+                Color::srgba(1.0, 1.0, 1.0, 0.20),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.52)),
             )
         };
         if bg.0 != desired_bg {
@@ -5050,7 +5056,7 @@ fn sync_document_overlay(
     if let Ok((mut bg, mut border)) = card_q.single_mut() {
         if doc.is_cassette {
             bg.0 = Color::srgba(0.07, 0.09, 0.11, 0.97);
-            *border = BorderColor::all(Color::srgba(0.42, 0.72, 0.58, 0.88));
+            *border = BorderColor::all(Color::srgba(0.56, 0.68, 0.84, 0.85));
         } else {
             bg.0 = Color::srgba(0.11, 0.09, 0.07, 0.97);
             *border = BorderColor::all(Color::srgba(0.66, 0.56, 0.40, 0.85));

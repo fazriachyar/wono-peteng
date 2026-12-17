@@ -46,8 +46,9 @@ opt-level = 1
 opt-level = 3
 
 [package.metadata.android]
-apk_label = "Wono Peteng Ch.1"
+apk_label = "Wono Peteng"
 assets = "assets"
+resources = "res"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -64,6 +65,7 @@ path = "release.keystore"
 keystore_password = "android"
 
 [package.metadata.android.application]
+icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.NoTitleBar.Fullscreen"
 
 [package.metadata.android.application.activity]

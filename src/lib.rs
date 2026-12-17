@@ -489,6 +489,12 @@ enum MenuPage {
 pub(crate) struct MainMenuRoot;
 
 #[derive(Component)]
+struct MainMenuBackdropSlot;
+
+#[derive(Component)]
+struct MainMenuAppIconSlot;
+
+#[derive(Component)]
 struct MainMenuCamera;
 
 #[derive(Component)]
@@ -1691,7 +1697,7 @@ pub fn main() {
         .set(ImagePlugin::default_linear())
         .set(WindowPlugin {
             primary_window: Some(Window {
-                title: "WONO PETENG — Chapter 1: Pos Sektor IV (Enhanced)".to_string(),
+                title: "Wono Peteng".to_string(),
                 mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
                 resizable: false,
                 ..default()
@@ -1766,6 +1772,7 @@ pub fn main() {
             (
                 update_loading_screen,
                 animate_main_menu_camera,
+                attach_main_menu_artwork,
                 scroll_settings_panel_system,
                 handle_main_menu_interactions,
                 handle_pause_interactions,
@@ -1815,7 +1822,7 @@ pub(crate) fn spawn_loading_screen_ui(commands: &mut Commands) {
                 row_gap: Val::Px(14.0),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.015, 0.022, 0.024)),
+            BackgroundColor(Color::srgb(0.032, 0.028, 0.026)),
             GlobalZIndex(500),
             LoadingScreenRoot,
         ))
@@ -1823,43 +1830,43 @@ pub(crate) fn spawn_loading_screen_ui(commands: &mut Commands) {
             root.spawn((
                 Text::new("WONO PETENG"),
                 TextFont {
-                    font_size: FontSize::Px(38.0),
+                    font_size: FontSize::Px(40.0),
                     ..default()
                 },
-                TextColor(Color::srgb(0.90, 0.95, 0.89)),
+                TextColor(Color::srgb(0.97, 0.93, 0.86)),
             ));
             root.spawn((
-                Text::new("Chapter 1: Pos Sektor IV"),
+                Text::new("Pos Pengawasan Hutan • Sektor IV"),
                 TextFont {
-                    font_size: FontSize::Px(16.0),
+                    font_size: FontSize::Px(15.5),
                     ..default()
                 },
-                TextColor(Color::srgb(0.64, 0.76, 0.68)),
+                TextColor(Color::srgb(0.84, 0.66, 0.38)),
             ));
 
             root.spawn((
                 Node {
                     width: Val::Percent(82.0),
                     max_width: Val::Px(420.0),
-                    height: Val::Px(14.0),
+                    height: Val::Px(12.0),
                     margin: UiRect::top(Val::Px(12.0)),
                     padding: UiRect::all(Val::Px(2.0)),
                     border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(7.0)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.05, 0.08, 0.08, 0.95)),
-                BorderColor::all(Color::srgba(0.32, 0.46, 0.38, 0.85)),
+                BackgroundColor(Color::srgba(0.09, 0.075, 0.065, 0.95)),
+                BorderColor::all(Color::srgba(0.76, 0.58, 0.34, 0.62)),
             ))
             .with_children(|track| {
                 track.spawn((
                     Node {
                         width: Val::Percent(0.0),
                         height: Val::Percent(100.0),
-                        border_radius: BorderRadius::all(Val::Px(5.0)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.36, 0.68, 0.46)),
+                    BackgroundColor(Color::srgb(0.88, 0.64, 0.28)),
                     LoadingBarFill,
                 ));
             });
@@ -1867,10 +1874,10 @@ pub(crate) fn spawn_loading_screen_ui(commands: &mut Commands) {
             root.spawn((
                 Text::new("0%"),
                 TextFont {
-                    font_size: FontSize::Px(15.0),
+                    font_size: FontSize::Px(14.5),
                     ..default()
                 },
-                TextColor(Color::srgb(0.84, 0.92, 0.86)),
+                TextColor(Color::srgb(0.92, 0.88, 0.80)),
                 LoadingPercentText,
             ));
 
@@ -2154,48 +2161,105 @@ fn spawn_main_menu_ui_and_camera(
             MainMenuRoot,
         ))
         .with_children(|root| {
-            // Left dark scrim for crisp readability without blocking the 3D scene on the right
+            // Fullscreen cinematic key-art backdrop (populated by attach_main_menu_artwork)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    bottom: Val::Px(0.0),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.03, 0.025, 0.022)),
+                Pickable::IGNORE,
+                MainMenuBackdropSlot,
+            ));
+
+            // Left frosted obsidian scrim keeping the haunted outpost key-art open on the right
             root.spawn((
                 Node {
                     width: Val::Percent(44.0),
-                    min_width: Val::Px(300.0),
+                    min_width: Val::Px(310.0),
                     max_width: Val::Px(460.0),
                     height: Val::Percent(100.0),
                     padding: UiRect {
                         left: Val::Px(36.0),
-                        right: Val::Px(24.0),
-                        top: Val::Px(34.0),
+                        right: Val::Px(28.0),
+                        top: Val::Px(32.0),
                         bottom: Val::Px(24.0),
                     },
+                    border: UiRect::right(Val::Px(1.0)),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::SpaceBetween,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.008, 0.014, 0.018, 0.84)),
+                BackgroundColor(Color::srgba(0.035, 0.030, 0.026, 0.82)),
+                BorderColor::all(Color::srgba(0.84, 0.66, 0.38, 0.22)),
             ))
             .with_children(|left| {
-                // Header: Title & Subtitle
+                // Header: App Emblem + Cinematic Title & Warm Amber Accent
                 left.spawn(Node {
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.0),
+                    row_gap: Val::Px(10.0),
                     ..default()
                 })
                 .with_children(|hdr| {
+                    hdr.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(14.0),
+                        ..default()
+                    })
+                    .with_children(|brand| {
+                        brand.spawn((
+                            Node {
+                                width: Val::Px(52.0),
+                                height: Val::Px(52.0),
+                                border: UiRect::all(Val::Px(1.5)),
+                                border_radius: BorderRadius::all(Val::Px(12.0)),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.12, 0.09, 0.06, 0.90)),
+                            BorderColor::all(Color::srgba(0.88, 0.68, 0.36, 0.72)),
+                            Pickable::IGNORE,
+                            MainMenuAppIconSlot,
+                        ));
+                        brand.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            ..default()
+                        })
+                        .with_children(|t| {
+                            t.spawn((
+                                Text::new("WONO PETENG"),
+                                TextFont {
+                                    font_size: FontSize::Px(40.0),
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.97, 0.94, 0.87)),
+                            ));
+                            t.spawn((
+                                Text::new("Pos Pengawasan Hutan • Sektor IV"),
+                                TextFont {
+                                    font_size: FontSize::Px(14.5),
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.86, 0.68, 0.38)),
+                            ));
+                        });
+                    });
+                    // Thin warm amber accent bar
                     hdr.spawn((
-                        Text::new("WONO PETENG"),
-                        TextFont {
-                            font_size: FontSize::Px(44.0),
+                        Node {
+                            width: Val::Px(88.0),
+                            height: Val::Px(2.5),
+                            border_radius: BorderRadius::all(Val::Px(2.0)),
                             ..default()
                         },
-                        TextColor(Color::srgb(0.90, 0.95, 0.89)),
-                    ));
-                    hdr.spawn((
-                        Text::new("Catatan Jaga Pos Sektor IV"),
-                        TextFont {
-                            font_size: FontSize::Px(17.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.68, 0.78, 0.70)),
+                        BackgroundColor(Color::srgba(0.88, 0.64, 0.28, 0.85)),
+                        Pickable::IGNORE,
                     ));
                 });
 
@@ -2258,7 +2322,7 @@ fn spawn_main_menu_ui_and_camera(
                     height: Val::Percent(100.0),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.008, 0.014, 0.018, 0.38)),
+                BackgroundColor(Color::srgba(0.035, 0.030, 0.026, 0.26)),
             ));
 
             // Centered responsive modal overlay for Pengaturan (Settings)
@@ -2293,8 +2357,8 @@ fn spawn_main_menu_ui_and_camera(
                             border_radius: BorderRadius::all(Val::Px(12.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                        BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                        BackgroundColor(Color::srgba(0.055, 0.048, 0.044, 0.96)),
+                        BorderColor::all(Color::srgba(0.82, 0.64, 0.38, 0.58)),
                     ))
                     .with_children(|panel| {
                         panel.spawn((
@@ -2335,8 +2399,8 @@ fn spawn_main_menu_ui_and_camera(
                                             border_radius: BorderRadius::all(Val::Px(8.0)),
                                             ..default()
                                         },
-                                        BackgroundColor(Color::srgba(0.08, 0.13, 0.11, 0.92)),
-                                        BorderColor::all(Color::srgba(0.38, 0.54, 0.44, 0.85)),
+                                        BackgroundColor(Color::srgba(0.36, 0.22, 0.10, 0.92)),
+                                        BorderColor::all(Color::srgba(0.90, 0.68, 0.34, 0.82)),
                                         MenuAction::BackToMain,
                                     ))
                                     .with_children(|btn| {
@@ -2371,26 +2435,52 @@ fn spawn_main_menu_ui_and_camera(
         });
 }
 
+fn attach_main_menu_artwork(
+    mut commands: Commands,
+    assets: Option<Res<crate::assets::GameAssets>>,
+    backdrop_q: Query<Entity, (With<MainMenuBackdropSlot>, Without<ImageNode>)>,
+    icon_q: Query<Entity, (With<MainMenuAppIconSlot>, Without<ImageNode>)>,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    if let Some(bg) = assets.ui_main_menu_bg.as_ref() {
+        for entity in &backdrop_q {
+            commands.entity(entity).insert(ImageNode::new(bg.clone()));
+        }
+    }
+    if let Some(icon) = assets.ui_app_icon.as_ref() {
+        for entity in &icon_q {
+            commands.entity(entity).insert(ImageNode::new(icon.clone()));
+        }
+    }
+}
+
 fn spawn_menu_button(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     action: MenuAction,
     enabled: bool,
 ) {
-    let bg = if enabled {
-        Color::srgba(0.07, 0.11, 0.10, 0.88)
+    let is_primary = matches!(action, MenuAction::StartGame);
+    let bg = if !enabled {
+        Color::srgba(0.06, 0.055, 0.05, 0.42)
+    } else if is_primary {
+        Color::srgba(0.38, 0.22, 0.09, 0.88)
     } else {
-        Color::srgba(0.05, 0.07, 0.07, 0.48)
+        Color::srgba(0.08, 0.072, 0.065, 0.82)
     };
-    let border = if enabled {
-        Color::srgba(0.34, 0.48, 0.40, 0.78)
+    let border = if !enabled {
+        Color::srgba(0.35, 0.30, 0.26, 0.28)
+    } else if is_primary {
+        Color::srgba(0.92, 0.68, 0.34, 0.85)
     } else {
-        Color::srgba(0.22, 0.28, 0.26, 0.35)
+        Color::srgba(0.76, 0.60, 0.38, 0.42)
     };
     let text_col = if enabled {
-        Color::srgb(0.90, 0.95, 0.90)
+        Color::srgb(0.96, 0.93, 0.87)
     } else {
-        Color::srgba(0.55, 0.62, 0.58, 0.55)
+        Color::srgba(0.62, 0.58, 0.52, 0.52)
     };
     parent
         .spawn((
@@ -2812,16 +2902,16 @@ fn handle_main_menu_interactions(
                         settings.camera_sensitivity = settings.camera_sensitivity.prev()
                     }
                 }
-                *background = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
-                *border = BorderColor::all(Color::srgb(0.63, 0.78, 0.62));
+                *background = BackgroundColor(Color::srgb(0.36, 0.22, 0.10));
+                *border = BorderColor::all(Color::srgb(0.95, 0.76, 0.44));
             }
             Interaction::Hovered => {
-                *background = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                *border = BorderColor::all(Color::srgb(0.48, 0.64, 0.52));
+                *background = BackgroundColor(Color::srgb(0.20, 0.15, 0.11));
+                *border = BorderColor::all(Color::srgb(0.88, 0.68, 0.38));
             }
             Interaction::None => {
-                *background = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.88));
-                *border = BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.78));
+                *background = BackgroundColor(Color::srgba(0.08, 0.072, 0.065, 0.82));
+                *border = BorderColor::all(Color::srgba(0.76, 0.60, 0.38, 0.42));
             }
         }
     }
@@ -3069,8 +3159,8 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
                     border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                BackgroundColor(Color::srgba(0.055, 0.048, 0.044, 0.96)),
+                BorderColor::all(Color::srgba(0.82, 0.64, 0.38, 0.58)),
                 PauseOverlayPanel(PausePage::Menu),
             ))
             .with_children(|card| {
@@ -3101,8 +3191,8 @@ fn setup_pause_overlay(mut commands: Commands, settings: Res<GraphicsSettings>) 
                     border_radius: BorderRadius::all(Val::Px(12.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.022, 0.034, 0.032, 0.96)),
-                BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.88)),
+                BackgroundColor(Color::srgba(0.055, 0.048, 0.044, 0.96)),
+                BorderColor::all(Color::srgba(0.82, 0.64, 0.38, 0.58)),
                 PauseOverlayPanel(PausePage::Settings),
                 Visibility::Hidden,
             ))
@@ -3149,8 +3239,8 @@ fn spawn_pause_button(parent: &mut ChildSpawnerCommands, label: &str, action: Pa
                 border_radius: BorderRadius::all(Val::Px(8.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90)),
-            BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.82)),
+            BackgroundColor(Color::srgba(0.10, 0.085, 0.075, 0.90)),
+            BorderColor::all(Color::srgba(0.80, 0.62, 0.36, 0.58)),
             action,
         ))
         .with_children(|btn| {
@@ -3287,16 +3377,16 @@ fn handle_pause_interactions(
                         }
                     }
                 }
-                *bg = BackgroundColor(Color::srgb(0.18, 0.29, 0.22));
-                *border = BorderColor::all(Color::srgb(0.63, 0.78, 0.62));
+                *bg = BackgroundColor(Color::srgb(0.36, 0.22, 0.10));
+                *border = BorderColor::all(Color::srgb(0.95, 0.76, 0.44));
             }
             Interaction::Hovered => {
-                *bg = BackgroundColor(Color::srgb(0.12, 0.18, 0.15));
-                *border = BorderColor::all(Color::srgb(0.48, 0.64, 0.52));
+                *bg = BackgroundColor(Color::srgb(0.20, 0.15, 0.11));
+                *border = BorderColor::all(Color::srgb(0.88, 0.68, 0.38));
             }
             Interaction::None => {
-                *bg = BackgroundColor(Color::srgba(0.07, 0.11, 0.10, 0.90));
-                *border = BorderColor::all(Color::srgba(0.34, 0.48, 0.40, 0.82));
+                *bg = BackgroundColor(Color::srgba(0.10, 0.085, 0.075, 0.90));
+                *border = BorderColor::all(Color::srgba(0.80, 0.62, 0.36, 0.58));
             }
         }
     }
