@@ -290,7 +290,7 @@ fn spawn_world_ch2(
     ));
     // Penutup batas belakang gerbang keluar berupa deretan bukit batu organik (bukan tembok kotak!)
     let back_cliff_mesh = meshes.add(build_organic_boulder_mesh(Vec3::new(4.2, 4.4, 2.6), 277, 8, 12));
-    for i in -3..=3 {
+    for i in -3_i32..=3 {
         let bx = i as f32 * 6.5;
         let bz = exit_z - 3.8 - (i.abs() as f32 * 0.35);
         let by = ch2_terrain_height_at(bx, bz);

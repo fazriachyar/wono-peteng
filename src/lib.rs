@@ -3782,7 +3782,7 @@ fn force_exit_android_app() -> ! {
     let vm_ptr = ctx.vm();
     let activity_ptr = ctx.context();
     if !vm_ptr.is_null() && !activity_ptr.is_null() {
-        if let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) }) {
+        if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) } {
             if let Ok(mut env) = vm.attach_current_thread() {
                 let activity = unsafe { jni::objects::JObject::from_raw(activity_ptr.cast()) };
                 let _ = env.call_method(&activity, "finishAndRemoveTask", "()V", &[]);

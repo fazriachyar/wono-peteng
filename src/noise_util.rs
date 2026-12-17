@@ -1,5 +1,5 @@
 use bevy::math::Vec2;
-use noiz::{DynamicSampleable, Noise, common_noise};
+use noiz::prelude::{DynamicSampleable, Noise, common_noise};
 
 /// Multi-octave 2D Perlin FBM powered by `noiz` 0.6.0 (range approx [-1.0, 1.0]).
 #[inline]
