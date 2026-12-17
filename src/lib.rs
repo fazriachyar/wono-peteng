@@ -1698,6 +1698,7 @@ pub fn main() {
     let default_plugins = default_plugins.set(android_render_plugin());
 
     let mut app = App::new();
+    app.set_error_handler(bevy::ecs::error::warn);
     app.add_plugins(default_plugins);
     #[cfg(target_os = "android")]
     if is_mali_android_gpu() {
@@ -1734,11 +1735,11 @@ pub fn main() {
         .init_resource::<CheckpointSpawnOverride>()
         .init_resource::<SharedEnvironmentMap>()
         .add_plugins((
+            SeedlingPlugins,
             ProceduralTexturesPlugin,
             WorldCh1Plugin,
             WorldCh2Plugin,
             WorldExtendedPlugin,
-            SeedlingPlugins,
             VfxPlugin,
             DialogueVoicePlugin,
             PlayerPlugin,
